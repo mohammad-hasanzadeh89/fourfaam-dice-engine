@@ -1,6 +1,6 @@
 # Phase 05 — Outcome tables
 
-Status: pending; do not start until previous phase accepted.
+Status: authorized and in progress. Phase 4 was accepted at `d72cb12`.
 
 Source: technical spec v3 §§14.1, 17.4–17.5.
 

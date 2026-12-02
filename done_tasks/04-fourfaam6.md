@@ -1,6 +1,6 @@
 # Phase 04 — FDN-defined 4Faam6
 
-Status: authorized and in progress. Phase 3 was accepted at `4b07f3a`.
+Status: accepted under standing owner authorization at `d72cb12bd5ed02c923816b0da9a1301f43fb4a25`. See `PROGRESS.md` for gate evidence.
 
 Source: technical spec v3 §§14.1, 17 and standalone §§2–7.
 
