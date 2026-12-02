@@ -1,3 +1,5 @@
+#![cfg(feature = "expressions")]
+
 #[path = "support/fourfaam6_reference.rs"]
 mod fourfaam6_reference;
 
