@@ -10,6 +10,79 @@ use crate::exact::{ExactError, ExactRational};
 
 use super::{Outcome, RollerTier, TierIndex};
 
+#[cfg(feature = "serde")]
+impl<T> serde::Serialize for OutcomeTable<T>
+where
+    T: serde::Serialize,
+{
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeSeq;
+
+        let mut sequence = serializer.serialize_seq(Some(8))?;
+        for entry in &self.entries {
+            sequence.serialize_element(entry)?;
+        }
+        sequence.end()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T> serde::Deserialize<'de> for OutcomeTable<T>
+where
+    T: serde::Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use alloc::vec::Vec;
+        use core::fmt;
+        use core::marker::PhantomData;
+        use serde::de::{IgnoredAny, SeqAccess, Visitor};
+
+        struct TableVisitor<T>(PhantomData<T>);
+
+        impl<'de, T> Visitor<'de> for TableVisitor<T>
+        where
+            T: serde::Deserialize<'de>,
+        {
+            type Value = OutcomeTable<T>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a sequence containing exactly eight outcome entries")
+            }
+
+            fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut entries = Vec::new();
+                entries
+                    .try_reserve_exact(8)
+                    .map_err(serde::de::Error::custom)?;
+                for index in 0..8 {
+                    match sequence.next_element()? {
+                        Some(entry) => entries.push(entry),
+                        None => return Err(serde::de::Error::invalid_length(index, &self)),
+                    }
+                }
+                if sequence.next_element::<IgnoredAny>()?.is_some() {
+                    return Err(serde::de::Error::invalid_length(9, &self));
+                }
+                let entries: [T; 8] = entries.try_into().map_err(|values: Vec<T>| {
+                    serde::de::Error::invalid_length(values.len(), &self)
+                })?;
+                Ok(OutcomeTable::new(entries))
+            }
+        }
+
+        deserializer.deserialize_seq(TableVisitor(PhantomData))
+    }
+}
+
 /// The default direct-effect percentages, indexed by final roller tier.
 pub const DEFAULT_DIRECT_PERCENTAGES: [i128; 8] = [30, 45, 60, 75, 90, 100, 120, 150];
 

@@ -303,6 +303,8 @@ impl FourFaam6Faces {
 
 /// Named role in the fixed 4d6 sample declaration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum FaceRole {
     /// Gold / positive-orientation role.
     Gold,
@@ -316,6 +318,8 @@ pub enum FaceRole {
 
 /// Five-state capped advantage/disadvantage state from -2 through +2.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum AdvantageState {
     /// Double disadvantage.
     DoubleDisadvantage,
@@ -360,6 +364,8 @@ impl AdvantageState {
 /// Natural critical result from the profile. `None` includes disabled natural
 /// criticals even when a matching face remains available diagnostically.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum NaturalCriticalEvent {
     /// No active natural critical event.
     None,
@@ -371,6 +377,8 @@ pub enum NaturalCriticalEvent {
 
 /// Named 4Faam6 outcome at a one-based roller or compatibility tier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Outcome {
     /// Critical failure.
     CriticalFailure,
@@ -392,6 +400,8 @@ pub enum Outcome {
 
 /// One-based 4Faam6 tier. Its variant identifies the tier outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum RollerTier {
     /// Tier 1, critical failure.
     CriticalFailure,
@@ -468,6 +478,12 @@ impl RollerTier {
 pub struct TierIndex(u8);
 
 impl TierIndex {
+    /// Construct a tier index only when `index` is in the valid range `0..=7`.
+    #[must_use]
+    pub const fn new(index: u8) -> Option<Self> {
+        if index <= 7 { Some(Self(index)) } else { None }
+    }
+
     /// Return the zero-based index (`0..=7`).
     #[must_use]
     pub const fn as_u8(self) -> u8 {
