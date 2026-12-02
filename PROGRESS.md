@@ -140,6 +140,7 @@ The restricted generic profile engine must precede the bundled declarative defin
 ### Phase 5 — outcome tables and effect helpers
 
 Scope: eight-entry generic typed mappings, independently configurable direct/save percentage defaults indexed by final roller tier, explicit compatibility lookup in effect-tier coordinates, and exact shared scaling/explicit rounding. Maintain unchanged roll/critical facts; no game effect rules or polymorphic dispatch in this phase.
+- Dispatched isolated Luna 6 Max P05-A worker `924a0fc6-d7b9-43b` from clean `408617f` after reviewing technical §§14.1, 14.3, 17.4–5 and functional §4. The table implementation and detailed-result integration share one write set. Next: integrate, independently review exact candidate, and verify Phase 5 gates.
 
 ## Gate report template
 - Phase / starting and candidate commit:
