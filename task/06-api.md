@@ -1,6 +1,6 @@
 # Phase 06 — Unified polymorphic API
 
-Status: pending; do not start until previous phase accepted.
+Status: authorized and in progress. Phase 5 was accepted at `32964d52`.
 
 Source: technical spec v3 §§10, 14.1, 17.5.
 

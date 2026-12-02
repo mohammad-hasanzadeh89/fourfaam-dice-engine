@@ -1,6 +1,6 @@
 # 4Faam Dice Engine
 
-Target public release: 0.1.0. **Phase 1 is accepted at `2fd8877`; Phase 2 (FDN language) is accepted at `6ea7aea`. Phase 3 (numerical utilities) is accepted at `4b07f3a`; Phase 4 (FDN-defined 4Faam6) is accepted at `d72cb12`; Phase 5 (outcome tables) is in progress.**
+Target public release: 0.1.0. **Phase 1 is accepted at `2fd8877`; Phase 2 (FDN language) is accepted at `6ea7aea`. Phase 3 (numerical utilities) is accepted at `4b07f3a`; Phase 4 (FDN-defined 4Faam6) is accepted at `d72cb12`; Phase 5 (outcome tables) is accepted at `32964d52`; Phase 6 (unified API) is in progress.**
 
 Standalone Rust and WASM dice engine. Universal dice and FDN are the foundation; 4Faam6 is a versioned FDN rule profile. Production exact probability analysis is phase 9, not a prerequisite for local game integration.
 

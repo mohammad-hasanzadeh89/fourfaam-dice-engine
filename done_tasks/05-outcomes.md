@@ -1,6 +1,6 @@
 # Phase 05 — Outcome tables
 
-Status: authorized and in progress. Phase 4 was accepted at `d72cb12`.
+Status: accepted under standing owner authorization at `32964d52b9115a02d52df0683f0bffd5ad784a75`. See `PROGRESS.md` for gate evidence.
 
 Source: technical spec v3 §§14.1, 17.4–17.5.
 

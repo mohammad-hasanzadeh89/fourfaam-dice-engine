@@ -18,6 +18,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D010 (Phase 4 FDN profile v1): reusable immutable typed IR owns bounded, fixed unmodified FDN pool declarations; preview necessarily demanded pure work and known input errors without evaluating unknown lazy branches. Ordered declarations share the canonical FDN sampling/trace counters and feed the same binding evaluator as manual values. `fourfaam.engine/4faam6@1` is one retained `4d6` AST with declarative ordered G/W/B/R roles and 33 shared outputs; the typed adapter widens bounded `i64` options into the generic `i128` profile and maps facts, never recomputing rules. Natural critical, effective critical tier, and original harmful effect coordinates are distinct. See technical §17, `docs/phase-4-*.md`, and the accepted `d72cb12` conformance and smoke evidence in `PROGRESS.md`. Official interchange and bindings remain later milestones.
 
+- D011 (Phase 5 outcome tables): `OutcomeTable<T>` contains `[T; 8]`, so safe construction enforces cardinality without requiring `Copy` or heap allocation. Direct/save percentage tables have separate defaults and replacement methods; both select the final roller tier index. Explicit compatibility lookup alone selects the inverted effect coordinates. Exact scaling delegates to Phase 3 and requires explicit quantization; neither lookup nor scaling rerolls or changes critical facts. See v3 §§17.4–5, `docs/phase-5-outcomes.md`, and accepted `32964d52`.
+
 ## Entry template
 
 - ID / date / phase / status:
