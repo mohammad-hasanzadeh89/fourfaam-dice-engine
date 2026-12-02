@@ -333,47 +333,175 @@ pub fn evaluate<R: RawU64Rng + ?Sized>(
     rng: &mut R,
     config: EvaluationConfig,
 ) -> Result<EvaluationResult, EvaluationError> {
-    let report = expression
-        .validate(config.expression_limits)
-        .map_err(validation_error)?;
+    let mut batch = evaluate_ordered(&[expression], rng, config).map_err(|error| error.error)?;
+    batch.evaluations.pop().ok_or_else(|| {
+        representation_error("missing result from single FDN evaluation", None, None)
+    })
+}
 
-    let minimum_trace = minimum_trace_entries(expression, report.minimum_logical_draws())?;
+/// Canonical internal evaluation of an ordered set of expressions. All static
+/// minima and runtime counters share one operation budget and one trace budget.
+pub(crate) struct BatchEvaluationResult {
+    pub(crate) evaluations: Vec<EvaluationResult>,
+    pub(crate) budget_usage: BudgetUsage,
+    pub(crate) trace_usage: TraceUsage,
+}
+
+/// Failure from ordered evaluation, with the expression that failed at runtime
+/// or validation; aggregate preflight failures have no single expression index.
+pub(crate) struct BatchEvaluationError {
+    pub(crate) expression_index: Option<u32>,
+    pub(crate) error: EvaluationError,
+}
+
+pub(crate) fn evaluate_ordered<R: RawU64Rng + ?Sized>(
+    expressions: &[&Expression],
+    rng: &mut R,
+    config: EvaluationConfig,
+) -> Result<BatchEvaluationResult, BatchEvaluationError> {
+    let mut reports = Vec::new();
+    reports
+        .try_reserve_exact(expressions.len())
+        .map_err(|_| BatchEvaluationError {
+            expression_index: None,
+            error: allocation_error("FDN batch validation reports", None, None),
+        })?;
+
+    let mut total_draws = 0_u64;
+    let mut total_raw_calls = 0_u64;
+    let mut total_structural_nodes = 0_u64;
+    let mut total_trace_entries = 0_u64;
+    let mut total_arithmetic_dispatches = 0_u64;
+    for (index, expression) in expressions.iter().copied().enumerate() {
+        let expression_index = u32::try_from(index).ok();
+        let report = expression
+            .validate(config.expression_limits)
+            .map_err(validation_error)
+            .map_err(|error| BatchEvaluationError {
+                expression_index,
+                error,
+            })?;
+        let minimum_trace = minimum_trace_entries(expression, report.minimum_logical_draws())
+            .map_err(|error| BatchEvaluationError {
+                expression_index,
+                error,
+            })?;
+        let arithmetic_dispatches =
+            minimum_arithmetic_dispatches(expression).map_err(|error| BatchEvaluationError {
+                expression_index,
+                error,
+            })?;
+        total_draws = checked_batch_add(total_draws, report.minimum_logical_draws())?;
+        total_raw_calls = checked_batch_add(total_raw_calls, report.minimum_raw_rng_calls())?;
+        total_structural_nodes =
+            checked_batch_add(total_structural_nodes, report.structural_nodes())?;
+        total_trace_entries = checked_batch_add(total_trace_entries, minimum_trace)?;
+        total_arithmetic_dispatches =
+            checked_batch_add(total_arithmetic_dispatches, arithmetic_dispatches)?;
+        reports.push(report);
+    }
+
     if let Some(limit) = config.max_trace_entries
-        && minimum_trace > limit
+        && total_trace_entries > limit
     {
-        return Err(EvaluationError {
-            node: None,
-            modifier_index: None,
-            kind: EvaluationErrorKind::TraceLimitExceeded {
-                limit,
-                attempted: minimum_trace,
+        return Err(BatchEvaluationError {
+            expression_index: None,
+            error: EvaluationError {
+                node: None,
+                modifier_index: None,
+                kind: EvaluationErrorKind::TraceLimitExceeded {
+                    limit,
+                    attempted: total_trace_entries,
+                },
             },
         });
     }
 
-    let limits = config.expression_limits.dice;
-    let mut budget = Budget::new(limits);
+    let mut budget = Budget::new(config.expression_limits.dice);
     budget
-        .preflight_draws(report.minimum_logical_draws())
-        .map_err(|error| core_error(error, None, None))?;
+        .preflight_draws(total_draws)
+        .map_err(batch_core_error)?;
     budget
-        .preflight_raw_calls(report.minimum_raw_rng_calls())
-        .map_err(|error| core_error(error, None, None))?;
-    let arithmetic_dispatches = minimum_arithmetic_dispatches(expression)?;
-    let mandatory_work = report
-        .structural_nodes()
-        .checked_add(report.minimum_logical_draws())
-        .and_then(|value| value.checked_add(minimum_trace))
-        .and_then(|value| value.checked_add(arithmetic_dispatches))
-        .ok_or_else(|| representation_error("preflight work count", None, None))?;
+        .preflight_raw_calls(total_raw_calls)
+        .map_err(batch_core_error)?;
+    let mandatory_work = total_structural_nodes
+        .checked_add(total_draws)
+        .and_then(|value| value.checked_add(total_trace_entries))
+        .and_then(|value| value.checked_add(total_arithmetic_dispatches))
+        .ok_or_else(|| BatchEvaluationError {
+            expression_index: None,
+            error: representation_error("batch preflight work count", None, None),
+        })?;
     budget
         .preflight_work(mandatory_work)
-        .map_err(|error| core_error(error, None, None))?;
-    // Structural validation and AST inspection are a known one-time cost.
-    budget
-        .charge_work(report.structural_nodes())
-        .map_err(|error| core_error(error, None, None))?;
+        .map_err(batch_core_error)?;
 
+    let mut evaluations = Vec::new();
+    evaluations
+        .try_reserve_exact(expressions.len())
+        .map_err(|_| BatchEvaluationError {
+            expression_index: None,
+            error: allocation_error("FDN batch results", None, None),
+        })?;
+    let mut trace_budget = TraceBudget::new(config.max_trace_entries);
+    let mut next_die_id = 0_u64;
+    for (index, (expression, report)) in expressions.iter().copied().zip(reports).enumerate() {
+        let expression_index = u32::try_from(index).ok();
+        budget
+            .charge_work(report.structural_nodes())
+            .map_err(|error| batch_core_error(error).with_index(expression_index))?;
+        let result = evaluate_validated(
+            expression,
+            rng,
+            config,
+            &mut budget,
+            &mut trace_budget,
+            &mut next_die_id,
+        )
+        .map_err(|error| BatchEvaluationError {
+            expression_index,
+            error,
+        })?;
+        evaluations.push(result);
+    }
+    Ok(BatchEvaluationResult {
+        evaluations,
+        budget_usage: budget.usage(),
+        trace_usage: trace_budget.usage(),
+    })
+}
+
+fn checked_batch_add(current: u64, amount: u64) -> Result<u64, BatchEvaluationError> {
+    current
+        .checked_add(amount)
+        .ok_or_else(|| BatchEvaluationError {
+            expression_index: None,
+            error: representation_error("batch preflight counter", None, None),
+        })
+}
+
+fn batch_core_error(error: crate::error::Error) -> BatchEvaluationError {
+    BatchEvaluationError {
+        expression_index: None,
+        error: core_error(error, None, None),
+    }
+}
+
+impl BatchEvaluationError {
+    fn with_index(mut self, expression_index: Option<u32>) -> Self {
+        self.expression_index = expression_index;
+        self
+    }
+}
+
+fn evaluate_validated<R: RawU64Rng + ?Sized>(
+    expression: &Expression,
+    rng: &mut R,
+    config: EvaluationConfig,
+    budget: &mut Budget,
+    trace_budget: &mut TraceBudget,
+    next_die_id: &mut u64,
+) -> Result<EvaluationResult, EvaluationError> {
     let node_count = expression.nodes().len();
     let mut values = fallible_vec(node_count, "FDN scalar values", None, None)?;
     for _ in 0..node_count {
@@ -392,8 +520,6 @@ pub fn evaluate<R: RawU64Rng + ?Sized>(
     trace_nodes
         .try_reserve_exact(node_count)
         .map_err(|_| allocation_error("FDN scalar evaluation trace", None, None))?;
-    let mut trace_budget = TraceBudget::new(config.max_trace_entries);
-    let mut next_die_id = 0_u64;
 
     while let Some(frame) = stack.pop() {
         match frame {
@@ -410,23 +536,17 @@ pub fn evaluate<R: RawU64Rng + ?Sized>(
                             value,
                             None,
                             &mut trace_nodes,
-                            &mut trace_budget,
-                            &mut budget,
+                            trace_budget,
+                            budget,
                         )?;
                         set_value(&mut values, node_id, value)?;
                     }
                     ScalarNode::DicePool(pool) => {
                         // Reserve both the pool and scalar trace records before
                         // consuming this occurrence's first sample.
-                        trace_budget.charge(2, &mut budget, Some(node_id), None)?;
-                        let (value, pool_trace) = evaluate_pool(
-                            node_id,
-                            pool,
-                            rng,
-                            &mut budget,
-                            &mut trace_budget,
-                            &mut next_die_id,
-                        )?;
+                        trace_budget.charge(2, budget, Some(node_id), None)?;
+                        let (value, pool_trace) =
+                            evaluate_pool(node_id, pool, rng, budget, trace_budget, next_die_id)?;
                         trace_nodes.push(NodeTrace {
                             node: node_id,
                             operation: ScalarOperation::DicePool,
@@ -461,7 +581,7 @@ pub fn evaluate<R: RawU64Rng + ?Sized>(
                     .charge_work(1)
                     .map_err(|error| core_error(error, Some(node_id), None))?;
                 let trace_entries = scalar_trace_entries(node, node_id)?;
-                trace_budget.charge(trace_entries, &mut budget, Some(node_id), None)?;
+                trace_budget.charge(trace_entries, budget, Some(node_id), None)?;
                 let operation = operation_for_node(node, node_id)?;
                 let result = apply_scalar_node(node, &values, config.rounding, node_id)?;
                 trace_nodes.push(NodeTrace {
@@ -481,8 +601,6 @@ pub fn evaluate<R: RawU64Rng + ?Sized>(
         .ok_or_else(|| {
             representation_error("missing FDN root value", Some(expression.root()), None)
         })?;
-    let trace_usage = trace_budget.usage();
-    let budget_usage = budget.usage();
     Ok(EvaluationResult {
         value,
         trace: EvaluationTrace {
@@ -490,8 +608,8 @@ pub fn evaluate<R: RawU64Rng + ?Sized>(
             node_evaluations: trace_nodes,
             final_value: value,
         },
-        budget_usage,
-        trace_usage,
+        budget_usage: budget.usage(),
+        trace_usage: trace_budget.usage(),
     })
 }
 

@@ -17,6 +17,7 @@
 mod definition;
 mod error;
 mod pure;
+mod sampling;
 mod validation;
 
 pub use definition::{
@@ -27,5 +28,6 @@ pub use definition::{
     Profile, ProfileBuilder, ProfileIdentity, ProfileLimits, ProfilePreflight, PureOperation,
     SampleBinding, SampleDeclaration, SampleId, ValueRef, ValueType,
 };
-pub use error::{ProfileError, SampleBindingProblem};
+pub use error::{ProfileError, ProfileSamplingError, SampleBindingProblem};
 pub use pure::{ProfileEvaluation, ProfileValue};
+pub use sampling::{ProfileSampled, sample};
