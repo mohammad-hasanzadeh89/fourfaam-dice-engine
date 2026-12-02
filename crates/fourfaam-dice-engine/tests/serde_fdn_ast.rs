@@ -166,6 +166,66 @@ fn programmatic_ast_keeps_occurrences_wide_faces_duplicates_modifiers_and_trace_
 }
 
 #[test]
+fn explosion_options_are_required_nullable_and_round_trip_without_changing_bounds() {
+    let build_expression = |condition, max_extra_rolls| {
+        let mut builder = ExpressionBuilder::new();
+        let pool = builder
+            .pool(
+                1,
+                PoolFaces::Standard { sides: 6 },
+                vec![PoolModifier::Explode {
+                    condition,
+                    max_extra_rolls,
+                }],
+            )
+            .unwrap();
+        builder.build(pool).unwrap()
+    };
+
+    let unbounded = build_expression(None, None);
+    let unbounded_wire = serde_json::to_value(&unbounded).unwrap();
+    let modifier_entry = unbounded_wire["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["type"] == "modifier")
+        .unwrap();
+    assert_eq!(modifier_entry["modifier"]["type"], "explode");
+    assert!(modifier_entry["modifier"]["condition"].is_null());
+    assert!(modifier_entry["modifier"]["max_extra_rolls"].is_null());
+    let decoded: Expression = serde_json::from_value(unbounded_wire.clone()).unwrap();
+    assert_same_ast(&unbounded, &decoded);
+
+    for field in ["condition", "max_extra_rolls"] {
+        let mut missing = unbounded_wire.clone();
+        let modifier = missing["entries"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["type"] == "modifier")
+            .unwrap();
+        modifier["modifier"].as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<Expression>(missing).is_err(),
+            "omitted explosion {field} was accepted"
+        );
+    }
+
+    let bounded = build_expression(Some(Condition::equal(6)), Some(2));
+    let bounded_wire = serde_json::to_value(&bounded).unwrap();
+    let modifier = bounded_wire["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["type"] == "modifier")
+        .unwrap();
+    assert_eq!(modifier["modifier"]["condition"]["value"], "6");
+    assert_eq!(modifier["modifier"]["max_extra_rolls"], json!(2));
+    let decoded: Expression = serde_json::from_value(bounded_wire).unwrap();
+    assert_same_ast(&bounded, &decoded);
+}
+
+#[test]
 fn standalone_node_identity_is_an_inert_exact_u32_and_limits_are_serde_enabled() {
     let encoded = json!(u32::MAX);
     let id = serde_json::from_value::<NodeId>(encoded.clone()).unwrap();
@@ -189,7 +249,49 @@ fn standalone_node_identity_is_an_inert_exact_u32_and_limits_are_serde_enabled()
         serde_json::from_value::<ExpressionLimits>(value).unwrap(),
         limits
     );
-    assert!(serde_json::from_str::<ExpressionLimits>(r#"{"max_nodes":null,"unknown":0}"#).is_err());
+
+    let unlimited = ExpressionLimits::unlimited();
+    let unlimited_value = serde_json::to_value(unlimited).unwrap();
+    for field in ["max_source_bytes", "max_nodes", "max_depth"] {
+        assert!(unlimited_value[field].is_null(), "{field}");
+    }
+    for field in [
+        "max_work_units",
+        "max_logical_draws",
+        "max_raw_rng_calls",
+        "max_die_sides",
+        "max_face_list_len",
+    ] {
+        assert!(unlimited_value["dice"][field].is_null(), "dice.{field}");
+    }
+    assert_eq!(
+        serde_json::from_value::<ExpressionLimits>(unlimited_value.clone()).unwrap(),
+        unlimited
+    );
+
+    for field in ["max_source_bytes", "max_nodes", "max_depth"] {
+        let mut missing = unlimited_value.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<ExpressionLimits>(missing).is_err(),
+            "omitted ExpressionLimits.{field} was accepted"
+        );
+    }
+    for field in [
+        "max_work_units",
+        "max_logical_draws",
+        "max_raw_rng_calls",
+        "max_die_sides",
+        "max_face_list_len",
+    ] {
+        let mut missing = unlimited_value.clone();
+        missing["dice"].as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<ExpressionLimits>(missing).is_err(),
+            "omitted ExpressionLimits.dice.{field} was accepted"
+        );
+    }
+    assert!(serde_json::from_str::<ExpressionLimits>(r#"{"dice":{}}"#).is_err());
 }
 
 #[test]

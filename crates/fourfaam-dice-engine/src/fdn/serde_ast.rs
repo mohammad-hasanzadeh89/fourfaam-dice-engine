@@ -163,7 +163,9 @@ enum WireModifier {
         condition: WireCondition,
     },
     Explode {
+        #[serde(deserialize_with = "crate::serialization::deserialize_required_option")]
         condition: Option<WireCondition>,
+        #[serde(deserialize_with = "crate::serialization::deserialize_required_option")]
         max_extra_rolls: Option<u64>,
     },
     FaceBound {

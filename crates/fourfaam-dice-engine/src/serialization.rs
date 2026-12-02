@@ -10,6 +10,16 @@ use serde::Serializer;
 use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
 
+/// Deserialize an optional value while requiring the containing field to be
+/// present. Explicit `null` remains `None`; an omitted field is an error.
+pub(crate) fn deserialize_required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
 /// Maximum number of entries accepted when decoding a face definition.
 ///
 /// This matches the default [`crate::limits::Limits::max_face_list_len`], but

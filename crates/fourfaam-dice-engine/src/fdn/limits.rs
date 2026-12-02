@@ -28,10 +28,22 @@ pub enum ExpressionLimit {
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct ExpressionLimits {
     /// Maximum UTF-8 source length; parser-facing, not applicable to builders.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::serialization::deserialize_required_option")
+    )]
     pub max_source_bytes: Option<u64>,
     /// Maximum total structural nodes in an expression.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::serialization::deserialize_required_option")
+    )]
     pub max_nodes: Option<u64>,
     /// Maximum scalar expression path depth.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::serialization::deserialize_required_option")
+    )]
     pub max_depth: Option<u64>,
     /// Shared Phase 1 work, draw, raw-call, side, and custom-face limits.
     pub dice: Limits,
