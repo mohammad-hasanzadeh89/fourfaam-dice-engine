@@ -10,8 +10,8 @@ mod validate;
 
 pub use ast::{
     BinaryOperator, Comparison, Condition, DicePool, Expression, ExpressionBuilder, FaceBound,
-    Function, NodeId, PoolFaces, PoolModifier, RerollMode, ScalarNode, SourceSpan,
-    UnaryOperator, ValueKind,
+    Function, NodeId, PoolFaces, PoolModifier, RerollMode, ScalarNode, SourceSpan, UnaryOperator,
+    ValueKind,
 };
 pub use error::{ExpressionProblem, FdnError, NonTerminatingModifier};
 pub use limits::{ExpressionLimit, ExpressionLimits};

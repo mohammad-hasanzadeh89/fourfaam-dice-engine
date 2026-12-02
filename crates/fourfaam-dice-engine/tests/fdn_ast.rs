@@ -371,20 +371,31 @@ fn expression_and_phase_one_caps_are_checked_during_construction() {
 
 #[test]
 fn source_limit_counts_utf8_bytes_and_unknown_versions_are_rejected() {
-    let mut limits = ExpressionLimits::default();
-    limits.max_source_bytes = Some(3);
+    let nesting_limits = ExpressionLimits {
+        max_depth: Some(3),
+        ..ExpressionLimits::default()
+    };
+    assert_eq!(nesting_limits.validate_nesting_depth(3), Ok(()));
+    assert!(matches!(
+        nesting_limits.validate_nesting_depth(4),
+        Err(
+            fourfaam_dice_engine::fdn::FdnError::ExpressionLimitExceeded {
+                resource: ExpressionLimit::Depth,
+                limit: 3,
+                attempted: 4,
+            }
+        )
+    ));
+
+    let source_limits = ExpressionLimits {
+        max_source_bytes: Some(3),
+        ..ExpressionLimits::default()
+    };
     assert_eq!(SourceSpan::new(4, 7).unwrap().start_byte(), 4);
     assert!(SourceSpan::new(8, 7).is_none());
+    assert!(Expression::validate_source_bytes("éa".len(), source_limits).is_ok());
     assert!(matches!(
-        limits.validate_nesting_depth(4),
-        Err(fourfaam_dice_engine::fdn::FdnError::ExpressionLimitExceeded {
-            resource: ExpressionLimit::Depth,
-            limit: 3,
-            attempted: 4,
-        })
-    ));
-    assert!(matches!(
-        Expression::validate_source_bytes("éé".len(), limits),
+        Expression::validate_source_bytes("éé".len(), source_limits),
         Err(
             fourfaam_dice_engine::fdn::FdnError::ExpressionLimitExceeded {
                 resource: ExpressionLimit::SourceBytes,

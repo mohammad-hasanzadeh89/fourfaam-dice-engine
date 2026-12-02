@@ -287,11 +287,9 @@ pub(crate) fn validate_pool(
             }
             PoolModifier::DropHighest(requested) | PoolModifier::DropLowest(requested) => {
                 validate_selection(node, modifier_index, *requested, maximum_active)?;
-                minimum_active = if *requested <= minimum_active {
-                    minimum_active - *requested
-                } else {
-                    0
-                };
+                // Saturate this abstract lower bound on possible active dice;
+                // this is validation analysis, never game-result clamping.
+                minimum_active = minimum_active.saturating_sub(*requested);
                 maximum_active = maximum_active.map(|active| active - *requested);
             }
             PoolModifier::Reroll { mode, condition } => {
