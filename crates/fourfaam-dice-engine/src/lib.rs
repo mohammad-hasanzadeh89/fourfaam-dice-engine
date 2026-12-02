@@ -14,6 +14,8 @@ pub mod error;
 pub mod exact;
 #[cfg(feature = "expressions")]
 pub mod fdn;
+#[cfg(feature = "expressions")]
+pub mod fourfaam6;
 pub mod limits;
 pub mod random;
 pub mod rng;
