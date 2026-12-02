@@ -11,6 +11,8 @@ pub mod budget;
 pub mod dice;
 pub mod engine;
 pub mod error;
+#[cfg(feature = "expressions")]
+pub mod fdn;
 pub mod limits;
 pub mod random;
 pub mod rng;

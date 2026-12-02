@@ -18,13 +18,14 @@ required-features = ["chacha8", "seed-derivation"]
 unused_dependencies = "allow"
 
 [features]
-default = ["std", "chacha8", "seed-derivation"]
+default = ["std", "chacha8", "seed-derivation", "expressions"]
 std = ["rand_core/std", "rand_chacha?/std", "blake3?/std", "serde?/std"]
 chacha8 = ["dep:rand_chacha"]
 seed-derivation = ["dep:blake3"]
 entropy = ["rand_core/os_rng"]
+expressions = []
 serde = ["dep:serde"]
-full = ["std", "chacha8", "seed-derivation", "entropy", "serde"]
+full = ["std", "chacha8", "seed-derivation", "entropy", "serde", "expressions"]
 
 [dependencies]
 rand_core = { version = "0.9.3", default-features = false }
