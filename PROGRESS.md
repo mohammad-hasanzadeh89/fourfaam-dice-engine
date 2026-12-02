@@ -112,7 +112,7 @@ Remaining limitations: the runtime FDN WASM probe covers parser nesting only, no
 
 ### Phase 3 — numerical utilities
 
-Read `task/03-numerical.md`, technical v3 §§6, 14.1 (Phase 3), 14.3, 16.5 and §17.9 scaling guidance, plus the functional reference §4.1. Complete exact multiplier/percentage scaling and standard rounding configuration using the same FDN exact primitives. Phase 4 is dependent and has not started.
+Read `task/03-numerical.md`, technical v3 §§6, 14.1 (Phase 3), 14.3, 16.5 and §17.4 scaling guidance, plus the functional reference §§4.1 and 9. Dispatched P03-A (`94dc3270-2071-4ca`) from clean `892f20e`, isolated Luna 6 Max, for exact multiplier/percentage scaling, explicit standard rounding configuration and independent expected-value tests using the same FDN exact primitives. Independent reviewer follows on its committed candidate. Phase 4 is dependent and has not started.
 
 ## Gate report template
 - Phase / starting and candidate commit:
