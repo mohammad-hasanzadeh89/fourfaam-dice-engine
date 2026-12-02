@@ -117,6 +117,7 @@ Read `task/03-numerical.md`, technical v3 §§6, 14.1 (Phase 3), 14.3, 16.5 and 
 ### Phase 4 — FDN-defined 4Faam6
 
 The restricted generic profile engine must precede the bundled declarative definition and ergonomic adapter. The independent all-tuples reference work can proceed alongside the generic profile engine because it uses only the normative rules, not the new API. Production probability, effect tables, and official interchange/bindings remain deferred.
+- Clean `53c5f80`: dispatched P04-A generic typed profile IR/validation/pure evaluator (`b322942d-674d-43f`) and P04-V1 independent test-only reference (`e1cfd318-a3ab-441`) to isolated Luna 6 Max workers. Their write sets and interfaces are independent. Next: integrate pure profile contract, connect ordered FDN samples and the bundled standard declaration/adapter, then exhaustively compare to the reference plus scripted-RNG tests.
 
 ## Gate report template
 - Phase / starting and candidate commit:
