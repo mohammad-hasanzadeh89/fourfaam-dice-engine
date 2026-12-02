@@ -1,3 +1,4 @@
+#[cfg(any(feature = "chacha8", feature = "seed-derivation"))]
 use fourfaam_dice_engine::rng::Seed256;
 
 #[cfg(feature = "seed-derivation")]
