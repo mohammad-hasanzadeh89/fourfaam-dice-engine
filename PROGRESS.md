@@ -118,6 +118,7 @@ Read `task/03-numerical.md`, technical v3 §§6, 14.1 (Phase 3), 14.3, 16.5 and 
 
 The restricted generic profile engine must precede the bundled declarative definition and ergonomic adapter. The independent all-tuples reference work can proceed alongside the generic profile engine because it uses only the normative rules, not the new API. Production probability, effect tables, and official interchange/bindings remain deferred.
 - Clean `53c5f80`: dispatched P04-A generic typed profile IR/validation/pure evaluator (`b322942d-674d-43f`) and P04-V1 independent test-only reference (`e1cfd318-a3ab-441`) to isolated Luna 6 Max workers. Their write sets and interfaces are independent. Next: integrate pure profile contract, connect ordered FDN samples and the bundled standard declaration/adapter, then exhaustively compare to the reference plus scripted-RNG tests.
+- P04-V1 `ba69835` integrated as `33ec73b`; worker's runtime metadata confirmed `openai/gpt-6-luna` / Max. The test-only plain-Rust oracle covers all 1,296 tuples, published counts, advantage/cancellation, effective TD and shift caps; see `docs/phase-4-reference.md`. Post-merge `cargo fmt --all -- --check`, `cargo test --locked -p fourfaam-dice-engine --test fourfaam6_reference` (6 passed), and `cargo clippy --locked -p fourfaam-dice-engine --test fourfaam6_reference -- -D warnings` passed. This verifies the reference fixtures, not production conformance. P04-A remains in progress.
 
 ## Gate report template
 - Phase / starting and candidate commit:
