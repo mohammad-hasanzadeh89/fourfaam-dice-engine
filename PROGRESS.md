@@ -1,6 +1,6 @@
 # Resume checkpoint
 
-Status: Phase 1 accepted and archived. Phase 2 candidate `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294` passed the applicable local gates and is awaiting owner acceptance. Phase 3 has not started.
+Status: Phases 1 and 2 are accepted and archived. The owner accepted Phase 2 at `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294` and granted standing authorization for autonomous development and milestone acceptance through Phase 10. Phase 3 is in progress.
 
 Current phase: 02 — FDN language.
 Next: implement the lexer/parser against the verified typed AST while the independent exact arithmetic work proceeds; then build bounded evaluation and formatting/tooling on the committed contracts. No production probability or later-phase rule/profile implementation.
@@ -92,7 +92,7 @@ Limits of verification: `cargo-deny` is not installed and remote CI has not exec
 - Tooling reviewer `87205214-b218-402` (isolated `251da08`, Luna 6 Max) found no concrete canonical-format error; requested machine-readable optional operand positions for `d6` and `d6!{1}`. Existing ordered type list plus aggregate arity cannot express an omitted first operand. Dispatched P02-E targeted repair 1 (`7ba4fd35-a5f8-480`) from clean `6f0cc8c` to correct per-position metadata and tests, remove the redundant lint annotation, and clarify allocation docs. Face-bound validation repair remains disjoint.
 - P02-D integration repair 2 candidate `2caf660` inspected and cherry-picked as `4f162ae` (isolated Luna 6 Max). Active-value and raw sampling domains are now distinct, and the face-bound no-RNG and composed-modifier regressions pass. Coordinator locked workspace tests (128 default / 46 minimal / 109 expressions-only) and bare WASM compilation exit 0 in all three configurations; `git diff --check` and minimal strict Clippy exit 0. `cargo fmt --all -- --check` exits 1 on newly added assertions in `tests/fdn_ast.rs:518` and `tests/fdn_eval.rs:288`. Default/expressions-only strict Clippy exits 101 on the new `clippy::collapsible_if` in `src/fdn/validate.rs:710` and the already tracked separate tooling `double_must_use` at `src/fdn/metadata.rs:420`. This is a repair baseline, not a phase-gate candidate. The two P02-D repair attempts are exhausted; stopped and escalated to the owner for authorization of one narrowly scoped lint/rustfmt cleanup. P02-E repair was already dispatched independently; no new work or acceptance gate started.
 
-### Phase 2 owner acceptance gate — pending
+### Phase 2 accepted by owner
 
 The owner authorized one lint-and-formatting-only cleanup. P02-E repair `7411bc3` was cherry-picked as `bb1d00f` (typed operand cardinalities, redundant lint fix, allocation documentation). The isolated Luna 6 Max worker `f8ed6f42-4220-4f0` produced `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294`, fast-forwarded into `dev`. The cleanup only replaces one nested `if` with an equivalent short-circuit let-chain and formats three assertions in the two identified test files; it changes neither evaluator semantics nor public APIs. No additional review cycle was started.
 
@@ -108,7 +108,11 @@ Coordinator verified that exact candidate on Linux x86-64 with Rust/Cargo 1.100.
 | Docs and reference | `RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --locked --no-deps --all-features`; `python3 scripts/reference/phase-1-rng-vectors.py`. |
 | Locked graph, licenses and spec integrity | `cargo metadata --locked --format-version 1 --all-features`; `cargo tree --locked --workspace --all-features --target all`; `(cd docs/specs && sha256sum -c SHA256SUMS)`; `git diff --exit-code 2fd8877 HEAD -- docs/specs Cargo.lock deny.toml docs/third-party-notices`; `git diff --check ec23d51..HEAD`. No dependency or license-policy changes from the accepted Phase 1 candidate. |
 
-Remaining limitations: the runtime FDN WASM probe covers parser nesting only, not a full native/WASM FDN evaluator and trace parity suite. Browser execution, bare WASM entropy/full, other native platforms, official web bindings/JS precision, automated `cargo-deny`, remote CI, release benchmarks and packaging were not verified and remain later-phase/release checks. The documented bounded exact intermediate domain can return checked overflow; static modifier validation is conservative when reachability cannot be proved. No production probability solver or 4Faam6 profile was started. Owner acceptance and quota check are pending; `task/02-fdn.md` remains open. No publication or Phase 3 work.
+Remaining limitations: the runtime FDN WASM probe covers parser nesting only, not a full native/WASM FDN evaluator and trace parity suite. Browser execution, bare WASM entropy/full, other native platforms, official web bindings/JS precision, automated `cargo-deny`, remote CI, release benchmarks and packaging were not verified and remain later-phase/release checks. The documented bounded exact intermediate domain can return checked overflow; static modifier validation is conservative when reachability cannot be proved. No production probability solver or 4Faam6 profile was started. The owner accepted the exact candidate above, and the task is archived at `done_tasks/02-fdn.md`. The deferred verification remains tracked for later phases. No publication authorized.
+
+### Phase 3 — numerical utilities
+
+Read `task/03-numerical.md`, technical v3 §§6, 14.1 (Phase 3), 14.3, 16.5 and §17.9 scaling guidance, plus the functional reference §4.1. Complete exact multiplier/percentage scaling and standard rounding configuration using the same FDN exact primitives. Phase 4 is dependent and has not started.
 
 ## Gate report template
 - Phase / starting and candidate commit:
@@ -118,5 +122,5 @@ Remaining limitations: the runtime FDN WASM probe covers parser nesting only, no
 - Contract decisions recorded:
 - Known defects, unverified targets, blockers:
 - Quota before/after (owner-provided only):
-- Owner approval: pending / approved
+- Gate disposition: pending / accepted under standing authorization (candidate and evidence above)
 - Next task:

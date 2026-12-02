@@ -9,4 +9,4 @@ Wrapper crate, browser and Node.js rolling/math/profile/snapshot bindings, typed
 
 Verify the official wrapper in actual browser and Node.js runtimes, including deterministic native/WASM golden parity and precision-preserving interchange. Configure opt-in host entropy for supported browser and Node.js hosts, test acquisition and replay from the resulting seed, and document supported feature/target combinations and how entropy failures are reported. Phase 1 verified only the default core scenario in bare WASM under Node; it did not verify browser execution or a WASM entropy backend. Preserve deterministic, entropy-free builds without mandatory JS in the core.
 
-Apply AGENTS.md and §14.3. Coordinator delegates detailed subtasks, records paths/interfaces and independent tests, verifies integrated commit, and stops for owner approval before archiving this task.
+Apply AGENTS.md and §14.3. Delegate implementation and independent verification; record the integrated candidate, actual results, decisions, and limitations. After all applicable gates pass, accept under the standing owner authorization, archive this task, and continue in order.

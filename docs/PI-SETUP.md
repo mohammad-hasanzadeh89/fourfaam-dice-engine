@@ -9,6 +9,6 @@ From `/mnt/wd/workspace/fourfaam-dice-engine`:
 5. From the new repo only: `git init -b main`, `git add .`, `git commit -m 'chore: prepare dice engine development workspace'`, `git switch -c dev`. If Git requires identity, configure your own local name/email before committing. Do not overwrite an existing repo. Worktree agents require a committed HEAD. Do not run implementation on main.
 6. Start `pi` on dev; select the coordinator model and reasoning level in Pi. The repository does not restrict those settings. Confirm the worker/reviewer models, reasoning and worktree provider with a small smoke delegation that writes no production code. Only after this is correct, paste `START-PHASE-1.md` into Pi. Optional VS Code: `code .`.
 
-The coordinator may use up to 3 nonoverlapping subagents, must review integration and stop at each phase. Inspect actual quota after each milestone. No code agent should use sudo, modify global Pi config, publish packages, or push without owner permission.
+The coordinator may use up to three independent, nonoverlapping isolated subagents. Follow the standing authorization in `AGENTS.md`: verify and record each applicable gate, accept and archive the completed milestone, and continue in order unless genuinely blocked. Do not use sudo, modify global Pi config, publish packages, or push. Resume an existing project from `PROGRESS.md`, not the initial bootstrap prompt.
 
 Reference: https://github.com/tintinweb/pi-subagents
