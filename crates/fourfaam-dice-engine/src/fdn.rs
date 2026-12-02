@@ -5,6 +5,7 @@
 
 mod ast;
 mod error;
+pub mod eval;
 mod limits;
 pub mod parser;
 mod validate;
@@ -15,6 +16,11 @@ pub use ast::{
     ValueKind,
 };
 pub use error::{ExpressionProblem, FdnError, NonTerminatingModifier};
+pub use eval::{
+    DieId, DieLineage, DieState, DieTrace, DieValueSnapshot, EvaluationConfig, EvaluationError,
+    EvaluationErrorKind, EvaluationResult, EvaluationTrace, ModifierTrace, NodeTrace, PoolFaceKind,
+    PoolReduction, PoolTrace, ScalarOperation, TraceUsage, evaluate,
+};
 pub use limits::{ExpressionLimit, ExpressionLimits};
 pub use parser::{
     HARD_NESTING_LIMIT, IntegerDomain, ParseError, ParseErrorKind, parse, parse_with_limits,
