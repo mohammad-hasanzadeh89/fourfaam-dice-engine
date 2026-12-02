@@ -3,7 +3,7 @@
 Status: Phase 1 accepted by the owner at candidate `2fd8877` and archived. Phase 2 implementation is authorized.
 
 Current phase: 02 — FDN language.
-Next: delegate the typed AST and RNG-free validation prerequisite, then implement the existing Phase 2 task in committed increments. No production probability or later-phase rule/profile implementation.
+Next: review and integrate the typed AST and RNG-free validation prerequisite, then implement the existing Phase 2 task in committed increments. No production probability or later-phase rule/profile implementation.
 
 | Phase | Status |
 |---|---|
@@ -65,6 +65,10 @@ All commands below exited 0 on Linux x86-64:
 | Source-of-truth and whitespace | `git diff --exit-code 000ddc2 -- docs/specs`; `git diff --check 000ddc2..HEAD` |
 
 Limits of verification: `cargo-deny` is not installed and remote CI has not executed; locked-metadata and manual license-text review are not an automated audit. Bare WASM entropy/full is unsupported; browser execution, other native OS/architectures, and official bindings are not claimed. No Phase 2 work was included in this candidate; no publication.
+
+## Phase 2 checkpoint
+
+- Clean Phase 2 baseline `ec23d51`; P02-A typed AST, programmatic validation and additive `expressions` feature dispatched to isolated Luna 6 Max worker `a0e6d404-0434-457`. Accepted Phase 1 is not being reopened. Downstream parser, evaluation and shared exact numerical tasks will use committed interfaces.
 
 ## Gate report template
 - Phase / starting and candidate commit:
