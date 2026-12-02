@@ -6,6 +6,8 @@
 
 mod adapter;
 pub mod outcomes;
+#[cfg(feature = "serde")]
+pub mod serde_config;
 pub mod standard;
 
 pub use adapter::{
@@ -16,6 +18,8 @@ pub use adapter::{
 pub use outcomes::{
     DEFAULT_DIRECT_PERCENTAGES, DEFAULT_SAVING_THROW_PERCENTAGES, OutcomePercentages, OutcomeTable,
 };
+#[cfg(feature = "serde")]
+pub use serde_config::{FourFaam6Configuration, FourFaam6ConfigurationError};
 pub use standard::{
     MAX_SOURCE_VALUES_PER_LIST, PROFILE_IDENTIFIER, PROFILE_NAMESPACE, PROFILE_VERSION,
     StandardOutput, StandardProfile, standard_profile,
