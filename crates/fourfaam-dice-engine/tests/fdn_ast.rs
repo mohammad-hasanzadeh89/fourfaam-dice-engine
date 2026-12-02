@@ -518,8 +518,18 @@ fn face_bound_extrema_distinguish_active_triggers_from_raw_replacements() {
         ],
     )
     .unwrap();
-    assert_eq!(guaranteed_once_reroll.validation_report().minimum_logical_draws(), 2);
-    assert_eq!(guaranteed_once_reroll.validation_report().maximum_logical_draws(), Some(2));
+    assert_eq!(
+        guaranteed_once_reroll
+            .validation_report()
+            .minimum_logical_draws(),
+        2
+    );
+    assert_eq!(
+        guaranteed_once_reroll
+            .validation_report()
+            .maximum_logical_draws(),
+        Some(2)
+    );
 
     let raw_never_retriggers = pool_expr(
         ExpressionLimits::default(),

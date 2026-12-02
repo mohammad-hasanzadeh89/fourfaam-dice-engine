@@ -288,7 +288,10 @@ fn face_bound_explosion_minimum_is_preflighted_without_consuming_rng() {
     let mut rng = ScriptedRng::new(&[u64::MAX, 1]);
     let error = evaluate(&expression, &mut rng, config).unwrap_err();
     assert!(matches!(error.kind, EvaluationErrorKind::Validation(_)));
-    assert_eq!(rng.calls, 0, "a guaranteed transformed reroll is preflighted");
+    assert_eq!(
+        rng.calls, 0,
+        "a guaranteed transformed reroll is preflighted"
+    );
 
     let expression = parse("d6mi6!{2}").unwrap();
     let report = expression.validate(ExpressionLimits::default()).unwrap();

@@ -707,16 +707,14 @@ fn reroll_witnesses(
     raw_bounds: (i128, i128),
 ) -> Option<(i128, i128)> {
     let mut result: Option<(i128, i128)> = None;
-    if !all_match {
-        if let Some((low, high)) = witnesses {
-            for value in [low, high] {
-                if !condition.comparison.matches(value, condition.value) {
-                    result = Some(
-                        result.map_or((value, value), |(current_low, current_high)| {
-                            (current_low.min(value), current_high.max(value))
-                        }),
-                    );
-                }
+    if !all_match && let Some((low, high)) = witnesses {
+        for value in [low, high] {
+            if !condition.comparison.matches(value, condition.value) {
+                result = Some(
+                    result.map_or((value, value), |(current_low, current_high)| {
+                        (current_low.min(value), current_high.max(value))
+                    }),
+                );
             }
         }
     }
