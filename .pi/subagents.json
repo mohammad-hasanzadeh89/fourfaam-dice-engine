@@ -1,0 +1,5 @@
+{
+  "strictAgentFiles": true,
+  "worktreeIsolation": true,
+  "maxSubagentDepth": 1
+}

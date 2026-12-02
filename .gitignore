@@ -1,0 +1,10 @@
+/target/
+**/node_modules/
+**/pkg/
+**/dist/
+.pi/output/
+.pi/npm/
+.pi/git/
+.pi/sessions/
+.env
+.env.*

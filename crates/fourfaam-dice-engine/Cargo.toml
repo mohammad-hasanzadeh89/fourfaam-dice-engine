@@ -1,0 +1,10 @@
+[package]
+name = "fourfaam-dice-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic dice and mathematical engine for Rust and WebAssembly"
+publish = false
+
+[lib]
+path = "src/lib.rs"
