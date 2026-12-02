@@ -628,4 +628,22 @@ fn profile_preflight_rejects_bad_options_before_manual_face_binding() {
         profile.profile().outputs()[0].value_type(),
         ValueType::IntegerList
     );
+
+    let modifiers = [i128::MAX, 1];
+    let inputs = [
+        InputValue::Integer(14),
+        InputValue::IntegerList(&modifiers),
+        InputValue::IntegerList(&[]),
+        InputValue::IntegerList(&[]),
+        InputValue::Boolean(true),
+        InputValue::OptionalIntegerRange(None),
+    ];
+    assert!(matches!(
+        profile
+            .profile()
+            .preflight(&inputs, PreflightLimits::default()),
+        Err(ProfileError::ArithmeticOverflow {
+            operation: "integer list sum"
+        })
+    ));
 }

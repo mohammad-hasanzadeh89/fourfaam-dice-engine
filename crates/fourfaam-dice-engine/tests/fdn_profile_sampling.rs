@@ -133,6 +133,34 @@ fn ordered_samples_reuse_preflight_and_match_scalar_fdn_raw_order() {
 }
 
 #[test]
+fn sample_sum_work_lower_bound_rejects_before_counting_rng_can_advance() {
+    let mut builder = ProfileBuilder::new("sampling.tests", "sum-budget", 1).unwrap();
+    let sample_id = builder.add_sample("pool", parse("3d6").unwrap()).unwrap();
+    let sum = builder
+        .add_derived(
+            "total",
+            fourfaam_dice_engine::fdn::profile::PureOperation::Sum {
+                values: ValueRef::SampleList(sample_id),
+            },
+        )
+        .unwrap();
+    builder.add_output("total", ValueRef::Derived(sum)).unwrap();
+    let profile = builder.build().unwrap();
+    let inputs = options();
+    let too_small = PreflightLimits::new(65_536, 65_536, 6).unwrap();
+    let rng = ScriptedRng::new(&[u64::MAX; 8]);
+
+    assert!(matches!(
+        profile.preflight(&inputs, too_small),
+        Err(ProfileError::WorkLimit {
+            limit: 6,
+            attempted: 7
+        })
+    ));
+    assert_eq!(rng.calls, 0, "preflight must not touch the caller RNG");
+}
+
+#[test]
 fn collective_minimum_draw_raw_work_and_trace_limits_reject_before_rng() {
     let profile = build_profile(&["d6", "d6"]);
     let input_values = options();

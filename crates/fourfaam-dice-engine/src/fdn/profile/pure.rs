@@ -305,6 +305,436 @@ impl EvalFrame {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PreflightValue<'a> {
+    Unknown,
+    Known(ProfileValue<'a>),
+}
+
+#[derive(Clone, Copy)]
+enum PreflightState<'a> {
+    Unvisited,
+    Visiting,
+    Done(PreflightValue<'a>),
+}
+
+/// Prove input-only failures and a conservative lower bound for all outputs,
+/// while deferring branches whose conditions depend on sampled values.
+/// Known eager operations go through `apply_eager`, the evaluator's canonical
+/// operation implementation. Unknown values carry no fabricated sample data.
+pub(crate) fn preflight_work<'a>(
+    profile: &Profile,
+    inputs: &[InputValue<'a>],
+    work_limit: u64,
+) -> Result<u64, ProfileError> {
+    let mut work = Work::new(work_limit);
+    charge_repeated(&mut work, profile.sample_value_count())?;
+
+    let mut states = Vec::new();
+    states
+        .try_reserve_exact(profile.derived().len())
+        .map_err(|_| ProfileError::AllocationFailed {
+            collection: "preflight abstract-value states",
+        })?;
+    states.resize(profile.derived().len(), PreflightState::Unvisited);
+
+    let mut known_values = Vec::new();
+    known_values
+        .try_reserve_exact(profile.derived().len())
+        .map_err(|_| ProfileError::AllocationFailed {
+            collection: "preflight known-value cache",
+        })?;
+    known_values.resize(profile.derived().len(), None);
+
+    let mut stack = Vec::new();
+    stack
+        .try_reserve_exact(profile.derived().len())
+        .map_err(|_| ProfileError::AllocationFailed {
+            collection: "preflight analysis stack",
+        })?;
+
+    for output in profile.outputs() {
+        let source = output.source();
+        push_preflight_dependency(source, &mut states, &mut stack)?;
+        preflight_stack(
+            profile,
+            inputs,
+            &mut states,
+            &mut known_values,
+            &mut stack,
+            &mut work,
+        )?;
+    }
+    Ok(work.used)
+}
+
+fn preflight_stack<'a>(
+    profile: &Profile,
+    inputs: &[InputValue<'a>],
+    states: &mut [PreflightState<'a>],
+    known_values: &mut [Option<ProfileValue<'a>>],
+    stack: &mut Vec<EvalFrame>,
+    work: &mut Work,
+) -> Result<(), ProfileError> {
+    while let Some(mut frame) = stack.last().copied() {
+        let operation = profile.derived()[frame.node].operation();
+        match frame.phase {
+            0 => {
+                frame.phase = match operation {
+                    PureOperation::Decision { .. } => 10,
+                    PureOperation::OptionalIntegerOr { .. } => 20,
+                    _ => 1,
+                };
+                *stack.last_mut().expect("preflight stack is nonempty") = frame;
+            }
+            1 => {
+                if let Some(dependency) = eager_dependency(operation, frame.cursor) {
+                    frame.cursor += 1;
+                    *stack.last_mut().expect("preflight stack is nonempty") = frame;
+                    push_preflight_dependency(dependency, states, stack)?;
+                } else {
+                    let value = preflight_eager_value(
+                        operation,
+                        profile,
+                        inputs,
+                        states,
+                        known_values,
+                        work,
+                    )?;
+                    states[frame.node] = PreflightState::Done(value);
+                    known_values[frame.node] = match value {
+                        PreflightValue::Known(value) => Some(value),
+                        PreflightValue::Unknown => None,
+                    };
+                    stack.pop();
+                }
+            }
+            10 => {
+                if frame.selected.is_none() {
+                    let PureOperation::Decision { cases, fallback } = operation else {
+                        return Err(ProfileError::InvalidDefinition {
+                            reason: "preflight decision changed operation kind",
+                        });
+                    };
+                    if frame.case_index >= cases.len() {
+                        frame.selected = Some(*fallback);
+                        *stack.last_mut().expect("preflight stack is nonempty") = frame;
+                        continue;
+                    }
+                    let condition_ref = cases[frame.case_index].condition;
+                    if !preflight_reference_ready(condition_ref, states)? {
+                        *stack.last_mut().expect("preflight stack is nonempty") = frame;
+                        push_preflight_dependency(condition_ref, states, stack)?;
+                        continue;
+                    }
+                    work.charge(1)?;
+                    match known_preflight_value(condition_ref, inputs, states)? {
+                        Some(ProfileValue::Boolean(true)) => {
+                            frame.selected = Some(cases[frame.case_index].result);
+                            *stack.last_mut().expect("preflight stack is nonempty") = frame;
+                        }
+                        Some(ProfileValue::Boolean(false)) => {
+                            frame.case_index += 1;
+                            *stack.last_mut().expect("preflight stack is nonempty") = frame;
+                        }
+                        None => {
+                            // The condition is demanded, but neither this case's
+                            // result nor later cases are guaranteed to be selected.
+                            // A successful decision always incurs its final unit.
+                            work.charge(1)?;
+                            states[frame.node] = PreflightState::Done(PreflightValue::Unknown);
+                            stack.pop();
+                        }
+                        Some(_) => {
+                            return Err(ProfileError::InvalidDefinition {
+                                reason: "validated decision condition is not Boolean",
+                            });
+                        }
+                    }
+                } else {
+                    frame.phase = 11;
+                    *stack.last_mut().expect("preflight stack is nonempty") = frame;
+                }
+            }
+            11 => {
+                let selected = frame.selected.ok_or(ProfileError::InvalidDefinition {
+                    reason: "preflight decision has no selected result",
+                })?;
+                if !preflight_reference_ready(selected, states)? {
+                    push_preflight_dependency(selected, states, stack)?;
+                    continue;
+                }
+                let value = known_preflight_value(selected, inputs, states)?
+                    .map_or(PreflightValue::Unknown, PreflightValue::Known);
+                work.charge(1)?;
+                states[frame.node] = PreflightState::Done(value);
+                known_values[frame.node] = match value {
+                    PreflightValue::Known(value) => Some(value),
+                    PreflightValue::Unknown => None,
+                };
+                stack.pop();
+            }
+            20 => {
+                let PureOperation::OptionalIntegerOr { value, fallback } = operation else {
+                    return Err(ProfileError::InvalidDefinition {
+                        reason: "preflight optional fallback changed operation kind",
+                    });
+                };
+                if !preflight_reference_ready(*value, states)? {
+                    *stack.last_mut().expect("preflight stack is nonempty") = frame;
+                    push_preflight_dependency(*value, states, stack)?;
+                    continue;
+                }
+                match known_preflight_value(*value, inputs, states)? {
+                    Some(ProfileValue::OptionalInteger(Some(value))) => {
+                        work.charge(1)?;
+                        states[frame.node] = PreflightState::Done(PreflightValue::Known(
+                            ProfileValue::Integer(value),
+                        ));
+                        known_values[frame.node] = Some(ProfileValue::Integer(value));
+                        stack.pop();
+                    }
+                    Some(ProfileValue::OptionalInteger(None)) => {
+                        frame.phase = 21;
+                        frame.selected = Some(*fallback);
+                        *stack.last_mut().expect("preflight stack is nonempty") = frame;
+                    }
+                    None => {
+                        // The fallback is lazy and may not be demanded at runtime.
+                        work.charge(1)?;
+                        states[frame.node] = PreflightState::Done(PreflightValue::Unknown);
+                        stack.pop();
+                    }
+                    Some(_) => {
+                        return Err(ProfileError::InvalidDefinition {
+                            reason: "validated optional fallback source is not optional",
+                        });
+                    }
+                }
+            }
+            21 => {
+                let fallback = frame.selected.ok_or(ProfileError::InvalidDefinition {
+                    reason: "preflight optional fallback reference is absent",
+                })?;
+                if !preflight_reference_ready(fallback, states)? {
+                    push_preflight_dependency(fallback, states, stack)?;
+                    continue;
+                }
+                let value = known_preflight_value(fallback, inputs, states)?
+                    .map_or(PreflightValue::Unknown, PreflightValue::Known);
+                work.charge(1)?;
+                states[frame.node] = PreflightState::Done(value);
+                known_values[frame.node] = match value {
+                    PreflightValue::Known(value) => Some(value),
+                    PreflightValue::Unknown => None,
+                };
+                stack.pop();
+            }
+            _ => {
+                return Err(ProfileError::InvalidDefinition {
+                    reason: "invalid preflight analysis frame state",
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn preflight_eager_value<'a>(
+    operation: &PureOperation,
+    profile: &Profile,
+    inputs: &[InputValue<'a>],
+    states: &[PreflightState<'a>],
+    known_values: &[Option<ProfileValue<'a>>],
+    work: &mut Work,
+) -> Result<PreflightValue<'a>, ProfileError> {
+    let mut cursor = 0;
+    let mut all_known = true;
+    while let Some(dependency) = eager_dependency(operation, cursor) {
+        cursor += 1;
+        if known_preflight_value(dependency, inputs, states)?.is_none() {
+            all_known = false;
+        }
+    }
+    if !all_known {
+        let lower_bound = unknown_operation_work(operation, profile, inputs)?;
+        charge_repeated(work, lower_bound)?;
+        work.charge(1)?;
+        return Ok(PreflightValue::Unknown);
+    }
+
+    // Run the canonical eager operation with only the remaining preflight
+    // budget. The separate counter bounds analysis work and is never reported
+    // as evaluation usage.
+    let remaining = work.limit - work.used;
+    let mut operation_work = Work::new(remaining);
+    let result = apply_eager(operation, inputs, &[], known_values, &mut operation_work);
+    work.charge(operation_work.used)?;
+    match result {
+        Ok(value) => {
+            work.charge(1)?;
+            Ok(PreflightValue::Known(value))
+        }
+        Err(ProfileError::WorkLimit { .. }) => {
+            // Every eager evaluator charge is one unit. The local counter
+            // consumed the remaining budget, so this maps to the global first
+            // rejected unit without changing runtime usage accounting.
+            Err(ProfileError::WorkLimit {
+                limit: work.limit,
+                attempted: work.used.saturating_add(1),
+            })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn charge_repeated(work: &mut Work, amount: u64) -> Result<(), ProfileError> {
+    for _ in 0..amount {
+        work.charge(1)?;
+    }
+    Ok(())
+}
+
+fn unknown_operation_work(
+    operation: &PureOperation,
+    profile: &Profile,
+    inputs: &[InputValue<'_>],
+) -> Result<u64, ProfileError> {
+    match operation {
+        PureOperation::Sum { values } => preflight_list_length(*values, profile, inputs),
+        PureOperation::Index { .. } => Ok(1),
+        PureOperation::UniqueFrequency { values, .. } => {
+            let length = preflight_list_length(*values, profile, inputs)?;
+            Ok(u64::from(length != 0) * length)
+        }
+        PureOperation::FirstMaximum {
+            values,
+            priority_indices,
+        } => {
+            let length = preflight_list_length(*values, profile, inputs)?;
+            let mut work = 0_u64;
+            for index in priority_indices {
+                work += 1;
+                if u64::from(*index) >= length {
+                    break;
+                }
+            }
+            Ok(work)
+        }
+        _ => Ok(0),
+    }
+}
+
+fn preflight_list_length(
+    reference: ValueRef,
+    profile: &Profile,
+    inputs: &[InputValue<'_>],
+) -> Result<u64, ProfileError> {
+    match reference {
+        ValueRef::Input(id) => match inputs.get(id.index() as usize) {
+            Some(InputValue::IntegerList(values)) => {
+                Ok(u64::try_from(values.len()).unwrap_or(u64::MAX))
+            }
+            _ => Err(ProfileError::InvalidDefinition {
+                reason: "validated list operation has a non-list input",
+            }),
+        },
+        ValueRef::SampleList(id) => profile
+            .samples()
+            .get(id.index() as usize)
+            .map(|sample| sample.expected_value_count())
+            .ok_or(ProfileError::InvalidReference {
+                reason: "preflight sample list is outside the profile",
+            }),
+        _ => Err(ProfileError::InvalidDefinition {
+            reason: "validated profile list operation has an unsupported list source",
+        }),
+    }
+}
+
+fn push_preflight_dependency<'a>(
+    reference: ValueRef,
+    states: &mut [PreflightState<'a>],
+    stack: &mut Vec<EvalFrame>,
+) -> Result<(), ProfileError> {
+    if let ValueRef::Derived(id) = reference {
+        let index = id.index() as usize;
+        match states
+            .get_mut(index)
+            .ok_or(ProfileError::InvalidReference {
+                reason: "preflight derived reference is outside the profile",
+            })? {
+            PreflightState::Unvisited => {
+                stack
+                    .try_reserve(1)
+                    .map_err(|_| ProfileError::AllocationFailed {
+                        collection: "preflight analysis stack",
+                    })?;
+                states[index] = PreflightState::Visiting;
+                stack.push(EvalFrame::new(index));
+            }
+            PreflightState::Visiting => {
+                return Err(ProfileError::InvalidDefinition {
+                    reason: "cycle encountered in validated preflight dependencies",
+                });
+            }
+            PreflightState::Done(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn preflight_reference_ready(
+    reference: ValueRef,
+    states: &[PreflightState<'_>],
+) -> Result<bool, ProfileError> {
+    match reference {
+        ValueRef::Derived(id) => states
+            .get(id.index() as usize)
+            .map(|state| matches!(state, PreflightState::Done(_)))
+            .ok_or(ProfileError::InvalidReference {
+                reason: "preflight derived reference is outside the profile",
+            }),
+        _ => Ok(true),
+    }
+}
+
+fn known_preflight_value<'a>(
+    reference: ValueRef,
+    inputs: &[InputValue<'a>],
+    states: &[PreflightState<'a>],
+) -> Result<Option<ProfileValue<'a>>, ProfileError> {
+    match reference {
+        ValueRef::Input(id) => match inputs.get(id.index() as usize).copied() {
+            Some(InputValue::Integer(value)) => Ok(Some(ProfileValue::Integer(value))),
+            Some(InputValue::IntegerList(values)) => Ok(Some(ProfileValue::IntegerList(values))),
+            Some(InputValue::Boolean(value)) => Ok(Some(ProfileValue::Boolean(value))),
+            Some(InputValue::OptionalInteger(value)) => {
+                Ok(Some(ProfileValue::OptionalInteger(value)))
+            }
+            Some(InputValue::OptionalIntegerRange(value)) => {
+                Ok(Some(ProfileValue::OptionalIntegerRange(value)))
+            }
+            None => Err(ProfileError::InvalidReference {
+                reason: "preflight input reference is outside validated inputs",
+            }),
+        },
+        ValueRef::SampleList(_) | ValueRef::SampleIndex { .. } => Ok(None),
+        ValueRef::Derived(id) => match states.get(id.index() as usize).copied() {
+            Some(PreflightState::Done(PreflightValue::Known(value))) => Ok(Some(value)),
+            Some(PreflightState::Done(PreflightValue::Unknown)) => Ok(None),
+            Some(PreflightState::Unvisited | PreflightState::Visiting) => {
+                Err(ProfileError::InvalidDefinition {
+                    reason: "preflight derived dependency was not completed",
+                })
+            }
+            None => Err(ProfileError::InvalidReference {
+                reason: "preflight derived reference is outside the profile",
+            }),
+        },
+    }
+}
+
 fn evaluate_reference<'a>(
     reference: ValueRef,
     profile: &Profile,
