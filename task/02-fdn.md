@@ -1,6 +1,6 @@
 # Phase 02 — FDN language
 
-Status: pending; do not start until previous phase accepted.
+Status: authorized and in progress. Phase 1 was accepted at `2fd8877`.
 
 Source: technical spec v3 §§7, 10–11, 14.1, 16–17.
 

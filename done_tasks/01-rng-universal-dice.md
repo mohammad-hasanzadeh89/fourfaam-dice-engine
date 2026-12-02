@@ -1,6 +1,6 @@
 # Phase 01 — deterministic RNG and universal dice
 
-Status: pending. Source: v3 §§3–5, 7, 9–11, 13–14.1, 14.3, 16.2.
+Status: accepted by the owner at candidate `2fd8877` and archived. See the Phase 1 gate report in `PROGRESS.md`. Source: v3 §§3–5, 7, 9–11, 13–14.1, 14.3, 16.2.
 
 ## Delivery sequence
 1. Worker establishes minimal workspace/features, shared errors, RNG/BYOR contracts, checked bounds, versioned deterministic interfaces and license/CI policy; coordinator reviews and commits before dependent tasks. Choose maintained compatible dependencies; record versions and contract decisions. No need to settle all future API signatures now.

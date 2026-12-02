@@ -1,14 +1,14 @@
 # Resume checkpoint
 
-Status: Phase 1 is at the owner acceptance gate. Candidate `2fd8877` passed the coordinator verification matrix; independent review found no remaining substantive defect. Phase not closed.
+Status: Phase 1 accepted by the owner at candidate `2fd8877` and archived. Phase 2 implementation is authorized.
 
-Current phase: 01 — deterministic RNG and universal dice.
-Next: owner checks actual quota and approves or requests changes. Do not close Phase 1, move the task file, or start Phase 2 before approval.
+Current phase: 02 — FDN language.
+Next: delegate the typed AST and RNG-free validation prerequisite, then implement the existing Phase 2 task in committed increments. No production probability or later-phase rule/profile implementation.
 
 | Phase | Status |
 |---|---|
-| 01 | Awaiting owner approval |
-| 02 | Pending |
+| 01 | Accepted (`2fd8877`) |
+| 02 | In progress |
 | 03 | Pending |
 | 04 | Pending |
 | 05 | Pending |
@@ -38,16 +38,16 @@ Next: owner checks actual quota and approves or requests changes. Do not close P
 - P01-D1 repair 1: candidate `c100ca7` from `bf8913ec-66a4-4ce` integrated as `ca6aa0d`. Only the minimal-config test import was gated; no vector or production changes. Worker reproduced zero lint failures in minimal configuration.
 - P01-D2: `0ae4616` integrated as `9d88b45`. Four fixed/scripted and independent interval-based tests, including reduced-width exhaustive equal-preimage counts and full-width rejection/mapping boundaries; no production probability code.
 - P01-D3: `e8e8a56` integrated as `46bdf51`. Coordinator ran `./scripts/phase-1-wasm-smoke.sh`: exit 0. Node v26.13.0 executed bare `wasm32-unknown-unknown`; native and WASM matched all 433 report bytes (dice, seed/stream, rejection and snapshot continuation). Worker separately verified mismatch detection (exit 1 for a deliberately changed native report). Browser, WASM entropy, official bindings and non-Linux-x86-64 native targets were not tested.
-- P01-R: isolated independent reviewer `8f051664-782c-4c3` is reviewing committed `9283dc4`. At that commit the coordinator's final matrix passed default/full tests (57/59), default/full strict Clippy, fmt, strict docs, default/minimal/chacha8-only/seed-derivation-only WASM compile, Node runtime smoke, reference generator, locked metadata/dependency tree, and unchanged-spec/diff checks. Minimal and three individual-feature workspace tests plus minimal strict Clippy exited 101: Cargo auto-discovers the WASM smoke example without its required ChaCha8/seed-derivation features (`E0432`/`E0599`). Core minimal WASM compile passed; this is a workspace example target defect.
+- P01-R: isolated independent reviewer `8f051664-782c-4c3` reviewed committed `9283dc4`. At that commit the coordinator's final matrix passed default/full tests (57/59), default/full strict Clippy, fmt, strict docs, default/minimal/chacha8-only/seed-derivation-only WASM compile, Node runtime smoke, reference generator, locked metadata/dependency tree, and unchanged-spec/diff checks. Minimal and three individual-feature workspace tests plus minimal strict Clippy exited 101: Cargo auto-discovers the WASM smoke example without its required ChaCha8/seed-derivation features (`E0432`/`E0599`). Core minimal WASM compile passed; this is a workspace example target defect.
 - P01-D3 repair 1: integrated `2fd8877` from `d62d78ca-822c-47f`. Scope: test example `required-features = ["chacha8", "seed-derivation"]` and smoke doc; no production feature definitions/dependencies changed. Worker transcript confirms `openai/gpt-6-luna`, `max`, isolated checkout. Reviewer was given the exact committed delta `9283dc4..2fd8877`.
-- The owner selects the coordinator model and reasoning level through Pi and authorized the current session. Phase acceptance and owner quota check have not been reached.
+- The owner selects the coordinator model and reasoning level through Pi and authorized the current session.
 
 ## Phase 1 gate report
 
 - Starting scaffold `000ddc2`; clean delegation baseline `cf5e6fe`; reviewed and verified candidate `2fd8877e8cc2434b4cb9807b703d34c35d347f7c` on `dev`.
 - P01-R independent reviewer `8f051664-782c-4c3` inspected the full assembled `9283dc4`, then the exact delta `9283dc4..2fd8877`. No additional substantive findings; example feature requirements match the APIs and resolve the known preset blocker. Reviewer builds were at `9283dc4`; coordinator ran the repaired candidate matrix below.
 - Scope: deterministic ChaCha8/BYOR, raw/integer/UTF-8/native entropy seeds, named derivation and numeric streams, typed portable snapshots, universal and custom/weighted dice, random utilities, checked budgets and stateful/explicit APIs, independent vectors, and bare WASM execution. Versioned decisions are in `docs/DECISIONS.md` D003–D007. No FDN, 4Faam6, final Serde integration, production probability, or official bindings.
-- Owner quota: not supplied. Owner approval: pending. `task/01-rng-universal-dice.md` remains in `task/`. No push or publication.
+- Owner approval: accepted candidate `2fd8877` and authorized Phase 2. Quota values were not supplied. Task archived to `done_tasks/01-rng-universal-dice.md`. Outstanding browser/WASM entropy requirements are tracked in `task/08-wasm.md`; release platform and automated license audits in `task/10-release.md`. Owner confirmed these are not Phase 1 blockers. No push or publication.
 
 ## Coordinator verification of candidate `2fd8877`
 
@@ -64,7 +64,7 @@ All commands below exited 0 on Linux x86-64:
 | Locked dependency graph | `cargo metadata --locked --format-version 1 --all-features`; `cargo tree --locked --workspace --all-features --target all` |
 | Source-of-truth and whitespace | `git diff --exit-code 000ddc2 -- docs/specs`; `git diff --check 000ddc2..HEAD` |
 
-Limits of verification: `cargo-deny` is not installed and remote CI has not executed; locked-metadata and manual license-text review are not an automated audit. Bare WASM entropy/full is unsupported; browser execution, other native OS/architectures, and official bindings are not claimed. No Phase 2 work or publication.
+Limits of verification: `cargo-deny` is not installed and remote CI has not executed; locked-metadata and manual license-text review are not an automated audit. Bare WASM entropy/full is unsupported; browser execution, other native OS/architectures, and official bindings are not claimed. No Phase 2 work was included in this candidate; no publication.
 
 ## Gate report template
 - Phase / starting and candidate commit:
