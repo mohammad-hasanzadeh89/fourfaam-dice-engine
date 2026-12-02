@@ -8,3 +8,22 @@ publish = false
 
 [lib]
 path = "src/lib.rs"
+
+[lints.cargo]
+# Optional capability dependencies are wired before their assigned later-phase modules.
+unused_dependencies = "allow"
+
+[features]
+default = ["std", "chacha8", "seed-derivation"]
+std = ["rand_core/std", "rand_chacha?/std", "blake3?/std", "serde?/std"]
+chacha8 = ["dep:rand_chacha"]
+seed-derivation = ["dep:blake3"]
+entropy = ["rand_core/os_rng"]
+serde = ["dep:serde"]
+full = ["std", "chacha8", "seed-derivation", "entropy", "serde"]
+
+[dependencies]
+rand_core = { version = "0.9.3", default-features = false }
+rand_chacha = { version = "0.9.0", default-features = false, optional = true }
+blake3 = { version = "1.8.2", default-features = false, optional = true }
+serde = { version = "1.0.228", default-features = false, optional = true }

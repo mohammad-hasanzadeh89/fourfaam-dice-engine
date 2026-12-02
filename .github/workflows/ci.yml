@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust checks (${{ matrix.features }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        features:
+          - default
+          - minimal
+          - full
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Test selected feature set
+        shell: bash
+        run: |
+          case "${{ matrix.features }}" in
+            default) cargo test --workspace --locked ;;
+            minimal) cargo test --workspace --no-default-features --locked ;;
+            full) cargo test --workspace --no-default-features --features full --locked ;;
+          esac
+      - name: Clippy feature presets
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+          cargo clippy --workspace --all-targets --no-default-features --features full --locked -- -D warnings
+      - name: Check core WASM default and minimal
+        run: |
+          cargo check -p fourfaam-dice-engine --target wasm32-unknown-unknown --locked
+          cargo check -p fourfaam-dice-engine --target wasm32-unknown-unknown --no-default-features --locked
+
+  dependency-policy:
+    name: Dependency and license policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: EmbarkStudios/cargo-deny-action@v2

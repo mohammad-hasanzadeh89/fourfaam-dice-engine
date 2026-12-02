@@ -1,6 +1,6 @@
 # 4Faam Dice Engine
 
-Target public release: 0.1.0. **Scaffold only; no dice functionality implemented.**
+Target public release: 0.1.0. **Phase 1 foundation; dice sampling and generator implementations are in progress.**
 
 Standalone Rust and WASM dice engine. Universal dice and FDN are the foundation; 4Faam6 is a versioned FDN rule profile. Production exact probability analysis is phase 9, not a prerequisite for local game integration.
 
@@ -13,4 +13,4 @@ Standalone Rust and WASM dice engine. Universal dice and FDN are the foundation;
 - `docs/PI-SETUP.md` gives Pop!_OS, Pi and worktree setup steps.
 - `START-PHASE-1.md` is the first coordinator prompt.
 
-The workspace intentionally has no dependencies and no production implementation. The WASM wrapper is added when useful, with early core WASM smoke tests. MIT-only licensing is approved; the actual copyright attribution must be supplied by the owner before publication. Do not publish from this scaffold (`publish = false`).
+The Phase 1 foundation exposes the raw-u64 BYOR contract, a `rand_core` adapter, shared errors, checked limits/budget accounting, deterministic contract version names, and a dependency/license policy. See [the foundation contract](docs/phase-1-foundation.md) for feature edges, target support, and accounting rules. Dice sampling, ChaCha8 generation, seeds, derivation, entropy APIs, snapshots, and later engine features are not implemented yet. MIT-only licensing is approved; the actual copyright attribution must be supplied by the owner before publication. The crate remains `publish = false`.
