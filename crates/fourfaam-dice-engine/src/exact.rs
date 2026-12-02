@@ -587,6 +587,10 @@ pub struct RoundingConfig {
     /// Directional or magnitude interpretation.
     pub convention: RoundingConvention,
     /// Optional integer minimum magnitude applied after rounding to nonzero input.
+    #[cfg_attr(
+        feature = "serde",
+        serde(with = "crate::serialization::option_decimal_u128")
+    )]
     pub minimum_magnitude: Option<u128>,
 }
 
@@ -770,12 +774,21 @@ impl serde::Serialize for ExactRational {
     where
         S: serde::Serializer,
     {
-        use serde::ser::SerializeStruct;
+        #[derive(serde::Serialize)]
+        struct RationalWire {
+            #[serde(with = "crate::serialization::decimal_i128")]
+            numerator: i128,
+            #[serde(with = "crate::serialization::decimal_u128")]
+            denominator: u128,
+        }
 
-        let mut state = serializer.serialize_struct("ExactRational", 2)?;
-        state.serialize_field("numerator", &self.numerator)?;
-        state.serialize_field("denominator", &self.denominator)?;
-        state.end()
+        serde::Serialize::serialize(
+            &RationalWire {
+                numerator: self.numerator,
+                denominator: self.denominator,
+            },
+            serializer,
+        )
     }
 }
 
@@ -788,13 +801,15 @@ impl<'de> serde::Deserialize<'de> for ExactRational {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct RationalWire {
+            #[serde(with = "crate::serialization::decimal_i128")]
             numerator: i128,
+            #[serde(with = "crate::serialization::decimal_u128")]
             denominator: u128,
         }
 
         let wire = <RationalWire as serde::Deserialize>::deserialize(deserializer)?;
-        let rational = Self::from_parts(wire.numerator, wire.denominator)
-            .map_err(serde::de::Error::custom)?;
+        let rational =
+            Self::from_parts(wire.numerator, wire.denominator).map_err(serde::de::Error::custom)?;
         if rational.numerator != wire.numerator || rational.denominator != wire.denominator {
             return Err(serde::de::Error::custom(
                 "exact rational components are not in canonical reduced form",

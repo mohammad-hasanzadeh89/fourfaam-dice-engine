@@ -89,10 +89,7 @@ impl NumericFaces {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct NumericFacesRoll {
-    #[cfg_attr(
-        feature = "serde",
-        serde(with = "crate::serialization::face_indices")
-    )]
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::face_indices"))]
     face_indices: Vec<usize>,
     #[cfg_attr(
         feature = "serde",
@@ -238,10 +235,7 @@ impl<T> WeightedFaces<T> {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct WeightedRoll {
-    #[cfg_attr(
-        feature = "serde",
-        serde(with = "crate::serialization::face_indices")
-    )]
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::face_indices"))]
     pub(crate) face_indices: Vec<usize>,
 }
 
@@ -505,7 +499,6 @@ fn validate_count(count: u64, budget: &Budget) -> Result<usize, Error> {
     usize::try_from(count).map_err(|_| Error::arithmetic_overflow("converting dice count to usize"))
 }
 
-
 #[cfg(feature = "serde")]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -523,10 +516,14 @@ impl<'de> serde::Deserialize<'de> for NumericRoll {
     {
         let wire = NumericRollWire::deserialize(deserializer)?;
         if wire.sides == 0 {
-            return Err(serde::de::Error::custom("numeric roll sides must be positive"));
+            return Err(serde::de::Error::custom(
+                "numeric roll sides must be positive",
+            ));
         }
         if wire.values.is_empty() {
-            return Err(serde::de::Error::custom("numeric roll values must not be empty"));
+            return Err(serde::de::Error::custom(
+                "numeric roll values must not be empty",
+            ));
         }
         let mut total = 0_u128;
         for &value in &wire.values {
@@ -562,8 +559,7 @@ impl<'de> serde::Deserialize<'de> for NumericFaces {
         D: serde::Deserializer<'de>,
     {
         let wire = NumericFacesWire::deserialize(deserializer)?;
-        Self::new(wire.values, Limits::unlimited())
-            .map_err(serde::de::Error::custom)
+        Self::new(wire.values, Limits::unlimited()).map_err(serde::de::Error::custom)
     }
 }
 
@@ -667,7 +663,9 @@ impl<'de> serde::Deserialize<'de> for WeightedRoll {
     {
         let wire = WeightedRollWire::deserialize(deserializer)?;
         if wire.face_indices.is_empty() {
-            return Err(serde::de::Error::custom("weighted roll indices must not be empty"));
+            return Err(serde::de::Error::custom(
+                "weighted roll indices must not be empty",
+            ));
         }
         Ok(Self {
             face_indices: wire.face_indices,

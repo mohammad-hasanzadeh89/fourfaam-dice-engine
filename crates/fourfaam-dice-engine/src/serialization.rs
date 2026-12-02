@@ -5,10 +5,10 @@
 //! [`crate::limits::Limits`].
 
 use alloc::vec::Vec;
+use core::fmt;
+use serde::Serializer;
 use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
-use serde::Serializer;
-use core::fmt;
 
 /// Maximum number of entries accepted when decoding a face definition.
 ///
@@ -49,7 +49,11 @@ where
         type Value = Vec<T>;
 
         fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(formatter, "a sequence with at most {} entries", self.maximum)
+            write!(
+                formatter,
+                "a sequence with at most {} entries",
+                self.maximum
+            )
         }
 
         fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
@@ -124,9 +128,7 @@ where
 }
 
 /// Deserialize a face-definition entry list under the public wire cap.
-pub(crate) fn deserialize_face_entries<'de, D, T>(
-    deserializer: D,
-) -> Result<Vec<T>, D::Error>
+pub(crate) fn deserialize_face_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -135,9 +137,7 @@ where
 }
 
 /// Deserialize a roll-trace entry list under the public wire cap.
-pub(crate) fn deserialize_roll_entries<'de, D, T>(
-    deserializer: D,
-) -> Result<Vec<T>, D::Error>
+pub(crate) fn deserialize_roll_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -149,14 +149,28 @@ macro_rules! decimal_string_module {
     ($module:ident, $ty:ty, $maximum_digits:expr) => {
         pub(crate) mod $module {
             use core::fmt;
-            use serde::de::{self, Deserializer, Visitor};
             use serde::Serializer;
+            use serde::de::{self, Deserializer, Visitor};
 
             pub fn serialize<S>(value: &$ty, serializer: S) -> Result<S::Ok, S::Error>
             where
                 S: Serializer,
             {
                 serializer.collect_str(value)
+            }
+
+            pub(crate) fn parse(value: &str) -> Result<$ty, &'static str> {
+                let bytes = value.as_bytes();
+                if bytes.is_empty()
+                    || bytes.len() > $maximum_digits
+                    || (bytes.len() > 1 && bytes[0] == b'0')
+                    || !bytes.iter().all(u8::is_ascii_digit)
+                {
+                    return Err("invalid canonical unsigned decimal string");
+                }
+                value
+                    .parse::<$ty>()
+                    .map_err(|_| "unsigned decimal value is out of range")
             }
 
             pub fn deserialize<'de, D>(deserializer: D) -> Result<$ty, D::Error>
@@ -176,17 +190,7 @@ macro_rules! decimal_string_module {
                     where
                         E: de::Error,
                     {
-                        let bytes = value.as_bytes();
-                        if bytes.is_empty()
-                            || bytes.len() > $maximum_digits
-                            || (bytes.len() > 1 && bytes[0] == b'0')
-                            || !bytes.iter().all(u8::is_ascii_digit)
-                        {
-                            return Err(E::custom("invalid canonical unsigned decimal string"));
-                        }
-                        value
-                            .parse::<$ty>()
-                            .map_err(|_| E::custom("unsigned decimal value is out of range"))
+                        super::$module::parse(value).map_err(E::custom)
                     }
                 }
 
@@ -196,25 +200,125 @@ macro_rules! decimal_string_module {
     };
 }
 
+macro_rules! decimal_signed_string_module {
+    ($module:ident, $ty:ty, $maximum_digits:expr) => {
+        pub(crate) mod $module {
+            use core::fmt;
+            use serde::Serializer;
+            use serde::de::{self, Deserializer, Visitor};
+
+            pub fn serialize<S>(value: &$ty, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: Serializer,
+            {
+                serializer.collect_str(value)
+            }
+
+            pub(crate) fn parse(value: &str) -> Result<$ty, &'static str> {
+                let bytes = value.as_bytes();
+                let (negative, digits) = match bytes.first() {
+                    Some(b'-') => (true, &bytes[1..]),
+                    _ => (false, bytes),
+                };
+                if digits.is_empty()
+                    || bytes.len() > $maximum_digits
+                    || !digits.iter().all(u8::is_ascii_digit)
+                    || (digits.len() > 1 && digits[0] == b'0')
+                    || (negative && digits == b"0")
+                {
+                    return Err("invalid canonical signed decimal string");
+                }
+                value
+                    .parse::<$ty>()
+                    .map_err(|_| "signed decimal value is out of range")
+            }
+
+            pub fn deserialize<'de, D>(deserializer: D) -> Result<$ty, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                struct DecimalVisitor;
+
+                impl<'de> Visitor<'de> for DecimalVisitor {
+                    type Value = $ty;
+
+                    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        formatter.write_str("a canonical signed decimal string")
+                    }
+
+                    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+                    where
+                        E: de::Error,
+                    {
+                        super::$module::parse(value).map_err(E::custom)
+                    }
+                }
+
+                deserializer.deserialize_str(DecimalVisitor)
+            }
+        }
+    };
+}
+
+#[cfg(feature = "chacha8")]
 decimal_string_module!(decimal_u64, u64, 20);
 decimal_string_module!(decimal_u128, u128, 39);
+decimal_signed_string_module!(decimal_i128, i128, 40);
+
+/// Canonical optional unsigned decimal encoding for wide JSON integers.
+pub(crate) mod option_decimal_u128 {
+    use alloc::string::{String, ToString};
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S>(value: &Option<u128>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match value {
+            Some(number) => serializer.serialize_some(&number.to_string()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<u128>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Option::<String>::deserialize(deserializer)?
+            .as_deref()
+            .map(super::decimal_u128::parse)
+            .transpose()
+            .map_err(D::Error::custom)
+    }
+}
 
 /// Serialize `usize` face indices as portable `u64` sequence elements.
 pub(crate) mod face_indices {
     use super::{MAX_SERDE_FACE_ENTRIES, MAX_SERDE_ROLL_ENTRIES, deserialize_bounded_vec};
     use alloc::vec::Vec;
+    use serde::Serializer;
     use serde::de::{self, Deserializer};
     use serde::ser::SerializeSeq;
-    use serde::Serializer;
 
     pub fn serialize<S>(indices: &[usize], serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
+        if indices.len() > MAX_SERDE_ROLL_ENTRIES {
+            return Err(serde::ser::Error::custom(
+                "sequence exceeds the configured Serde collection limit",
+            ));
+        }
         let mut sequence = serializer.serialize_seq(Some(indices.len()))?;
         for &index in indices {
             let index = u64::try_from(index)
                 .map_err(|_| serde::ser::Error::custom("face index exceeds portable u64"))?;
+            if index >= MAX_SERDE_FACE_ENTRIES as u64 {
+                return Err(serde::ser::Error::custom(
+                    "face index is outside the maximum portable face-definition range",
+                ));
+            }
             sequence.serialize_element(&index)?;
         }
         sequence.end()
@@ -246,8 +350,9 @@ pub(crate) mod face_indices {
 #[cfg(test)]
 mod tests {
     use super::deserialize_bounded_vec;
-    use serde::de::{self, DeserializeSeed, SeqAccess, Visitor};
+    use alloc::string::ToString;
     use serde::Deserializer;
+    use serde::de::{self, DeserializeSeed, SeqAccess, Visitor};
 
     struct LyingDeserializer;
 
@@ -268,6 +373,10 @@ mod tests {
             visitor.visit_seq(LyingSeq { yielded: false })
         }
 
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes byte_buf option
+            unit unit_struct newtype_struct tuple tuple_struct map struct enum identifier ignored_any
+        }
     }
 
     struct LyingSeq {
@@ -285,7 +394,8 @@ mod tests {
                 return Ok(None);
             }
             self.yielded = true;
-            seed.deserialize(serde::de::value::U8Deserializer::new(7)).map(Some)
+            seed.deserialize(serde::de::value::U8Deserializer::new(7))
+                .map(Some)
         }
 
         fn size_hint(&self) -> Option<usize> {
@@ -301,12 +411,11 @@ mod tests {
 
     #[test]
     fn bounded_vec_rejects_an_extra_value_without_retaining_it() {
-        let error = deserialize_bounded_vec::<_, u8>(
+        let error: serde::de::value::Error = deserialize_bounded_vec::<_, u8>(
             serde::de::value::SeqDeserializer::new([1_u8, 2].into_iter()),
             1,
         )
         .unwrap_err();
         assert!(error.to_string().contains("collection limit"));
     }
-
 }
