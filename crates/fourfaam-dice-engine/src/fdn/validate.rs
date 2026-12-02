@@ -350,16 +350,20 @@ pub(crate) fn validate_pool(
                         Some((false, _)) => {}
                         Some((true, _)) | None => {
                             if always_matches(possibility) {
-                                minimum_draws = minimum_draws
-                                    .checked_add(
-                                        minimum_active.checked_mul(*extra_per_chain).ok_or(
-                                            Error::arithmetic_overflow(
-                                                "summing guaranteed bounded-explosion draws",
-                                            ),
-                                        )?,
-                                    )
+                                let additional_minimum = minimum_active
+                                    .checked_mul(*extra_per_chain)
                                     .ok_or(Error::arithmetic_overflow(
                                         "summing guaranteed bounded-explosion draws",
+                                    ))?;
+                                minimum_draws = minimum_draws
+                                    .checked_add(additional_minimum)
+                                    .ok_or(Error::arithmetic_overflow(
+                                        "summing guaranteed bounded-explosion draws",
+                                    ))?;
+                                minimum_active = minimum_active
+                                    .checked_add(additional_minimum)
+                                    .ok_or(Error::arithmetic_overflow(
+                                        "summing guaranteed bounded-explosion active dice",
                                     ))?;
                             }
                             let additional_max = maximum_active

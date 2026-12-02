@@ -225,6 +225,105 @@ fn terminal_reducers_and_known_selection_bounds_are_validated() {
 }
 
 #[test]
+fn guaranteed_bounded_explosions_accumulate_minimum_active_dice_and_draws() {
+    let modifiers = || {
+        vec![
+            PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(2),
+            },
+            PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(2),
+            },
+        ]
+    };
+
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_logical_draws = Some(9);
+    let expression = pool_expr(limits, 1, PoolFaces::Standard { sides: 1 }, modifiers()).unwrap();
+    assert_eq!(expression.validation_report().minimum_logical_draws(), 9);
+    assert_eq!(
+        expression.validation_report().maximum_logical_draws(),
+        Some(9)
+    );
+
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_logical_draws = Some(8);
+    assert!(matches!(
+        pool_expr(limits, 1, PoolFaces::Standard { sides: 1 }, modifiers(),),
+        Err(fourfaam_dice_engine::fdn::FdnError::Core(
+            Error::LimitExceeded {
+                resource: ResourceLimit::LogicalDraws,
+                limit: 8,
+                attempted: 9,
+            }
+        ))
+    ));
+
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_logical_draws = Some(9);
+    limits.dice.max_raw_rng_calls = Some(8);
+    assert!(matches!(
+        pool_expr(limits, 1, PoolFaces::Standard { sides: 1 }, modifiers(),),
+        Err(fourfaam_dice_engine::fdn::FdnError::Core(
+            Error::LimitExceeded {
+                resource: ResourceLimit::RawRngCalls,
+                limit: 8,
+                attempted: 9,
+            }
+        ))
+    ));
+
+    let conditional = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 6 },
+        vec![PoolModifier::Explode {
+            condition: Some(Condition::equal(1)),
+            max_extra_rolls: Some(2),
+        }],
+    )
+    .unwrap();
+    assert_eq!(conditional.validation_report().minimum_logical_draws(), 1);
+    assert_eq!(
+        conditional.validation_report().maximum_logical_draws(),
+        Some(3)
+    );
+
+    let disabled = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 1 },
+        vec![PoolModifier::Explode {
+            condition: None,
+            max_extra_rolls: Some(0),
+        }],
+    )
+    .unwrap();
+    assert_eq!(disabled.validation_report().minimum_logical_draws(), 1);
+    assert_eq!(
+        disabled.validation_report().maximum_logical_draws(),
+        Some(1)
+    );
+
+    assert!(matches!(
+        pool_expr(
+            ExpressionLimits::unlimited(),
+            u64::MAX,
+            PoolFaces::Standard { sides: 1 },
+            vec![PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(1),
+            }],
+        ),
+        Err(fourfaam_dice_engine::fdn::FdnError::Core(
+            Error::ArithmeticOverflow { .. }
+        ))
+    ));
+}
+
+#[test]
 fn recursive_nontermination_proof_is_local_and_respects_unreachable_modifiers() {
     let reroll = pool_expr(
         ExpressionLimits::default(),
@@ -444,6 +543,34 @@ fn binary_nodes_require_distinct_occurrence_nodes() {
     let one_b = builder.integer(1).unwrap();
     let root = builder.binary(BinaryOperator::Add, one_a, one_b).unwrap();
     assert_eq!(builder.build(root).unwrap().scalar_node_count(), 3);
+}
+
+#[test]
+fn binary_node_preserves_left_right_identity_when_right_is_inserted_first() {
+    let mut builder = ExpressionBuilder::new();
+    let right = builder.integer(2).unwrap();
+    let left = builder.integer(1).unwrap();
+    let root = builder
+        .binary(BinaryOperator::Subtract, left, right)
+        .unwrap();
+    let expression = builder.build(root).unwrap();
+
+    assert!(matches!(
+        expression.node(root),
+        Some(ScalarNode::Binary {
+            operator: BinaryOperator::Subtract,
+            left: actual_left,
+            right: actual_right,
+        }) if *actual_left == left && *actual_right == right
+    ));
+    assert!(matches!(
+        expression.node(left),
+        Some(ScalarNode::Integer(1))
+    ));
+    assert!(matches!(
+        expression.node(right),
+        Some(ScalarNode::Integer(2))
+    ));
 }
 
 #[test]
