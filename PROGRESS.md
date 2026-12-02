@@ -3,7 +3,7 @@
 Status: Phase 1 accepted by the owner at candidate `2fd8877` and archived. Phase 2 implementation is authorized.
 
 Current phase: 02 — FDN language.
-Next: close the typed AST prerequisite's targeted verification repair while the independent exact arithmetic work proceeds; start parser/evaluator followups only against verified contracts. No production probability or later-phase rule/profile implementation.
+Next: implement the lexer/parser against the verified typed AST while the independent exact arithmetic work proceeds; then build bounded evaluation and formatting/tooling on the committed contracts. No production probability or later-phase rule/profile implementation.
 
 | Phase | Status |
 |---|---|
@@ -70,6 +70,8 @@ Limits of verification: `cargo-deny` is not installed and remote CI has not exec
 
 - Clean Phase 2 baseline `ec23d51`; P02-A typed AST, programmatic validation and additive `expressions` feature dispatched to isolated Luna 6 Max worker `a0e6d404-0434-457`. Accepted Phase 1 is not being reopened. Downstream parser and evaluation tasks will use committed interfaces.
 - P02-A candidate `4dfbd09` inspected and cherry-picked as `9c325fc`. Coordinator archive checks: minimal native tests (38), minimal strict Clippy, and default/expressions-only WASM compile exit 0. Default and expressions-only tests exit 101 (`fdn_ast.rs` nesting-depth test expects a limit of 3 but configures only the source-byte limit), default/expressions-only strict Clippy exit 101 (`validate.rs` implicit saturating subtraction of abstract lower bound), and fmt exits 1. AST integration notes were missing. Candidate is a committed repair baseline, not a passed prerequisite.
+- Clean baseline `c8125bc`: dispatched P02-A repair 1 (`3d1ba022-ee07-4c8`, failing fixture, lint, formatting, AST integration notes) and independent P02-B (`5ac95088-62e8-40e`, checked exact rationals and FDN rounding prerequisites). Paths do not overlap; the numeric primitives do not depend on the AST.
+- P02-A repair 1 integrated as `58101a3`; the depth/source test caps are independent, strict lint/fmt fixed, and `docs/phase-2-fdn-ast.md` documents the parser and evaluation seams. Coordinator reran fmt, locked default/minimal/expressions-only workspace tests (69/38/50), default and expressions-only strict Clippy, and default/expressions-only bare WASM checks: all exit 0. Typed AST prerequisite is ready for downstream work.
 
 ## Gate report template
 - Phase / starting and candidate commit:
