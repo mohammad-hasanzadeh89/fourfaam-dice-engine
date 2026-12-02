@@ -5,6 +5,7 @@ use core::convert::TryFrom;
 use core::fmt;
 
 use crate::budget::BudgetUsage;
+use crate::exact::{ExactError, ExactRational};
 use crate::fdn::profile::{
     self, InputValue, IntegerRange, PreflightLimits, ProfileError, ProfileEvaluation,
     ProfileIdentity, ProfileSamplingError, ProfileValue, SampleBinding,
@@ -12,6 +13,7 @@ use crate::fdn::profile::{
 use crate::fdn::{EvaluationConfig, EvaluationTrace, TraceUsage};
 use crate::rng::RawU64Rng;
 
+use super::outcomes::{OutcomePercentages, OutcomeTable};
 use super::standard::{MAX_SOURCE_VALUES_PER_LIST, StandardOutput, StandardProfile};
 
 /// Which ordered application-owned source list exceeded its bounded profile
@@ -607,6 +609,73 @@ impl FourFaam6Result<'_, '_> {
     #[must_use]
     pub const fn outcome(&self) -> Outcome {
         self.final_roller_tier.outcome()
+    }
+
+    /// Borrow the table entry selected by this result's final roller tier.
+    ///
+    /// This is the intended lookup for direct tables, save-percentage tables,
+    /// and roller-perspective consequence tables. In particular, custom save
+    /// tables use the final roller index here and are not compatibility-inverted.
+    #[must_use]
+    pub fn table_entry<'t, T>(&self, table: &'t OutcomeTable<T>) -> &'t T {
+        table.get_index(self.tier_index)
+    }
+
+    /// Borrow an explicitly effect-perspective consequence row using the
+    /// original compatibility inversion (`9 - final roller tier`).
+    ///
+    /// Opt in only when the table itself is authored in effect-tier order. Do
+    /// not use this for direct or saving-throw percentage tables: both of those
+    /// are indexed by final roller tier through [`Self::table_entry`].
+    #[must_use]
+    pub fn compatibility_effect_entry<'t, T>(&self, table: &'t OutcomeTable<T>) -> &'t T {
+        table.get_index(self.compatibility_effect_index)
+    }
+
+    /// Direct-effect percentage selected by the final roller tier.
+    #[must_use]
+    pub fn direct_percentage(&self, percentages: &OutcomePercentages) -> i128 {
+        *self.table_entry(percentages.direct())
+    }
+
+    /// Saving-throw percentage selected by the final roller tier, without a
+    /// second tier inversion.
+    #[must_use]
+    pub fn saving_throw_percentage(&self, percentages: &OutcomePercentages) -> i128 {
+        *self.table_entry(percentages.saving_throw())
+    }
+
+    /// Exactly scale `amount` by the selected direct-effect percentage.
+    ///
+    /// The returned rational is unrounded. If integer magnitude is required,
+    /// the caller chooses when to call [`ExactRational::round`] and may reuse
+    /// [`crate::exact::FOURFAAM6_ROUNDING_CONFIG`] for standard 4Faam6 rounding.
+    /// No mitigation or minimum effect is applied here.
+    pub fn scale_direct(
+        &self,
+        amount: ExactRational,
+        percentages: &OutcomePercentages,
+    ) -> Result<ExactRational, ExactError> {
+        percentages
+            .direct()
+            .checked_scale_index(amount, self.tier_index)
+    }
+
+    /// Exactly scale `amount` by the selected saving-throw percentage using
+    /// the final roller tier index, without applying compatibility inversion.
+    ///
+    /// The returned rational is unrounded. If integer magnitude is required,
+    /// the caller chooses when to call [`ExactRational::round`] and may reuse
+    /// [`crate::exact::FOURFAAM6_ROUNDING_CONFIG`] for standard 4Faam6 rounding.
+    /// No mitigation or minimum effect is applied here.
+    pub fn scale_saving_throw(
+        &self,
+        amount: ExactRational,
+        percentages: &OutcomePercentages,
+    ) -> Result<ExactRational, ExactError> {
+        percentages
+            .saving_throw()
+            .checked_scale_index(amount, self.tier_index)
     }
 
     /// Original canonical FDN trace for sampled results; `None` for manual
