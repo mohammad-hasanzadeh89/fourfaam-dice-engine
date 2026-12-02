@@ -12,11 +12,11 @@ use fourfaam_dice_engine::random;
 use fourfaam_dice_engine::rng::{RawU64Rng, Seed256};
 
 #[derive(Debug)]
-struct ZeroRng;
+struct OneRng;
 
-impl RawU64Rng for ZeroRng {
+impl RawU64Rng for OneRng {
     fn next_raw_u64(&mut self) -> u64 {
-        0
+        1
     }
 }
 
@@ -24,36 +24,72 @@ impl RawU64Rng for ZeroRng {
 fn seed_is_an_exact_fixed_length_byte_array() {
     let seed = Seed256::from_bytes(core::array::from_fn(|index| index as u8));
     let encoded = serde_json::to_string(&seed).unwrap();
-    assert_eq!(encoded, format!("[{}]", (0_u8..32).map(|v| v.to_string()).collect::<Vec<_>>().join(",")));
+    assert_eq!(
+        encoded,
+        format!(
+            "[{}]",
+            (0_u8..32)
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    );
     assert_eq!(serde_json::from_str::<Seed256>(&encoded).unwrap(), seed);
     assert!(serde_json::from_str::<Seed256>(&format!("[{}]", vec!["0"; 31].join(","))).is_err());
     assert!(serde_json::from_str::<Seed256>(&format!("[{}]", vec!["0"; 33].join(","))).is_err());
-    assert!(serde_json::from_str::<Seed256>(&format!("[{},{}]", vec!["0"; 31].join(","), "256")).is_err());
+    assert!(
+        serde_json::from_str::<Seed256>(&format!("[{},{}]", vec!["0"; 31].join(","), "256"))
+            .is_err()
+    );
 }
 
 #[test]
 fn exact_rational_round_trips_wide_endpoints_and_rejects_noncanonical_parts() {
-    for value in [
-        ExactRational::ZERO,
-        ExactRational::from_parts(i128::MIN, u128::MAX).unwrap(),
-        ExactRational::from_parts(i128::MAX, u128::MAX).unwrap(),
-    ] {
+    let minimum = ExactRational::from_parts(i128::MIN, u128::MAX).unwrap();
+    let maximum = ExactRational::from_parts(i128::MAX, u128::MAX).unwrap();
+    for value in [ExactRational::ZERO, minimum, maximum] {
         let encoded = serde_json::to_string(&value).unwrap();
-        assert_eq!(serde_json::from_str::<ExactRational>(&encoded).unwrap(), value);
+        assert_eq!(
+            serde_json::from_str::<ExactRational>(&encoded).unwrap(),
+            value
+        );
+        assert_eq!(
+            serde_json::from_value::<ExactRational>(serde_json::to_value(value).unwrap()).unwrap(),
+            value
+        );
     }
 
-    let minimum = serde_json::to_value(ExactRational::from_parts(i128::MIN, u128::MAX).unwrap())
-        .unwrap();
-    assert_eq!(minimum["numerator"].to_string(), i128::MIN.to_string());
-    assert_eq!(minimum["denominator"].to_string(), u128::MAX.to_string());
+    let minimum_text = format!(
+        r#"{{"numerator":"{}","denominator":"{}"}}"#,
+        i128::MIN,
+        u128::MAX
+    );
+    assert_eq!(serde_json::to_string(&minimum).unwrap(), minimum_text);
+    let minimum_value = serde_json::to_value(minimum).unwrap();
+    assert_eq!(minimum_value["numerator"], i128::MIN.to_string());
+    assert_eq!(minimum_value["denominator"], u128::MAX.to_string());
+
+    let maximum_value = serde_json::to_value(maximum).unwrap();
+    assert_eq!(maximum_value["numerator"], i128::MAX.to_string());
+    assert_eq!(maximum_value["denominator"], u128::MAX.to_string());
 
     for malformed in [
-        r#"{"numerator":1,"denominator":0}"#,
-        r#"{"numerator":2,"denominator":4}"#,
-        r#"{"numerator":0,"denominator":2}"#,
-        r#"{"numerator":1,"denominator":1,"extra":0}"#,
+        r#"{"numerator":"1","denominator":"0"}"#,
+        r#"{"numerator":"2","denominator":"4"}"#,
+        r#"{"numerator":"0","denominator":"2"}"#,
+        r#"{"numerator":"-0","denominator":"1"}"#,
+        r#"{"numerator":"00","denominator":"1"}"#,
+        r#"{"numerator":"+1","denominator":"1"}"#,
+        r#"{"numerator":"-01","denominator":"1"}"#,
+        r#"{"numerator":"170141183460469231731687303715884105728","denominator":"1"}"#,
+        r#"{"numerator":"1","denominator":"340282366920938463463374607431768211456"}"#,
+        r#"{"numerator":1,"denominator":"1"}"#,
+        r#"{"numerator":"1","denominator":"1","extra":0}"#,
     ] {
-        assert!(serde_json::from_str::<ExactRational>(malformed).is_err(), "{malformed}");
+        assert!(
+            serde_json::from_str::<ExactRational>(malformed).is_err(),
+            "{malformed}"
+        );
     }
 }
 
@@ -64,34 +100,70 @@ fn rounding_and_policy_models_round_trip() {
         convention: RoundingConvention::Directional,
         minimum_magnitude: Some(u128::MAX),
     };
-    assert_eq!(serde_json::from_str::<RoundingConfig>(&serde_json::to_string(&rounding).unwrap()).unwrap(), rounding);
+    let rounding_value = serde_json::to_value(rounding).unwrap();
+    assert_eq!(rounding_value["minimum_magnitude"], u128::MAX.to_string());
+    assert_eq!(
+        serde_json::from_value::<RoundingConfig>(rounding_value).unwrap(),
+        rounding
+    );
+    assert_eq!(
+        serde_json::from_str::<RoundingConfig>(&serde_json::to_string(&rounding).unwrap()).unwrap(),
+        rounding
+    );
+    let no_minimum = RoundingConfig::default();
+    let no_minimum_value = serde_json::to_value(no_minimum).unwrap();
+    assert!(no_minimum_value["minimum_magnitude"].is_null());
+    assert_eq!(
+        serde_json::from_value::<RoundingConfig>(no_minimum_value).unwrap(),
+        no_minimum
+    );
+    for malformed in ["-0", "00", "+1", "340282366920938463463374607431768211456"] {
+        let mut value = serde_json::to_value(no_minimum).unwrap();
+        value["minimum_magnitude"] = serde_json::Value::String(malformed.to_owned());
+        assert!(
+            serde_json::from_value::<RoundingConfig>(value).is_err(),
+            "{malformed}"
+        );
+    }
 
-    for limits in [Limits::default(), Limits::unlimited(), Limits {
-        max_work_units: Some(0),
-        max_logical_draws: Some(7),
-        max_raw_rng_calls: None,
-        max_die_sides: Some(u64::MAX),
-        max_face_list_len: Some(42),
-    }] {
-        assert_eq!(serde_json::from_str::<Limits>(&serde_json::to_string(&limits).unwrap()).unwrap(), limits);
+    for limits in [
+        Limits::default(),
+        Limits::unlimited(),
+        Limits {
+            max_work_units: Some(0),
+            max_logical_draws: Some(7),
+            max_raw_rng_calls: None,
+            max_die_sides: Some(u64::MAX),
+            max_face_list_len: Some(42),
+        },
+    ] {
+        assert_eq!(
+            serde_json::from_str::<Limits>(&serde_json::to_string(&limits).unwrap()).unwrap(),
+            limits
+        );
     }
     let usage = BudgetUsage {
         work_units: u64::MAX,
         logical_draws: 17,
         raw_rng_calls: 19,
     };
-    assert_eq!(serde_json::from_str::<BudgetUsage>(&serde_json::to_string(&usage).unwrap()).unwrap(), usage);
+    assert_eq!(
+        serde_json::from_str::<BudgetUsage>(&serde_json::to_string(&usage).unwrap()).unwrap(),
+        usage
+    );
 }
 
 #[test]
 fn dice_definitions_and_roll_traces_round_trip_reconstructing_cached_totals() {
     let faces = NumericFaces::new(vec![-5, 0, 9, -5], Limits::unlimited()).unwrap();
-    let decoded_faces: NumericFaces = serde_json::from_str(&serde_json::to_string(&faces).unwrap()).unwrap();
+    let decoded_faces: NumericFaces =
+        serde_json::from_str(&serde_json::to_string(&faces).unwrap()).unwrap();
     assert_eq!(decoded_faces, faces);
 
-    let mut rng = ZeroRng;
+    let mut rng = OneRng;
     let numeric: NumericRoll = fourfaam_dice_engine::dice::roll_dice(&mut rng, 3, 6).unwrap();
-    let numeric_decoded: NumericRoll = serde_json::from_str(&serde_json::to_string(&numeric).unwrap()).unwrap();
+    let numeric_decoded: NumericRoll =
+        serde_json::from_str(&serde_json::to_string(&numeric).unwrap()).unwrap();
     assert_eq!(numeric_decoded, numeric);
     assert_eq!(numeric_decoded.values(), [1, 1, 1]);
     assert_eq!(numeric_decoded.total(), 3);
@@ -123,7 +195,10 @@ fn dice_definitions_and_roll_traces_round_trip_reconstructing_cached_totals() {
         serde_json::from_str(&serde_json::to_string(&weighted_roll).unwrap()).unwrap();
     assert_eq!(weighted_roll_decoded, weighted_roll);
     assert_eq!(weighted_roll_decoded.face_indices(), [0, 0]);
-    assert_eq!(weighted_roll_decoded.face_at(&weighted_decoded, 1).unwrap(), "red");
+    assert_eq!(
+        weighted_roll_decoded.face_at(&weighted_decoded, 1).unwrap(),
+        "red"
+    );
 }
 
 #[test]
@@ -133,27 +208,36 @@ fn invalid_dice_definitions_and_roll_invariants_are_rejected() {
     assert!(serde_json::from_str::<NumericRoll>(r#"{"sides":6,"values":[]}"#).is_err());
     assert!(serde_json::from_str::<NumericRoll>(r#"{"sides":6,"values":[0]}"#).is_err());
     assert!(serde_json::from_str::<NumericRoll>(r#"{"sides":6,"values":[7]}"#).is_err());
-    assert!(serde_json::from_str::<NumericFacesRoll>(r#"{"face_indices":[0],"values":[1,2]}"#).is_err());
+    assert!(
+        serde_json::from_str::<NumericFacesRoll>(r#"{"face_indices":[0],"values":[1,2]}"#).is_err()
+    );
     assert!(serde_json::from_str::<WeightedFace<String>>(r#"{"value":"x","weight":0}"#).is_err());
     assert!(serde_json::from_str::<WeightedFaces<String>>(r#"{"faces":[]}"#).is_err());
-    assert!(serde_json::from_str::<WeightedFaces<String>>(
-        r#"{"faces":[{"value":"a","weight":18446744073709551615},{"value":"b","weight":1}]}"#
-    )
-    .is_err());
+    assert!(
+        serde_json::from_str::<WeightedFaces<String>>(
+            r#"{"faces":[{"value":"a","weight":18446744073709551615},{"value":"b","weight":1}]}"#
+        )
+        .is_err()
+    );
     assert!(serde_json::from_str::<WeightedRoll>(r#"{"face_indices":[]}"#).is_err());
     assert!(serde_json::from_str::<WeightedRoll>(r#"{"face_indices":[100000]}"#).is_err());
 }
 
 #[test]
 fn bounded_wire_collections_accept_the_cap_and_reject_larger_data() {
-    let at_cap = vec!["0"; fourfaam_dice_engine::serialization::MAX_SERDE_FACE_ENTRIES]
-        .join(",");
-    let decoded: NumericFaces = serde_json::from_str(&format!(r#"{{"values":[{at_cap}]}}"#)).unwrap();
-    assert_eq!(decoded.len(), fourfaam_dice_engine::serialization::MAX_SERDE_FACE_ENTRIES);
+    let at_cap = vec!["0"; fourfaam_dice_engine::serialization::MAX_SERDE_FACE_ENTRIES].join(",");
+    let decoded: NumericFaces =
+        serde_json::from_str(&format!(r#"{{"values":[{at_cap}]}}"#)).unwrap();
+    assert_eq!(
+        decoded.len(),
+        fourfaam_dice_engine::serialization::MAX_SERDE_FACE_ENTRIES
+    );
 
-    let over_cap = vec!["0"; fourfaam_dice_engine::serialization::MAX_SERDE_FACE_ENTRIES + 1]
-        .join(",");
-    assert!(serde_json::from_str::<NumericFaces>(&format!(r#"{{"values":[{over_cap}]}}"#)).is_err());
+    let over_cap =
+        vec!["0"; fourfaam_dice_engine::serialization::MAX_SERDE_FACE_ENTRIES + 1].join(",");
+    assert!(
+        serde_json::from_str::<NumericFaces>(&format!(r#"{{"values":[{over_cap}]}}"#)).is_err()
+    );
 
     let oversized = NumericFaces::new(
         vec![0; fourfaam_dice_engine::serialization::MAX_SERDE_FACE_ENTRIES + 1],
@@ -166,9 +250,7 @@ fn bounded_wire_collections_accept_the_cap_and_reject_larger_data() {
 #[cfg(feature = "chacha8")]
 mod snapshots {
     use super::*;
-    use fourfaam_dice_engine::rng::{
-        ChaCha8Rng, RngSnapshot, SnapshotError,
-    };
+    use fourfaam_dice_engine::rng::{ChaCha8Rng, RngSnapshot, SnapshotError};
     use fourfaam_dice_engine::version::{
         DICE_SAMPLING_VERSION, RNG_CONTRACT_VERSION, SNAPSHOT_SCHEMA_VERSION,
     };
@@ -181,9 +263,13 @@ mod snapshots {
         let mut limits = Limits::unlimited();
         limits.max_face_list_len = Some(8);
         let custom = NumericFaces::new(vec![-3, 0, 11], limits).unwrap();
-        let _custom_roll = fourfaam_dice_engine::dice::roll_numeric_faces(&mut rng, 3, &custom).unwrap();
+        let _custom_roll =
+            fourfaam_dice_engine::dice::roll_numeric_faces(&mut rng, 3, &custom).unwrap();
         let weighted = WeightedFaces::new(
-            vec![WeightedFace::new("low", 1).unwrap(), WeightedFace::new("high", 4).unwrap()],
+            vec![
+                WeightedFace::new("low", 1).unwrap(),
+                WeightedFace::new("high", 4).unwrap(),
+            ],
             limits,
         )
         .unwrap();
@@ -253,28 +339,46 @@ mod snapshots {
         ));
         let mut rng = valid.clone();
         rng.rng_version = u16::MAX;
-        assert!(matches!(ChaCha8Rng::restore(&rng), Err(SnapshotError::UnsupportedRngVersion { .. })));
+        assert!(matches!(
+            ChaCha8Rng::restore(&rng),
+            Err(SnapshotError::UnsupportedRngVersion { .. })
+        ));
         let mut sampling = valid.clone();
         sampling.sampling_version = u16::MAX;
-        assert!(matches!(ChaCha8Rng::restore(&sampling), Err(SnapshotError::UnsupportedSamplingVersion { .. })));
+        assert!(matches!(
+            ChaCha8Rng::restore(&sampling),
+            Err(SnapshotError::UnsupportedSamplingVersion { .. })
+        ));
         let mut position = valid.clone();
         position.word_position = 1_u128 << 68;
-        assert!(matches!(ChaCha8Rng::restore(&position), Err(SnapshotError::InvalidWordPosition { .. })));
+        assert!(matches!(
+            ChaCha8Rng::restore(&position),
+            Err(SnapshotError::InvalidWordPosition { .. })
+        ));
 
         for (field, bad) in [
             ("schema_version", serde_json::json!(u16::MAX)),
             ("rng_version", serde_json::json!(u16::MAX)),
             ("sampling_version", serde_json::json!(u16::MAX)),
-            ("word_position", serde_json::json!((1_u128 << 68).to_string())),
+            (
+                "word_position",
+                serde_json::json!((1_u128 << 68).to_string()),
+            ),
         ] {
             let mut value = serde_json::to_value(&valid).unwrap();
             value[field] = bad;
-            assert!(serde_json::from_value::<RngSnapshot>(value).is_err(), "{field}");
+            assert!(
+                serde_json::from_value::<RngSnapshot>(value).is_err(),
+                "{field}"
+            );
         }
         for malformed in ["00", "-1", "+1", "1.0", "295147905179352825856"] {
             let mut value = serde_json::to_value(&valid).unwrap();
             value["word_position"] = serde_json::Value::String(malformed.to_owned());
-            assert!(serde_json::from_value::<RngSnapshot>(value).is_err(), "{malformed}");
+            assert!(
+                serde_json::from_value::<RngSnapshot>(value).is_err(),
+                "{malformed}"
+            );
         }
         let mut value = serde_json::to_value(&valid).unwrap();
         value["stream"] = serde_json::Value::Number(u64::MAX.into());
