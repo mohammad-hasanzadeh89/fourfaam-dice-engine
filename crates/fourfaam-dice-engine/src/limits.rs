@@ -12,14 +12,34 @@ use crate::error::{Error, InputError, ResourceLimit};
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Limits {
     /// Maximum charged deterministic work units.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::serialization::deserialize_required_option")
+    )]
     pub max_work_units: Option<u64>,
     /// Maximum logical sample/die draws.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::serialization::deserialize_required_option")
+    )]
     pub max_logical_draws: Option<u64>,
     /// Maximum raw RNG provider calls, including rejected sample candidates.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::serialization::deserialize_required_option")
+    )]
     pub max_raw_rng_calls: Option<u64>,
     /// Maximum sides of a single die; zero sides are always invalid.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::serialization::deserialize_required_option")
+    )]
     pub max_die_sides: Option<u64>,
     /// Maximum length of a caller-supplied face list.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::serialization::deserialize_required_option")
+    )]
     pub max_face_list_len: Option<u64>,
 }
 

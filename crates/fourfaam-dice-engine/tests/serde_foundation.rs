@@ -142,6 +142,28 @@ fn rounding_and_policy_models_round_trip() {
             limits
         );
     }
+    let unlimited_limits = Limits::unlimited();
+    let unlimited_value = serde_json::to_value(unlimited_limits).unwrap();
+    let cap_fields = [
+        "max_work_units",
+        "max_logical_draws",
+        "max_raw_rng_calls",
+        "max_die_sides",
+        "max_face_list_len",
+    ];
+    for field in cap_fields {
+        assert!(unlimited_value[field].is_null(), "{field}");
+        let mut missing = unlimited_value.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<Limits>(missing).is_err(),
+            "omitted Limits.{field} was accepted"
+        );
+    }
+    assert_eq!(
+        serde_json::from_value::<Limits>(unlimited_value).unwrap(),
+        unlimited_limits
+    );
     let usage = BudgetUsage {
         work_units: u64::MAX,
         logical_draws: 17,
