@@ -10,9 +10,11 @@ WASM equality is a runtime parity check, not an independent golden oracle.
 
 Prerequisites are the Rust toolchain, the already-installed
 `wasm32-unknown-unknown` target, Node.js, and the locked Cargo dependencies
-already present in the local cache. This script does not install anything or
-download executables/dependencies; Cargo is run in offline mode. From the
-repository root:
+already present in the local cache. The example requires the `chacha8` and
+`seed-derivation` Cargo features; the core crate's `std` feature is not
+required. The default feature set includes both requirements. This script does
+not install anything or download executables/dependencies; Cargo is run in
+offline mode. From the repository root:
 
 ```sh
 rustc --version
@@ -21,8 +23,9 @@ node --version
 ./scripts/phase-1-wasm-smoke.sh
 ```
 
-The script performs the equivalent steps below. The example is auto-discovered
-by Cargo; neither the manifest nor production source is modified for this test.
+The script performs the equivalent steps below. The example is declared in
+the manifest with its required features; this test does not modify production
+feature definitions or source.
 
 ```sh
 export CARGO_NET_OFFLINE=true

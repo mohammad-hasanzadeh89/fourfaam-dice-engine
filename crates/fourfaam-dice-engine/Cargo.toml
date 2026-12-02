@@ -9,6 +9,10 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[[example]]
+name = "phase_1_wasm_smoke"
+required-features = ["chacha8", "seed-derivation"]
+
 [lints.cargo]
 # Optional capability dependencies are wired before their assigned later-phase modules.
 unused_dependencies = "allow"
