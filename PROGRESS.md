@@ -1,9 +1,9 @@
 # Resume checkpoint
 
-Status: Phase 1 foundation, RNG and sampling candidates integrated on `dev`; the sampling repair and independent vectors/runtime verification are still pending.
+Status: Phase 1 foundation, RNG, sampling and sampling repair integrated on `dev`; independent sampling vectors, Node WASM runtime verification, and a minimal test-target lint repair remain in progress.
 
 Current phase: 01 — deterministic RNG and universal dice.
-Next: repair sampling prevalidation/format/lint, complete independent vectors and the WASM runtime smoke test, then independently review and verify the assembled Phase 1 candidate.
+Next: close the minimal-config RNG vector test lint, complete independent sampling vectors and the WASM runtime smoke test, then independently review and verify the assembled Phase 1 candidate.
 
 | Phase | Status |
 |---|---|
@@ -33,6 +33,8 @@ Next: repair sampling prevalidation/format/lint, complete independent vectors an
 - P01-C: `be6f099` inspected and cherry-picked as `9f40d1f` to establish the committed sampling API baseline. Exported candidate native tests passed (default 30; minimal 29) and default/minimal WASM compiled. `cargo fmt --all -- --check` exited 1 (two expressions in `dice.rs`); strict default/minimal Clippy exited 101 (`random.rs:406`, `clippy::len_zero`). Coordinator inspection additionally found known minimum raw calls not preflighted for nondegenerate operations; this can advance RNG/mutate shuffle despite a statically insufficient cap. Repair 1 is needed before gate verification.
 - Dispatched from clean `dev` at `9617dbf`: P01-C repair 1 (`f764a86a-1258-430`, known minimum raw calls, fmt, lint) and P01-D3 (`8209aec1-90dc-444`, native-versus-Node bare WASM runtime smoke). Independent RNG golden vectors P01-D1 were assigned separately.
 - P01-D1: `383cb0b` integrated as `34104e1`. Standalone Python generator uses no production code; documented BLAKE3 fixture self-checks and fixed vectors cover canonical seed frames, stream zero/nonzero, odd-position restoration, and wrap. Coordinator reran `cargo test -p fourfaam-dice-engine --locked --test rng_golden --quiet`: exit 0, 7 tests passed.
+- Dispatched P01-D2 (`49dfdc65-7908-466`) from clean `404c598`, for independent sampling-boundary/probability reasoning and fixed public API vectors; no production probability feature.
+- P01-C repair 1: `efbe61f` integrated as `a069793`. It preflights known minimum raw calls without changing sampling v1 acceptance/mapping; regression tests distinguish static no-advance errors from runtime rejection and partial shuffle swaps. Coordinator reran locked default/minimal/full native tests (53/34/55), fmt, default/full strict Clippy, default/minimal WASM compile, and strict rustdoc on `a069793`: exit 0. Minimal strict Clippy alone exited 101 because the independent RNG golden test imports `Seed256` when neither feature is enabled. This is a separate P01-D1 test-target issue, not a sampling defect.
 - The owner selects the coordinator model and reasoning level through Pi and authorized the current session. Phase acceptance and owner quota check have not been reached.
 
 ## Gate report template
