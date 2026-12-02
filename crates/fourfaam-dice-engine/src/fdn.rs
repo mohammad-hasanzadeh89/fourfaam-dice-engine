@@ -27,8 +27,9 @@ pub use eval::{
 pub use format::{FormatError, FormatErrorKind, FormatRepresentability, format_canonical};
 pub use limits::{ExpressionLimit, ExpressionLimits};
 pub use metadata::{
-    ChildRole, DescribedNode, DescriptionNodes, ExpressionDescription, OperandType, TypedChild,
-    TypedChildren, Vocabulary, VocabularyCategory, VocabularyEntry, children, describe, vocabulary,
+    ChildRole, DescribedNode, DescriptionNodes, ExpressionDescription, OperandCardinality,
+    OperandType, TypedChild, TypedChildren, Vocabulary, VocabularyCategory, VocabularyEntry,
+    children, describe, vocabulary,
 };
 pub use parser::{
     HARD_NESTING_LIMIT, IntegerDomain, ParseError, ParseErrorKind, parse, parse_with_limits,

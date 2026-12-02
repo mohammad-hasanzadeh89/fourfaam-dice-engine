@@ -3,8 +3,9 @@
 use fourfaam_dice_engine::fdn::{
     BinaryOperator, ChildRole, Comparison, Condition, EvaluationConfig, ExpressionBuilder,
     ExpressionLimits, FormatErrorKind, FormatRepresentability, Function, HARD_NESTING_LIMIT,
-    PoolFaces, PoolModifier, RerollMode, ScalarNode, UnaryOperator, VocabularyCategory, describe,
-    evaluate, format_canonical, parse, parse_with_limits, vocabulary,
+    OperandCardinality, OperandType, PoolFaces, PoolModifier, RerollMode, ScalarNode,
+    UnaryOperator, VocabularyCategory, describe, evaluate, format_canonical, parse,
+    parse_with_limits, vocabulary,
 };
 use fourfaam_dice_engine::rng::RawU64Rng;
 
@@ -76,6 +77,129 @@ fn grammar_vocabulary_forms_canonicalize_and_round_trip() {
         assert!(entry.min_arity() <= entry.max_arity().unwrap_or(u8::MAX));
         assert!(!entry.description().is_empty());
         let _ = (entry.operands(), entry.aliases());
+    }
+}
+
+#[test]
+fn vocabulary_operand_positions_cardinality_and_aggregate_arity_agree() {
+    let vocab = vocabulary();
+    let entry = |token: &str, category| {
+        vocab
+            .iter()
+            .find(|entry| entry.token() == token && entry.category() == category)
+            .unwrap_or_else(|| panic!("missing vocabulary entry {token:?} ({category:?})"))
+    };
+
+    let dice = entry("d", VocabularyCategory::DicePool);
+    assert_eq!(
+        dice.operands(),
+        &[OperandType::UnsignedInteger, OperandType::FaceDefinition]
+    );
+    assert_eq!(
+        dice.operand_cardinalities(),
+        &[OperandCardinality::Optional, OperandCardinality::Required]
+    );
+    assert_eq!((dice.min_arity(), dice.max_arity()), (1, Some(2)));
+
+    let explosion = entry("!", VocabularyCategory::Explosion);
+    assert_eq!(
+        explosion.operands(),
+        &[OperandType::Condition, OperandType::UnsignedInteger]
+    );
+    assert_eq!(
+        explosion.operand_cardinalities(),
+        &[OperandCardinality::Optional, OperandCardinality::Optional]
+    );
+    assert_eq!((explosion.min_arity(), explosion.max_arity()), (0, Some(2)));
+
+    let faces = entry("[", VocabularyCategory::FaceDefinition);
+    assert_eq!(faces.operands(), &[OperandType::SignedInteger]);
+    assert_eq!(
+        faces.operand_cardinalities(),
+        &[OperandCardinality::OneOrMore]
+    );
+    assert_eq!((faces.min_arity(), faces.max_arity()), (1, None));
+
+    for entry in vocab.iter() {
+        let operands = entry.operands();
+        let cardinalities = entry.operand_cardinalities();
+        assert_eq!(
+            operands.len(),
+            cardinalities.len(),
+            "operand positions must be aligned for {:?}",
+            entry.token()
+        );
+        let minimum = cardinalities
+            .iter()
+            .filter(|cardinality| {
+                matches!(
+                    cardinality,
+                    OperandCardinality::Required | OperandCardinality::OneOrMore
+                )
+            })
+            .count() as u8;
+        let maximum = if cardinalities.iter().any(|cardinality| {
+            matches!(
+                cardinality,
+                OperandCardinality::OneOrMore | OperandCardinality::ZeroOrMore
+            )
+        }) {
+            None
+        } else {
+            Some(cardinalities.len() as u8)
+        };
+        assert_eq!(
+            entry.min_arity(),
+            minimum,
+            "minimum arity for {:?}",
+            entry.token()
+        );
+        assert_eq!(
+            entry.max_arity(),
+            maximum,
+            "maximum arity for {:?}",
+            entry.token()
+        );
+    }
+}
+
+#[test]
+fn parser_accepts_optional_dice_count_and_explosion_positions() {
+    for (source, count, condition, bound) in [
+        ("d6", 1, None, None),
+        ("4d6", 4, None, None),
+        ("d6!", 1, None, None),
+        ("d6!1", 1, Some(1), None),
+        ("d6!{1}", 1, None, Some(1)),
+        ("d6!1{1}", 1, Some(1), Some(1)),
+    ] {
+        let expression = parse(source).unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
+        let Some(ScalarNode::DicePool(pool)) = expression.node(expression.root()) else {
+            panic!("{source:?} should produce a dice-pool root")
+        };
+        assert_eq!(pool.count, count, "count for {source:?}");
+        assert_eq!(pool.faces, PoolFaces::Standard { sides: 6 });
+        match (condition, bound, pool.modifiers.as_slice()) {
+            (None, None, []) => {}
+            (
+                condition,
+                bound,
+                [
+                    PoolModifier::Explode {
+                        condition: actual,
+                        max_extra_rolls,
+                    },
+                ],
+            ) => {
+                assert_eq!(
+                    actual.map(|condition| condition.value),
+                    condition,
+                    "condition for {source:?}"
+                );
+                assert_eq!(*max_extra_rolls, bound, "bound for {source:?}");
+            }
+            _ => panic!("unexpected modifiers for {source:?}: {:?}", pool.modifiers),
+        }
     }
 }
 

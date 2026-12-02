@@ -1,6 +1,6 @@
 # Phase 2 FDN tooling: canonical format, description, and vocabulary
 
-The `expressions` feature exposes three allocation-free/RNG-free language tools alongside `fdn::parse`:
+The `expressions` feature exposes three RNG-free language tools alongside `fdn::parse`. Description and vocabulary are allocation-free; canonical formatting deliberately allocates its returned `String` and fallibly reserves output and traversal storage:
 
 ```rust,ignore
 use fourfaam_dice_engine::fdn::{
@@ -57,7 +57,7 @@ Pool modifiers remain in their stored sequence in `DicePool::modifiers`; custom 
 - known equivalent source spellings/shorthand aliases and a short explanation;
 - `is_contextual()`, which marks tokens whose role depends on placement. Examples are unary/binary `+` and `-`, percentile versus remainder `%`, explosion `!`, comparisons that can be bare pool counters, and delimiters serving more than one grammar form.
 
-Arity counts semantic operands/parameters, not every punctuation token. Explosion metadata describes optional condition and optional bound parameters; `d` permits an optional count plus one face definition; functions carry their fixed v1 arities. Alias text describes equivalent syntax, not a promise that spellings are interchangeable in every lexical context. The table is read-only and requires no allocation.
+Each entry's `operand_cardinalities()` is in the same order as `operands()`. Cardinalities are `Required`, `Optional`, `OneOrMore`, or `ZeroOrMore`; aggregate minimum and maximum arity are derived from these positions, with `None` for an unbounded maximum. For example, `d` has an optional `u64` count followed by a required face definition, so `d6` is represented without the first operand; `!` has an optional condition followed by an independently optional unsigned bound, so `d6!{1}` has no condition and does have the second operand. A custom face list has one repeated signed-integer operand position with `OneOrMore` cardinality, retaining the nonempty list rule. Fixed functions have required positions for each argument. Arity counts semantic operands/parameters, not every punctuation token. Alias text describes equivalent syntax, not a promise that spellings are interchangeable in every lexical context. The table remains static, read-only, ordered, and allocation-free.
 
 ## Limits and failure behavior
 

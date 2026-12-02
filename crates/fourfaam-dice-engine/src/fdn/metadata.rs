@@ -292,6 +292,19 @@ pub enum OperandType {
     FaceList,
 }
 
+/// Cardinality of one ordered operand position in a vocabulary form.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OperandCardinality {
+    /// Exactly one operand is required at this position.
+    Required,
+    /// This operand position may be omitted.
+    Optional,
+    /// One or more operands are accepted at this position.
+    OneOrMore,
+    /// Zero or more operands are accepted at this position.
+    ZeroOrMore,
+}
+
 /// Structured role/category of an FDN token or lexical form.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VocabularyCategory {
@@ -331,8 +344,7 @@ pub struct VocabularyEntry {
     token: &'static str,
     category: VocabularyCategory,
     operands: &'static [OperandType],
-    min_arity: u8,
-    max_arity: Option<u8>,
+    operand_cardinalities: &'static [OperandCardinality],
     precedence: Option<u8>,
     aliases: &'static [&'static str],
     contextual: bool,
@@ -358,16 +370,43 @@ impl VocabularyEntry {
         self.operands
     }
 
+    /// Cardinality of each operand position, parallel to [`Self::operands`].
+    ///
+    /// The aggregate arity accessors are derived from these cardinalities, so
+    /// optional or repeated positions cannot disagree with the reported arity.
+    #[must_use]
+    pub const fn operand_cardinalities(self) -> &'static [OperandCardinality] {
+        self.operand_cardinalities
+    }
+
     /// Minimum number of operands/parameters accepted by this form.
     #[must_use]
     pub const fn min_arity(self) -> u8 {
-        self.min_arity
+        let mut arity = 0;
+        let mut index = 0;
+        while index < self.operand_cardinalities.len() {
+            match self.operand_cardinalities[index] {
+                OperandCardinality::Required | OperandCardinality::OneOrMore => arity += 1,
+                OperandCardinality::Optional | OperandCardinality::ZeroOrMore => {}
+            }
+            index += 1;
+        }
+        arity
     }
 
     /// Maximum number of operands/parameters, or `None` when unbounded.
     #[must_use]
     pub const fn max_arity(self) -> Option<u8> {
-        self.max_arity
+        let mut arity = 0;
+        let mut index = 0;
+        while index < self.operand_cardinalities.len() {
+            match self.operand_cardinalities[index] {
+                OperandCardinality::Required | OperandCardinality::Optional => arity += 1,
+                OperandCardinality::OneOrMore | OperandCardinality::ZeroOrMore => return None,
+            }
+            index += 1;
+        }
+        Some(arity)
     }
 
     /// Binding precedence; a larger value binds more tightly. `None` means
@@ -417,7 +456,6 @@ impl Vocabulary {
     }
 
     /// Iterate over entries in stable vocabulary order.
-    #[must_use]
     pub fn iter(self) -> slice::Iter<'static, VocabularyEntry> {
         self.entries.iter()
     }
@@ -441,6 +479,20 @@ const POOL_OPERANDS: &[OperandType] = &[OperandType::UnsignedInteger, OperandTyp
 const OPTIONAL_EXPLOSION_OPERANDS: &[OperandType] =
     &[OperandType::Condition, OperandType::UnsignedInteger];
 const FACE_LIST_OPERAND: &[OperandType] = &[OperandType::SignedInteger];
+const NO_CARDINALITIES: &[OperandCardinality] = &[];
+const ONE_REQUIRED: &[OperandCardinality] = &[OperandCardinality::Required];
+const TWO_REQUIRED: &[OperandCardinality] =
+    &[OperandCardinality::Required, OperandCardinality::Required];
+const THREE_REQUIRED: &[OperandCardinality] = &[
+    OperandCardinality::Required,
+    OperandCardinality::Required,
+    OperandCardinality::Required,
+];
+const POOL_CARDINALITIES: &[OperandCardinality] =
+    &[OperandCardinality::Optional, OperandCardinality::Required];
+const OPTIONAL_EXPLOSION_CARDINALITIES: &[OperandCardinality] =
+    &[OperandCardinality::Optional, OperandCardinality::Optional];
+const REPEATED_FACE_LIST_CARDINALITIES: &[OperandCardinality] = &[OperandCardinality::OneOrMore];
 const NO_ALIASES: &[&str] = &[];
 const DIE_COUNT_ALIASES: &[&str] = &["dY has the same meaning as 1dY"];
 const COUNT_ALIASES: &[&str] = &["bare comparison C = csC"];
@@ -459,8 +511,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "uint",
         category: VocabularyCategory::Literal,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: false,
@@ -470,8 +521,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "signed_int",
         category: VocabularyCategory::Literal,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -481,8 +531,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "d",
         category: VocabularyCategory::DicePool,
         operands: POOL_OPERANDS,
-        min_arity: 1,
-        max_arity: Some(2),
+        operand_cardinalities: POOL_CARDINALITIES,
         precedence: Some(4),
         aliases: DIE_COUNT_ALIASES,
         contextual: true,
@@ -492,8 +541,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "%",
         category: VocabularyCategory::FaceDefinition,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: Some(4),
         aliases: PERCENTILE_ALIASES,
         contextual: true,
@@ -503,8 +551,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "F",
         category: VocabularyCategory::FaceDefinition,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: Some(4),
         aliases: FATE_ALIASES,
         contextual: false,
@@ -514,8 +561,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "[",
         category: VocabularyCategory::FaceDefinition,
         operands: FACE_LIST_OPERAND,
-        min_arity: 1,
-        max_arity: None,
+        operand_cardinalities: REPEATED_FACE_LIST_CARDINALITIES,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: false,
@@ -525,8 +571,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "]",
         category: VocabularyCategory::Delimiter,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: false,
@@ -536,8 +581,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: ",",
         category: VocabularyCategory::Delimiter,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: false,
@@ -547,8 +591,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "kh",
         category: VocabularyCategory::Selection,
         operands: ONE_UINT,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -558,8 +601,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "kl",
         category: VocabularyCategory::Selection,
         operands: ONE_UINT,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -569,8 +611,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "dh",
         category: VocabularyCategory::Selection,
         operands: ONE_UINT,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -580,8 +621,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "dl",
         category: VocabularyCategory::Selection,
         operands: ONE_UINT,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -591,8 +631,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "r",
         category: VocabularyCategory::Reroll,
         operands: ONE_CONDITION,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: OMITTED_CONDITION_ALIASES,
         contextual: false,
@@ -602,8 +641,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "ro",
         category: VocabularyCategory::Reroll,
         operands: ONE_CONDITION,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: OMITTED_CONDITION_ALIASES,
         contextual: false,
@@ -613,8 +651,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "!",
         category: VocabularyCategory::Explosion,
         operands: OPTIONAL_EXPLOSION_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(2),
+        operand_cardinalities: OPTIONAL_EXPLOSION_CARDINALITIES,
         precedence: Some(4),
         aliases: EXPLOSION_ALIASES,
         contextual: true,
@@ -624,8 +661,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "mi",
         category: VocabularyCategory::FaceBound,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -635,8 +671,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "ma",
         category: VocabularyCategory::FaceBound,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -646,8 +681,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "cs",
         category: VocabularyCategory::Counting,
         operands: ONE_CONDITION,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: COUNT_ALIASES,
         contextual: false,
@@ -657,8 +691,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "cf",
         category: VocabularyCategory::Counting,
         operands: ONE_CONDITION,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -668,8 +701,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "=",
         category: VocabularyCategory::Comparison,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -679,8 +711,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "!=",
         category: VocabularyCategory::Comparison,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -690,8 +721,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "condition",
         category: VocabularyCategory::Comparison,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: CONDITION_ALIASES,
         contextual: true,
@@ -701,8 +731,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "bare_count",
         category: VocabularyCategory::CountShorthand,
         operands: ONE_CONDITION,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: BARE_COUNT_ALIASES,
         contextual: true,
@@ -712,8 +741,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: ">",
         category: VocabularyCategory::Comparison,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -723,8 +751,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: ">=",
         category: VocabularyCategory::Comparison,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -734,8 +761,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "<",
         category: VocabularyCategory::Comparison,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -745,8 +771,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "<=",
         category: VocabularyCategory::Comparison,
         operands: ONE_SIGNED,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -756,8 +781,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "+",
         category: VocabularyCategory::Arithmetic,
         operands: ONE_EXPR,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(3),
         aliases: NO_ALIASES,
         contextual: true,
@@ -767,8 +791,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "-",
         category: VocabularyCategory::Arithmetic,
         operands: ONE_EXPR,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(3),
         aliases: NO_ALIASES,
         contextual: true,
@@ -778,8 +801,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "+",
         category: VocabularyCategory::Arithmetic,
         operands: TWO_EXPR,
-        min_arity: 2,
-        max_arity: Some(2),
+        operand_cardinalities: TWO_REQUIRED,
         precedence: Some(1),
         aliases: NO_ALIASES,
         contextual: true,
@@ -789,8 +811,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "-",
         category: VocabularyCategory::Arithmetic,
         operands: TWO_EXPR,
-        min_arity: 2,
-        max_arity: Some(2),
+        operand_cardinalities: TWO_REQUIRED,
         precedence: Some(1),
         aliases: NO_ALIASES,
         contextual: true,
@@ -800,8 +821,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "*",
         category: VocabularyCategory::Arithmetic,
         operands: TWO_EXPR,
-        min_arity: 2,
-        max_arity: Some(2),
+        operand_cardinalities: TWO_REQUIRED,
         precedence: Some(2),
         aliases: NO_ALIASES,
         contextual: false,
@@ -811,8 +831,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "/",
         category: VocabularyCategory::Arithmetic,
         operands: TWO_EXPR,
-        min_arity: 2,
-        max_arity: Some(2),
+        operand_cardinalities: TWO_REQUIRED,
         precedence: Some(2),
         aliases: NO_ALIASES,
         contextual: false,
@@ -822,8 +841,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "%",
         category: VocabularyCategory::Arithmetic,
         operands: TWO_EXPR,
-        min_arity: 2,
-        max_arity: Some(2),
+        operand_cardinalities: TWO_REQUIRED,
         precedence: Some(2),
         aliases: NO_ALIASES,
         contextual: true,
@@ -833,8 +851,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "(",
         category: VocabularyCategory::Delimiter,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -844,8 +861,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: ")",
         category: VocabularyCategory::Delimiter,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -855,8 +871,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "{",
         category: VocabularyCategory::Delimiter,
         operands: ONE_UINT,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -866,8 +881,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "}",
         category: VocabularyCategory::Delimiter,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
@@ -877,8 +891,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "min",
         category: VocabularyCategory::Function,
         operands: TWO_EXPR,
-        min_arity: 2,
-        max_arity: Some(2),
+        operand_cardinalities: TWO_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -888,8 +901,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "max",
         category: VocabularyCategory::Function,
         operands: TWO_EXPR,
-        min_arity: 2,
-        max_arity: Some(2),
+        operand_cardinalities: TWO_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -899,8 +911,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "clamp",
         category: VocabularyCategory::Function,
         operands: THREE_EXPR,
-        min_arity: 3,
-        max_arity: Some(3),
+        operand_cardinalities: THREE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -910,8 +921,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "abs",
         category: VocabularyCategory::Function,
         operands: ONE_EXPR,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -921,8 +931,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "floor",
         category: VocabularyCategory::Function,
         operands: ONE_EXPR,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -932,8 +941,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "ceil",
         category: VocabularyCategory::Function,
         operands: ONE_EXPR,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -943,8 +951,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "trunc",
         category: VocabularyCategory::Function,
         operands: ONE_EXPR,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -954,8 +961,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "round",
         category: VocabularyCategory::Function,
         operands: ONE_EXPR,
-        min_arity: 1,
-        max_arity: Some(1),
+        operand_cardinalities: ONE_REQUIRED,
         precedence: Some(4),
         aliases: NO_ALIASES,
         contextual: false,
@@ -965,8 +971,7 @@ const ENTRIES: &[VocabularyEntry] = &[
         token: "ASCII whitespace",
         category: VocabularyCategory::Whitespace,
         operands: NO_OPERANDS,
-        min_arity: 0,
-        max_arity: Some(0),
+        operand_cardinalities: NO_CARDINALITIES,
         precedence: None,
         aliases: NO_ALIASES,
         contextual: true,
