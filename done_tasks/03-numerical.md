@@ -1,6 +1,6 @@
 # Phase 03 — Numerical utilities
 
-Status: authorized and in progress. Phase 2 was accepted at `6ea7aea`.
+Status: accepted under standing owner authorization at `4b07f3a7e4491c988881d9162b73dac64b615547`. See `PROGRESS.md` for gate evidence.
 
 Source: technical spec v3 §§6, 14.1, 16.5.
 

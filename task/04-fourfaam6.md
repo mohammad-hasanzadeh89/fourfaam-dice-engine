@@ -1,6 +1,6 @@
 # Phase 04 — FDN-defined 4Faam6
 
-Status: pending; do not start until previous phase accepted.
+Status: authorized and in progress. Phase 3 was accepted at `4b07f3a`.
 
 Source: technical spec v3 §§14.1, 17 and standalone §§2–7.
 

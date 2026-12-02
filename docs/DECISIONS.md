@@ -13,6 +13,9 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 - D006 (Phase 1 sampling v1): for bound `n` in `1..=2^64`, return the high half of `raw*n` only when the low half is at least `2^64 mod n`. One logical draw spans all of its candidates; deterministic outcomes skip raw calls, and each attempted raw candidate charges work, with actual provider calls separately counted. Bulk operations preflight known minima before RNG; no rollback after runtime failure. Weighted mapping follows input order; Fisher–Yates consumes choices in descending index order. See `docs/phase-1-sampling.md`, `a069793`, and the independent equal-preimage/boundary tests in `9d88b45`.
 - D007 (Phase 1 target verification): bare `wasm32-unknown-unknown` runs the same default-core scenario as the native build via a test-only Node harness, without JS entropy or official bindings. Compare complete reports, not just module load; see `docs/phase-1-wasm-smoke.md` and `46bdf51`.
 
+- D008 (Phase 2 FDN v1): one immutable flat typed AST for parsed and programmatic expressions, iterative parsing/evaluation under resource caps, typed child order for RNG, lossless canonical spelling (or explicit representability error), checked bounded rational results, and explicit trace accounting. See the Phase 2 grammar/AST/evaluation/tooling docs and accepted `6ea7aea`.
+- D009 (Phase 3 numerical policy): percentage is an exact signed integer over 100, reduced before the existing checked multiplication. Both scale helpers return an unrounded rational; the caller explicitly quantizes. `FOURFAAM6_ROUNDING_CONFIG` uses Half Up by magnitude with minimum 1 for nonzero values; generic FDN remains Half Up by magnitude without a minimum. This shares one rounding implementation and leaves game effect policy outside the core. See technical §§6, 14.1, 16.5 and 17.4, functional §4.1, `docs/phase-3-numerical.md`, and accepted `4b07f3a`.
+
 ## Entry template
 
 - ID / date / phase / status:
