@@ -1,12 +1,15 @@
 //! FourFaam Dice Notation's versioned numeric expression model.
 //!
-//! This module provides only the reusable typed AST and RNG-free construction
-//! and validation. It does not tokenize, format, evaluate, or consume RNG.
+//! This module exposes the reusable typed AST, parser, fallible canonical
+//! formatter, borrowed explanation metadata, vocabulary, and bounded evaluator.
+//! Parsing, formatting, description, construction, and validation consume no RNG.
 
 mod ast;
 mod error;
 pub mod eval;
+mod format;
 mod limits;
+mod metadata;
 pub mod parser;
 mod validate;
 
@@ -21,7 +24,12 @@ pub use eval::{
     EvaluationErrorKind, EvaluationResult, EvaluationTrace, ModifierTrace, NodeTrace, PoolFaceKind,
     PoolReduction, PoolTrace, ScalarOperation, TraceUsage, evaluate,
 };
+pub use format::{FormatError, FormatErrorKind, FormatRepresentability, format_canonical};
 pub use limits::{ExpressionLimit, ExpressionLimits};
+pub use metadata::{
+    ChildRole, DescribedNode, DescriptionNodes, ExpressionDescription, OperandType, TypedChild,
+    TypedChildren, Vocabulary, VocabularyCategory, VocabularyEntry, children, describe, vocabulary,
+};
 pub use parser::{
     HARD_NESTING_LIMIT, IntegerDomain, ParseError, ParseErrorKind, parse, parse_with_limits,
 };
