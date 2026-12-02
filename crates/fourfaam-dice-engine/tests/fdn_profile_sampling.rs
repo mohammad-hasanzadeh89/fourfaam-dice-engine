@@ -108,7 +108,7 @@ fn ordered_samples_reuse_preflight_and_match_scalar_fdn_raw_order() {
         .node_evaluations
         .iter()
         .filter_map(|node| node.pool.as_ref())
-        .map(|pool| pool.samples[0].sampled_value)
+        .flat_map(|pool| pool.samples.iter().map(|sample| sample.sampled_value))
         .collect::<Vec<_>>();
     assert_eq!(
         sampled
