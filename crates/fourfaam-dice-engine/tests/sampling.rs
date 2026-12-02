@@ -83,6 +83,53 @@ fn invalid_bounds_are_rejected_before_budget_or_provider_changes() {
 }
 
 #[test]
+fn known_minimum_raw_call_is_preflighted_without_charging_counters() {
+    let limits = Limits {
+        max_raw_rng_calls: Some(0),
+        ..Limits::unlimited()
+    };
+    let mut budget = Budget::new(limits);
+    let mut provider = ScriptedProvider::new(&[42]);
+
+    assert_eq!(
+        sampling::sample_below(&mut provider, 2, &mut budget).unwrap_err(),
+        Error::LimitExceeded {
+            resource: fourfaam_dice_engine::ResourceLimit::RawRngCalls,
+            limit: 0,
+            attempted: 1,
+        }
+    );
+    assert_eq!(provider.calls, 0);
+    assert_eq!(budget.usage().logical_draws, 0);
+    assert_eq!(budget.usage().raw_rng_calls, 0);
+    assert_eq!(budget.usage().work_units, 0);
+}
+
+#[test]
+fn raw_call_preflight_accounts_for_existing_usage_without_charging() {
+    let limits = Limits {
+        max_raw_rng_calls: Some(2),
+        ..Limits::unlimited()
+    };
+    let mut budget = Budget::new(limits);
+    let mut provider = ScriptedProvider::new(&[42]);
+    budget.next_raw_u64(&mut provider).unwrap();
+    let before = budget.usage();
+
+    assert_eq!(
+        budget.preflight_raw_calls(2).unwrap_err(),
+        Error::LimitExceeded {
+            resource: fourfaam_dice_engine::ResourceLimit::RawRngCalls,
+            limit: 2,
+            attempted: 3,
+        }
+    );
+    assert_eq!(budget.usage(), before);
+    assert_eq!(provider.calls, 1);
+    budget.preflight_raw_calls(1).unwrap();
+}
+
+#[test]
 fn rejected_raw_word_is_charged_even_when_the_next_call_hits_its_limit() {
     let limits = Limits {
         max_raw_rng_calls: Some(1),

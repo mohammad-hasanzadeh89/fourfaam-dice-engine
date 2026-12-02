@@ -98,6 +98,23 @@ impl Budget {
         .map(|_| ())
     }
 
+    /// Check whether `count` more raw provider calls fit without charging them.
+    ///
+    /// Use this to reject statically knowable minimum raw-call requirements
+    /// before beginning draws, allocating result traces, or consuming provider
+    /// state. Additional calls caused by rejection sampling remain runtime
+    /// events and are charged by [`Budget::next_raw_u64`].
+    pub fn preflight_raw_calls(&self, count: u64) -> Result<(), Error> {
+        checked_increment(
+            self.usage.raw_rng_calls,
+            count,
+            self.limits.max_raw_rng_calls,
+            ResourceLimit::RawRngCalls,
+            CounterKind::RawRngCalls,
+        )
+        .map(|_| ())
+    }
+
     /// Begin one logical sample/die draw after its static inputs are validated.
     pub fn begin_draw(&mut self) -> Result<(), Error> {
         let next = checked_increment(

@@ -84,6 +84,60 @@ fn invalid_sides_count_and_known_draw_limits_do_not_consume_rng() {
 }
 
 #[test]
+fn standard_custom_and_weighted_bulk_rolls_preflight_minimum_raw_calls() {
+    let limits = Limits {
+        max_raw_rng_calls: Some(2),
+        ..Limits::default()
+    };
+    let mut budget = Budget::new(limits);
+    let mut provider = ScriptedProvider::new(&[99]);
+    budget.next_raw_u64(&mut provider).unwrap();
+    let before = budget.usage();
+
+    let error = dice::roll_dice_with_budget(&mut provider, 2, 6, &mut budget).unwrap_err();
+    assert_eq!(
+        error,
+        Error::LimitExceeded {
+            resource: fourfaam_dice_engine::ResourceLimit::RawRngCalls,
+            limit: 2,
+            attempted: 3,
+        }
+    );
+    assert_eq!(provider.calls, 1);
+    assert_eq!(budget.usage(), before);
+
+    let custom_faces = NumericFaces::new(vec![1, 2], Limits::default()).unwrap();
+    assert_eq!(
+        dice::roll_numeric_faces_with_budget(&mut provider, 2, &custom_faces, &mut budget)
+            .unwrap_err(),
+        error
+    );
+    assert_eq!(provider.calls, 1);
+    assert_eq!(budget.usage(), before);
+
+    let weighted_faces = WeightedFaces::new(
+        vec![
+            WeightedFace::new("one", 1).unwrap(),
+            WeightedFace::new("two", 1).unwrap(),
+        ],
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        fourfaam_dice_engine::random::roll_weighted_with_budget(
+            &mut provider,
+            2,
+            &weighted_faces,
+            &mut budget,
+        )
+        .unwrap_err(),
+        error
+    );
+    assert_eq!(provider.calls, 1);
+    assert_eq!(budget.usage(), before);
+}
+
+#[test]
 fn numeric_custom_faces_keep_duplicate_positions_and_signed_exact_total() {
     let faces = NumericFaces::new(vec![7, -2, 7], Limits::default()).unwrap();
     assert_eq!(faces.values(), &[7, -2, 7]);
@@ -168,14 +222,28 @@ fn weighted_faces_preserve_symbolic_payloads_and_checked_positive_weights() {
 }
 
 #[test]
-fn deterministic_one_face_weighted_roll_has_logical_draws_but_no_raw_calls() {
+fn degenerate_custom_and_weighted_rolls_need_no_raw_calls() {
+    let raw_zero_limits = Limits {
+        max_raw_rng_calls: Some(0),
+        ..Limits::default()
+    };
+    let numeric_faces = NumericFaces::new(vec![9], Limits::default()).unwrap();
+    let mut provider = ScriptedProvider::new(&[]);
+    let mut budget = Budget::new(raw_zero_limits);
+    let numeric =
+        dice::roll_numeric_faces_with_budget(&mut provider, 2, &numeric_faces, &mut budget)
+            .unwrap();
+    assert_eq!(numeric.values(), &[9, 9]);
+    assert_eq!(budget.usage().raw_rng_calls, 0);
+    assert_eq!(provider.calls, 0);
+
     let faces = WeightedFaces::new(
         vec![WeightedFace::new("only", u64::MAX).unwrap()],
         Limits::default(),
     )
     .unwrap();
     let mut provider = ScriptedProvider::new(&[]);
-    let mut budget = Budget::default();
+    let mut budget = Budget::new(raw_zero_limits);
     let result = fourfaam_dice_engine::random::roll_weighted_with_budget(
         &mut provider,
         2,

@@ -32,6 +32,7 @@ pub fn sample_below<R: RawU64Rng + ?Sized>(
 ) -> Result<u128, Error> {
     validate_bound(upper_exclusive)?;
     if upper_exclusive > 1 {
+        budget.preflight_raw_calls(1)?;
         budget.preflight_work(1)?;
     }
     budget.preflight_draws(1)?;

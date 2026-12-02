@@ -144,6 +144,7 @@ pub fn chance_with_budget<R: RawU64Rng + ?Sized>(
         return Ok(numerator != 0);
     }
 
+    budget.preflight_raw_calls(1)?;
     budget.preflight_work(1)?;
     budget.preflight_draws(1)?;
     budget.begin_draw()?;
@@ -233,11 +234,15 @@ pub fn weighted_choose_index_with_budget<R: RawU64Rng + ?Sized, T>(
 ) -> Result<usize, Error> {
     validate_weighted_faces(faces, budget)?;
     let scan_work = scan_work(faces)?;
-    let minimum_work = scan_work
-        .checked_add(u64::from(faces.total_weight() > 1))
-        .ok_or(Error::arithmetic_overflow(
-            "calculating weighted-choice work",
-        ))?;
+    let minimum_work =
+        scan_work
+            .checked_add(u64::from(faces.len() > 1))
+            .ok_or(Error::arithmetic_overflow(
+                "calculating weighted-choice work",
+            ))?;
+    if faces.len() > 1 {
+        budget.preflight_raw_calls(1)?;
+    }
     budget.preflight_draws(1)?;
     budget.preflight_work(minimum_work)?;
     budget.begin_draw()?;
@@ -312,11 +317,14 @@ pub fn roll_weighted_with_budget<R: RawU64Rng + ?Sized, T>(
         .map_err(|_| Error::arithmetic_overflow("converting weighted roll count to usize"))?;
     budget.preflight_draws(count)?;
     let per_die_work = scan_work(faces)?
-        .checked_add(u64::from(faces.total_weight() > 1))
+        .checked_add(u64::from(faces.len() > 1))
         .ok_or(Error::arithmetic_overflow("calculating weighted-roll work"))?;
     let total_work = count
         .checked_mul(per_die_work)
         .ok_or(Error::arithmetic_overflow("calculating weighted-roll work"))?;
+    if faces.len() > 1 {
+        budget.preflight_raw_calls(count)?;
+    }
     budget.preflight_work(total_work)?;
 
     let mut face_indices = Vec::new();
@@ -369,6 +377,7 @@ pub fn shuffle_with_budget<R: RawU64Rng + ?Sized, T>(
         .ok_or(Error::arithmetic_overflow("calculating shuffle decisions"))?;
     budget.preflight_draws(decisions)?;
     budget.preflight_work(decisions)?;
+    budget.preflight_raw_calls(decisions)?;
 
     for upper in (1..values.len()).rev() {
         let upper_inclusive = u128::try_from(upper)
@@ -403,7 +412,7 @@ fn inclusive_width(start: i64, end: i64) -> Result<u128, Error> {
 
 fn validate_weighted_faces<T>(faces: &WeightedFaces<T>, budget: &Budget) -> Result<u64, Error> {
     budget.limits().validate_face_list_len(faces.len())?;
-    if faces.len() == 0 || faces.total_weight() == 0 {
+    if faces.is_empty() || faces.total_weight() == 0 {
         return Err(Error::InvalidInput {
             field: "faces",
             reason: InputError::MustNotBeEmpty,

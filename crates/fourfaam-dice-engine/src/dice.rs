@@ -234,7 +234,9 @@ impl WeightedRoll {
             })?;
             total = total
                 .checked_add(i128::from(*value))
-                .ok_or(Error::arithmetic_overflow("summing weighted i64 face values"))?;
+                .ok_or(Error::arithmetic_overflow(
+                    "summing weighted i64 face values",
+                ))?;
         }
         Ok(total)
     }
@@ -249,7 +251,9 @@ impl WeightedRoll {
             })?;
             total = total
                 .checked_add(u128::from(*value))
-                .ok_or(Error::arithmetic_overflow("summing weighted u64 face values"))?;
+                .ok_or(Error::arithmetic_overflow(
+                    "summing weighted u64 face values",
+                ))?;
         }
         Ok(total)
     }
@@ -308,6 +312,7 @@ pub fn roll_dice_with_budget<R: RawU64Rng + ?Sized>(
         .map_err(|_| Error::arithmetic_overflow("converting dice count to usize"))?;
     budget.preflight_draws(count)?;
     if sides > 1 {
+        budget.preflight_raw_calls(count)?;
         budget.preflight_work(count)?;
     }
     let maximum_total = u128::from(count)
@@ -379,6 +384,10 @@ pub fn roll_numeric_faces_with_budget<R: RawU64Rng + ?Sized>(
     let total_work = face_count
         .checked_add(roll_work)
         .ok_or(Error::arithmetic_overflow("calculating custom-face work"))?;
+    if face_count > 1 {
+        let minimum_raw_calls = count;
+        budget.preflight_raw_calls(minimum_raw_calls)?;
+    }
     budget.preflight_work(total_work)?;
     budget.charge_work(face_count)?;
 
