@@ -339,21 +339,10 @@ pub(crate) fn preflight<'p, 'a>(
         }
     }
 
-    // At minimum, each declared raw face is manually checked once and each
-    // output slot is visited. Additional bounded scans are charged at runtime.
-    let minimum_work = profile
-        .sample_value_count()
-        .checked_add(profile.outputs().len() as u64)
-        .ok_or(ProfileError::WorkLimit {
-            limit: work_limit,
-            attempted: u64::MAX,
-        })?;
-    if minimum_work > work_limit {
-        return Err(ProfileError::WorkLimit {
-            limit: work_limit,
-            attempted: minimum_work,
-        });
-    }
+    // Charge the unavoidable sample-membership checks and use the same bounded
+    // pure-operation semantics as evaluation to prove input-only failures and
+    // the minimum work required by every necessarily demanded output.
+    let minimum_work = super::pure::preflight_work(profile, inputs, work_limit)?;
     Ok(ProfilePreflight {
         profile,
         inputs,

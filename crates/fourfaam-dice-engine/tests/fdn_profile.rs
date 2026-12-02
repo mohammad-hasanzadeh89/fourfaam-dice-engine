@@ -403,6 +403,49 @@ fn preflight_rejects_bad_types_limits_ranges_and_collective_shape_before_evaluat
 }
 
 #[test]
+fn preflight_proves_input_only_overflow_and_rejects_unavoidable_sum_work() {
+    let mut builder = ProfileBuilder::new("preflight", "known-work", 1).unwrap();
+    let values = builder
+        .add_input("values", InputType::IntegerList { max_len: 3 })
+        .unwrap();
+    let sum = builder
+        .add_derived(
+            "sum",
+            PureOperation::Sum {
+                values: ValueRef::Input(values),
+            },
+        )
+        .unwrap();
+    builder.add_output("total", ValueRef::Derived(sum)).unwrap();
+    let profile = builder.build().unwrap();
+
+    let overflowing = [i128::MAX, 1];
+    assert!(matches!(
+        profile.preflight(
+            &[InputValue::IntegerList(&overflowing)],
+            PreflightLimits::default(),
+        ),
+        Err(ProfileError::ArithmeticOverflow {
+            operation: "integer list sum"
+        })
+    ));
+
+    let three_values = [1, 2, 3];
+    let inputs = [InputValue::IntegerList(&three_values)];
+    let small_work = PreflightLimits::new(65_536, 65_536, 2).unwrap();
+    assert!(matches!(
+        profile.preflight(&inputs, small_work),
+        Err(ProfileError::WorkLimit {
+            limit: 2,
+            attempted: 3
+        })
+    ));
+    let sufficient_work = PreflightLimits::new(65_536, 65_536, 4).unwrap();
+    let preflight = profile.preflight(&inputs, sufficient_work).unwrap();
+    assert_eq!(preflight.minimum_work_units(), 4);
+}
+
+#[test]
 fn manual_bindings_check_each_pool_length_standard_fate_and_sparse_custom_membership() {
     let mut builder = ProfileBuilder::new("manual", "membership", 1).unwrap();
     let standard = builder
@@ -586,6 +629,134 @@ fn lazy_ordered_decisions_skip_unselected_overflow_and_optional_extraction() {
     ];
     assert!(matches!(
         profile.evaluate(&overflow_inputs, &[]),
+        Err(ProfileError::ArithmeticOverflow {
+            operation: "signed addition"
+        })
+    ));
+}
+
+#[test]
+fn sample_dependent_lazy_branch_is_deferred_until_selected() {
+    let mut builder = ProfileBuilder::new("lazy", "sample-guard", 1).unwrap();
+    let sample = builder.add_sample("face", parse("d6").unwrap()).unwrap();
+    let target = builder.add_input("target", InputType::Integer).unwrap();
+    let largest = builder.add_input("largest", InputType::Integer).unwrap();
+    let one = builder.add_input("one", InputType::Integer).unwrap();
+    let zero = builder.add_input("zero", InputType::Integer).unwrap();
+    let selected_face = ValueRef::SampleIndex { sample, index: 0 };
+    let condition = builder
+        .add_derived(
+            "condition",
+            PureOperation::Compare {
+                left: selected_face,
+                comparison: IntegerComparison::Equal,
+                right: ValueRef::Input(target),
+            },
+        )
+        .unwrap();
+    let fallible = builder
+        .add_derived(
+            "fallible",
+            PureOperation::Add {
+                left: ValueRef::Input(largest),
+                right: ValueRef::Input(one),
+            },
+        )
+        .unwrap();
+    let result = builder
+        .add_derived(
+            "result",
+            PureOperation::Decision {
+                cases: vec![DecisionCase {
+                    condition: ValueRef::Derived(condition),
+                    result: ValueRef::Derived(fallible),
+                }],
+                fallback: ValueRef::Input(zero),
+            },
+        )
+        .unwrap();
+    builder
+        .add_output("result", ValueRef::Derived(result))
+        .unwrap();
+    let profile = builder.build().unwrap();
+    let inputs = [
+        InputValue::Integer(1),
+        InputValue::Integer(i128::MAX),
+        InputValue::Integer(1),
+        InputValue::Integer(0),
+    ];
+
+    // The sample-dependent guard makes the overflowing arm conditional, so
+    // preflight must not speculate and reject it.
+    profile
+        .preflight(&inputs, PreflightLimits::default())
+        .unwrap();
+    assert_eq!(
+        profile
+            .evaluate(&inputs, &[SampleBinding::new(&[2])])
+            .unwrap()
+            .outputs(),
+        &[ProfileValue::Integer(0)]
+    );
+    assert!(matches!(
+        profile.evaluate(&inputs, &[SampleBinding::new(&[1])]),
+        Err(ProfileError::ArithmeticOverflow {
+            operation: "signed addition"
+        })
+    ));
+}
+
+#[test]
+fn sample_dependent_optional_fallback_is_deferred_until_absent() {
+    let mut builder = ProfileBuilder::new("lazy", "sample-optional", 1).unwrap();
+    let sample = builder.add_sample("faces", parse("2d6").unwrap()).unwrap();
+    let largest = builder.add_input("largest", InputType::Integer).unwrap();
+    let one = builder.add_input("one", InputType::Integer).unwrap();
+    let matching = builder
+        .add_derived(
+            "matching",
+            PureOperation::UniqueFrequency {
+                values: ValueRef::SampleList(sample),
+                minimum: 2,
+            },
+        )
+        .unwrap();
+    let fallible = builder
+        .add_derived(
+            "fallible",
+            PureOperation::Add {
+                left: ValueRef::Input(largest),
+                right: ValueRef::Input(one),
+            },
+        )
+        .unwrap();
+    let result = builder
+        .add_derived(
+            "fallback",
+            PureOperation::OptionalIntegerOr {
+                value: ValueRef::Derived(matching),
+                fallback: ValueRef::Derived(fallible),
+            },
+        )
+        .unwrap();
+    builder
+        .add_output("result", ValueRef::Derived(result))
+        .unwrap();
+    let profile = builder.build().unwrap();
+    let inputs = [InputValue::Integer(i128::MAX), InputValue::Integer(1)];
+
+    profile
+        .preflight(&inputs, PreflightLimits::default())
+        .unwrap();
+    assert_eq!(
+        profile
+            .evaluate(&inputs, &[SampleBinding::new(&[1, 1])])
+            .unwrap()
+            .outputs(),
+        &[ProfileValue::Integer(1)]
+    );
+    assert!(matches!(
+        profile.evaluate(&inputs, &[SampleBinding::new(&[1, 2])]),
         Err(ProfileError::ArithmeticOverflow {
             operation: "signed addition"
         })

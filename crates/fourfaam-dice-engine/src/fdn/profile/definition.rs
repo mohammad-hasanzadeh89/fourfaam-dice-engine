@@ -708,7 +708,8 @@ impl Default for PreflightLimits {
 }
 
 /// Successful no-RNG preflight. It proves all input types, slot caps, optional
-/// range constraints, and collective fixed sample shape before any sampling.
+/// range constraints, collective fixed sample shape, and knowable demanded pure
+/// failures before any sampling.
 #[derive(Debug)]
 pub struct ProfilePreflight<'p, 'a> {
     pub(crate) profile: &'p Profile,
@@ -750,7 +751,10 @@ impl<'p, 'a> ProfilePreflight<'p, 'a> {
         self.input_list_values
     }
 
-    /// Lower-bound work needed to check the declared samples and visit outputs.
+    /// Conservative lower-bound work needed for declared sample validation and
+    /// necessarily demanded pure operations. Shared dependencies are counted
+    /// once; sample-dependent lazy edges are deferred. This is not final runtime
+    /// usage, which is independently reported by `ProfileEvaluation`.
     #[must_use]
     pub const fn minimum_work_units(&self) -> u64 {
         self.minimum_work_units
