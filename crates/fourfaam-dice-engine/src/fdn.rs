@@ -6,6 +6,7 @@
 mod ast;
 mod error;
 mod limits;
+pub mod parser;
 mod validate;
 
 pub use ast::{
@@ -15,6 +16,9 @@ pub use ast::{
 };
 pub use error::{ExpressionProblem, FdnError, NonTerminatingModifier};
 pub use limits::{ExpressionLimit, ExpressionLimits};
+pub use parser::{
+    HARD_NESTING_LIMIT, IntegerDomain, ParseError, ParseErrorKind, parse, parse_with_limits,
+};
 pub use validate::ValidationReport;
 
 /// The FDN notation contract version implemented by this AST.
