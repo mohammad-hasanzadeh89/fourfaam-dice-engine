@@ -438,7 +438,17 @@ fn iterative_parser_preserves_mixed_precedence_and_error_boundaries() {
 
     let mut limits = ExpressionLimits::unlimited();
     limits.max_depth = Some(1);
+
+    // Integer/dice disambiguation looks one token ahead, so this malformed
+    // token is diagnosed before the product's right operand can be reduced.
     let error = parse_with_limits("1*2é", limits).unwrap_err();
+    assert_eq!(error.kind(), ParseErrorKind::UnexpectedCharacter('é'));
+    assert_eq!(error.span().start_byte(), 3);
+    assert_eq!(error.span().end_byte(), 5);
+
+    // Once the grouped RHS is complete, product reduction retains priority
+    // over a malformed trailing token; additive reduction does not.
+    let error = parse_with_limits("1*(2)é", limits).unwrap_err();
     assert!(matches!(
         error.kind(),
         ParseErrorKind::Ast(FdnError::ExpressionLimitExceeded {
@@ -450,10 +460,10 @@ fn iterative_parser_preserves_mixed_precedence_and_error_boundaries() {
     assert_eq!(error.span().start_byte(), 1);
     assert_eq!(error.span().end_byte(), 2);
 
-    let error = parse_with_limits("1+2é", limits).unwrap_err();
+    let error = parse_with_limits("1+(2)é", limits).unwrap_err();
     assert_eq!(error.kind(), ParseErrorKind::UnexpectedCharacter('é'));
-    assert_eq!(error.span().start_byte(), 3);
-    assert_eq!(error.span().end_byte(), 5);
+    assert_eq!(error.span().start_byte(), 5);
+    assert_eq!(error.span().end_byte(), 7);
 }
 
 #[test]
