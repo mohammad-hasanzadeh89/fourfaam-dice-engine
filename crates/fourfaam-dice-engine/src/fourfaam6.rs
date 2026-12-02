@@ -5,12 +5,16 @@
 //! sampler and pure evaluator; this module contains no independent resolver.
 
 mod adapter;
+pub mod outcomes;
 pub mod standard;
 
 pub use adapter::{
     AdvantageState, CombinedShiftLimit, FaceRole, FourFaam6Error, FourFaam6Faces, FourFaam6Options,
     FourFaam6Result, NaturalCriticalEvent, OptionsError, Outcome, RollerTier, ShiftLimitError,
     SourceListRole, TierIndex,
+};
+pub use outcomes::{
+    DEFAULT_DIRECT_PERCENTAGES, DEFAULT_SAVING_THROW_PERCENTAGES, OutcomePercentages, OutcomeTable,
 };
 pub use standard::{
     MAX_SOURCE_VALUES_PER_LIST, PROFILE_IDENTIFIER, PROFILE_NAMESPACE, PROFILE_VERSION,
