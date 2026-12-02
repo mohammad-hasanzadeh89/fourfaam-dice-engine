@@ -195,6 +195,25 @@ impl ExactRational {
         )
     }
 
+    /// Return the checked exact product, cancelling common factors first.
+    ///
+    /// This named scaling alias is useful when the right-hand value is an
+    /// application-defined multiplier. It preserves the exact rational result;
+    /// it never rounds or quantizes.
+    pub fn checked_scale(self, multiplier: Self) -> Result<Self, ExactError> {
+        self.checked_mul(multiplier)
+    }
+
+    /// Scale this exact value by a signed integer percentage.
+    ///
+    /// `100` leaves the value unchanged, `50` halves it, and negative
+    /// percentages reverse its sign. The percentage is reduced as an exact
+    /// rational before multiplication, and the result is never rounded.
+    pub fn checked_scale_percent(self, percentage: i128) -> Result<Self, ExactError> {
+        let multiplier = Self::from_parts(percentage, 100)?;
+        self.checked_mul(multiplier)
+    }
+
     /// Return the checked exact quotient, cancelling common factors first.
     pub fn checked_div(self, rhs: Self) -> Result<Self, ExactError> {
         let operation = ExactOperation::Division;
@@ -576,6 +595,17 @@ impl Default for RoundingConfig {
         }
     }
 }
+
+/// Explicit standard 4Faam6 effect rounding: Half Up by magnitude, with a
+/// minimum magnitude of one for nonzero values. Genuine zero remains zero.
+///
+/// This is separate from [`RoundingConfig::default`], which deliberately has
+/// no minimum magnitude and is the generic FDN rounding default.
+pub const FOURFAAM6_ROUNDING_CONFIG: RoundingConfig = RoundingConfig {
+    mode: RoundingMode::HalfUp,
+    convention: RoundingConvention::Magnitude,
+    minimum_magnitude: Some(1),
+};
 
 #[derive(Clone, Copy)]
 enum IntegerRounding {
