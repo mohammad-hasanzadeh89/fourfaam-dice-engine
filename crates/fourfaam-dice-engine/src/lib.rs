@@ -5,13 +5,23 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 pub mod budget;
+pub mod dice;
+pub mod engine;
 pub mod error;
 pub mod limits;
+pub mod random;
 pub mod rng;
+pub mod sampling;
 pub mod version;
 
 pub use budget::{Budget, BudgetUsage};
+pub use dice::{
+    NumericFaces, NumericFacesRoll, NumericRoll, WeightedFace, WeightedFaces, WeightedRoll,
+};
+pub use engine::DiceEngine;
 pub use error::{CounterKind, Error, InputError, ResourceLimit};
 pub use limits::Limits;
 pub use rng::{RandCoreAdapter, RawU64Rng};

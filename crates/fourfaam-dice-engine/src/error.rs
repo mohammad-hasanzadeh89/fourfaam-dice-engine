@@ -35,6 +35,12 @@ pub enum InputError {
     MustBePositive,
     /// A nonempty collection was required.
     MustNotBeEmpty,
+    /// A value must not exceed the named boundary.
+    MustNotExceed(&'static str),
+    /// An inclusive range start must not exceed its end.
+    RangeStartExceedsEnd,
+    /// A sampled face position is outside the supplied face definition.
+    FacePositionOutOfBounds,
 }
 
 /// Structured errors shared by the foundation and later engine modules.
@@ -69,6 +75,11 @@ pub enum Error {
         contract: &'static str,
         /// Version supplied by the caller or data.
         version: u16,
+    },
+    /// A fallible allocation for a result trace could not be satisfied.
+    AllocationFailed {
+        /// The collection being allocated.
+        collection: &'static str,
     },
 }
 
@@ -106,6 +117,9 @@ impl fmt::Display for Error {
             }
             Self::UnsupportedVersion { contract, version } => {
                 write!(formatter, "unsupported {contract} version {version}")
+            }
+            Self::AllocationFailed { collection } => {
+                write!(formatter, "could not allocate {collection}")
             }
         }
     }

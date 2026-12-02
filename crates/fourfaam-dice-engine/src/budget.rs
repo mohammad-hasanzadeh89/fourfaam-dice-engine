@@ -67,6 +67,37 @@ impl Budget {
         Ok(())
     }
 
+    /// Check whether `count` more logical draws fit without charging them.
+    ///
+    /// Bulk operations use this before allocating traces or consuming RNG so a
+    /// statically knowable draw-limit failure leaves both untouched.
+    pub fn preflight_draws(&self, count: u64) -> Result<(), Error> {
+        checked_increment(
+            self.usage.logical_draws,
+            count,
+            self.limits.max_logical_draws,
+            ResourceLimit::LogicalDraws,
+            CounterKind::LogicalDraws,
+        )
+        .map(|_| ())
+    }
+
+    /// Check whether `units` more work units fit without charging them.
+    ///
+    /// This is useful for validating a statically knowable minimum amount of
+    /// work before an operation starts; actual work is still charged immediately
+    /// before it is performed.
+    pub fn preflight_work(&self, units: u64) -> Result<(), Error> {
+        checked_increment(
+            self.usage.work_units,
+            units,
+            self.limits.max_work_units,
+            ResourceLimit::WorkUnits,
+            CounterKind::WorkUnits,
+        )
+        .map(|_| ())
+    }
+
     /// Begin one logical sample/die draw after its static inputs are validated.
     pub fn begin_draw(&mut self) -> Result<(), Error> {
         let next = checked_increment(
@@ -84,7 +115,7 @@ impl Budget {
     ///
     /// The raw-call counter advances before the provider is invoked. Every
     /// retry/rejection must make another call through this method.
-    pub fn next_raw_u64(&mut self, rng: &mut impl RawU64Rng) -> Result<u64, Error> {
+    pub fn next_raw_u64<R: RawU64Rng + ?Sized>(&mut self, rng: &mut R) -> Result<u64, Error> {
         let next = checked_increment(
             self.usage.raw_rng_calls,
             1,
