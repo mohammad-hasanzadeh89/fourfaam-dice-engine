@@ -605,7 +605,11 @@ fn unknown_operation_work(
         PureOperation::Index { .. } => Ok(1),
         PureOperation::UniqueFrequency { values, .. } => {
             let length = preflight_list_length(*values, profile, inputs)?;
-            Ok(u64::from(length != 0) * length)
+            length
+                .checked_mul(length)
+                .ok_or(ProfileError::ArithmeticOverflow {
+                    operation: "unique-frequency preflight work",
+                })
         }
         PureOperation::FirstMaximum {
             values,
