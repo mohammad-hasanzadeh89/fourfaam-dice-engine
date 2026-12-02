@@ -146,6 +146,25 @@ pub struct ProfileIdentity {
 }
 
 impl ProfileIdentity {
+    /// Construct a validated caller-chosen profile identity.
+    pub fn new(
+        namespace: impl Into<String>,
+        identifier: impl Into<String>,
+        version: u32,
+    ) -> Result<Self, ProfileError> {
+        let namespace = namespace.into();
+        let identifier = identifier.into();
+        if !valid_identity_part(&namespace) || !valid_identity_part(&identifier) {
+            return Err(ProfileError::InvalidIdentity);
+        }
+        let version = NonZeroU32::new(version).ok_or(ProfileError::ZeroVersion)?;
+        Ok(Self {
+            namespace,
+            identifier,
+            version,
+        })
+    }
+
     /// Caller namespace, stable across processes and serialization formats.
     #[must_use]
     pub fn namespace(&self) -> &str {
@@ -816,18 +835,9 @@ impl ProfileBuilder {
         version: u32,
         limits: ProfileLimits,
     ) -> Result<Self, ProfileError> {
-        let namespace = namespace.into();
-        let identifier = identifier.into();
-        if !valid_identity_part(&namespace) || !valid_identity_part(&identifier) {
-            return Err(ProfileError::InvalidIdentity);
-        }
-        let version = NonZeroU32::new(version).ok_or(ProfileError::ZeroVersion)?;
+        let identity = ProfileIdentity::new(namespace, identifier, version)?;
         Ok(Self {
-            identity: ProfileIdentity {
-                namespace,
-                identifier,
-                version,
-            },
+            identity,
             limits,
             inputs: Vec::new(),
             samples: Vec::new(),
