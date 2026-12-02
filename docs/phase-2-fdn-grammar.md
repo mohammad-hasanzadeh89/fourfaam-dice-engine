@@ -65,9 +65,9 @@ The following are intentionally not v1 syntax: `(2+3)d6` (dynamic count), `d(2+3
 
 ## Resource and stack safety
 
-The UTF-8 source-byte limit is checked before lexing. The lexer streams directly from the source with at most two lookahead tokens; it does not build a token vector or allocate a digit/identifier buffer. Modifier, face, and function-argument scratch growth is fallible and pool face/modifier growth is checked against structural/dice caps as it is accumulated. The builder remains the authority for typed-node, scalar-depth, aggregate work/draw, and semantic validation.
+The UTF-8 source-byte limit is checked before lexing. The lexer streams directly from the source with at most two lookahead tokens; it does not build a token vector or allocate a digit/identifier buffer. Modifier, face, function-argument, parser-frame, operator, and value scratch growth is fallible, and pool face/modifier growth is checked against structural/dice caps as it is accumulated. The builder remains the authority for typed-node, scalar-depth, aggregate work/draw, and semantic validation.
 
-`ExpressionLimits::max_depth` is checked for parser syntax nesting and independently for resulting scalar AST depth. Recursive parenthesis/function/condition/unary grammar nesting has the hard `HARD_NESTING_LIMIT` of 128 even when all optional policy caps are disabled. Flat binary chains are constructed as flat AST nodes, and AST validation/drop are iterative; disabling optional caps therefore cannot expose unbounded parser recursion. Representational and checked-allocation failures remain errors.
+`ExpressionLimits::max_depth` is checked for parser syntax nesting and independently for resulting scalar AST depth. Parenthesis/function/unary grammar nesting has the hard `HARD_NESTING_LIMIT` of 128 even when all optional policy caps are disabled. The parser uses explicit fallible frame and operator stacks rather than Rust recursion for input-controlled expression nesting; flat binary chains are also parsed iteratively, and AST validation/drop are iterative. Disabling optional caps therefore cannot expose unbounded parser recursion or stack growth. Representational and checked-allocation failures remain errors.
 
 ## Diagnostics and public API
 

@@ -2,9 +2,9 @@
 //!
 //! The parser constructs the committed flat AST directly with
 //! [`ExpressionBuilder`]; it does not introduce a second expression tree. The
-//! lexer is lazy and retains at most two lookahead tokens. Explicit recursive
-//! syntax nesting is capped at [`HARD_NESTING_LIMIT`] even when policy limits
-//! are disabled, while flat AST construction and validation remain iterative.
+//! lexer is lazy and retains at most two lookahead tokens. Input-controlled
+//! grammar nesting is processed with fallible explicit stacks and capped at
+//! [`HARD_NESTING_LIMIT`] even when policy limits are disabled.
 
 mod lexer;
 
@@ -20,8 +20,8 @@ use super::{
 };
 use lexer::{Lexer, Token, TokenKind};
 
-/// Hard stack-safe cap for recursive grammar constructs, independent of
-/// configurable expression-policy caps.
+/// Hard cap for grammar nesting, independent of configurable expression-policy
+/// caps. Parsing that nesting uses explicit fallible stacks, not Rust recursion.
 pub const HARD_NESTING_LIMIT: u64 = 128;
 
 /// Signed/unsigned integer domain reported by a parser diagnostic.
@@ -59,7 +59,7 @@ pub enum ParseErrorKind {
         /// function's fixed arity).
         actual: usize,
     },
-    /// The source exceeds a hard recursion-safe syntax nesting cap.
+    /// The source exceeds a hard syntax nesting cap.
     HardNestingLimit { limit: u64 },
     /// Shared AST or engine semantic/resource diagnostic, ranged to the
     /// responsible literal, modifier, pool, or expression.
@@ -120,7 +120,7 @@ pub fn parse(source: &str) -> Result<Expression, ParseError> {
 /// Parse one FDN v1 expression using independently configured resource caps.
 ///
 /// Source bytes are checked before the first lexer operation. `None` disables
-/// only the corresponding policy cap; recursive syntax still has a hard
+/// only the corresponding policy cap; syntax still has the hard
 /// [`HARD_NESTING_LIMIT`] and builder/AST representational checks remain active.
 pub fn parse_with_limits(source: &str, limits: ExpressionLimits) -> Result<Expression, ParseError> {
     let source_span = span_for_range(0, source.len())?;
@@ -143,6 +143,63 @@ pub fn parse_with_limits(source: &str, limits: ExpressionLimits) -> Result<Expre
 struct Parsed {
     id: NodeId,
     span: SourceSpan,
+}
+
+#[derive(Clone, Copy)]
+enum ExpressionEnd {
+    Root,
+    Group(Token),
+    FunctionArgument,
+}
+
+struct ExpressionFrame {
+    end: ExpressionEnd,
+    expect_operand: bool,
+    operators: Vec<PendingOperator>,
+    values: Vec<Parsed>,
+}
+
+impl ExpressionFrame {
+    const fn new(end: ExpressionEnd) -> Self {
+        Self {
+            end,
+            expect_operand: true,
+            operators: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PendingOperatorKind {
+    Unary(UnaryOperator),
+    Binary(BinaryOperator),
+}
+
+#[derive(Clone, Copy)]
+struct PendingOperator {
+    kind: PendingOperatorKind,
+    token: Token,
+}
+
+impl PendingOperator {
+    const fn precedence(self) -> u8 {
+        match self.kind {
+            PendingOperatorKind::Unary(_) => 3,
+            PendingOperatorKind::Binary(operator) => binary_precedence(operator),
+        }
+    }
+}
+
+struct FunctionFrame {
+    name: Token,
+    function: Function,
+    arguments: Vec<NodeId>,
+}
+
+enum ParserFrame {
+    Expression(ExpressionFrame),
+    Function(FunctionFrame),
 }
 
 struct Parser<'a> {
@@ -171,238 +228,425 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expression(&mut self) -> Result<Parsed, ParseError> {
-        self.parse_sum()
-    }
+        let mut frames = Vec::new();
+        let zero = span_for_range(0, 0)?;
+        self.push_expression_frame(&mut frames, ExpressionEnd::Root, zero)?;
 
-    fn parse_sum(&mut self) -> Result<Parsed, ParseError> {
-        let mut left = self.parse_product()?;
         loop {
-            let token = self.peek(0)?;
-            let operator = match token.kind {
-                TokenKind::Plus => BinaryOperator::Add,
-                TokenKind::Minus => BinaryOperator::Subtract,
-                _ => break,
+            let expecting_operand = match frames.last() {
+                Some(ParserFrame::Expression(expression)) => expression.expect_operand,
+                Some(ParserFrame::Function(_)) => {
+                    unreachable!("function frames are handled when an argument completes")
+                }
+                None => unreachable!("the root expression frame remains until completion"),
             };
-            self.take()?;
-            let right = self.parse_product()?;
-            let span = join(left.span, right.span);
-            let id = self
-                .builder
-                .binary(operator, left.id, right.id)
-                .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), token.span))?;
-            self.charge_scalar_node(span)?;
-            left = Parsed { id, span };
-        }
-        Ok(left)
-    }
 
-    fn parse_product(&mut self) -> Result<Parsed, ParseError> {
-        let mut left = self.parse_unary()?;
-        loop {
-            let token = self.peek(0)?;
-            let operator = match token.kind {
-                TokenKind::Star => BinaryOperator::Multiply,
-                TokenKind::Slash => BinaryOperator::Divide,
-                TokenKind::Percent => BinaryOperator::Remainder,
-                _ => break,
-            };
-            self.take()?;
-            let right = self.parse_unary()?;
-            let span = join(left.span, right.span);
-            let id = self
-                .builder
-                .binary(operator, left.id, right.id)
-                .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), token.span))?;
-            self.charge_scalar_node(span)?;
-            left = Parsed { id, span };
-        }
-        Ok(left)
-    }
-
-    fn parse_unary(&mut self) -> Result<Parsed, ParseError> {
-        let token = self.peek(0)?;
-        let operator = match token.kind {
-            TokenKind::Plus => UnaryOperator::Plus,
-            TokenKind::Minus => UnaryOperator::Minus,
-            _ => return self.parse_primary(),
-        };
-        self.take()?;
-
-        // Signed integer spellings normalize to one integer node, including
-        // i128::MIN. A following `d` instead makes this a unary operation on a
-        // dice pool (`-2d6`), not a negative dice count.
-        if matches!(self.peek(0)?.kind, TokenKind::Number(_))
-            && !is_word(self.peek(1)?, self.source, "d")
-        {
-            let number = self.take()?;
-            let value = signed_value(number, Some(token.kind))?;
-            let span = join(token.span, number.span);
-            let id = self
-                .builder
-                .integer(value)
-                .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), span))?;
-            self.charge_scalar_node(span)?;
-            return Ok(Parsed { id, span });
-        }
-
-        self.enter_nesting(token.span)?;
-        let operand = self.parse_unary();
-        self.leave_nesting();
-        let operand = operand?;
-        let span = join(token.span, operand.span);
-        let id = self
-            .builder
-            .unary(operator, operand.id)
-            .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), token.span))?;
-        self.charge_scalar_node(span)?;
-        Ok(Parsed { id, span })
-    }
-
-    fn parse_primary(&mut self) -> Result<Parsed, ParseError> {
-        let token = self.peek(0)?;
-        match token.kind {
-            TokenKind::Number(_) if is_word(self.peek(1)?, self.source, "d") => {
-                let count_token = self.take()?;
-                let count = unsigned_value(count_token)?;
-                let d_token = self.take()?;
-                self.parse_pool(count_token, d_token, count, count_token.span)
-            }
-            TokenKind::Word if is_word(token, self.source, "d") => {
-                let d_token = self.take()?;
-                self.parse_pool(d_token, d_token, 1, d_token.span)
-            }
-            TokenKind::Number(value) => {
-                let token = self.take()?;
-                let value = i128::try_from(value).map_err(|_| {
-                    ParseError::new(
-                        ParseErrorKind::IntegerOutOfRange(IntegerDomain::Signed128),
-                        token.span,
-                    )
-                })?;
-                let id = self
-                    .builder
-                    .integer(value)
-                    .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), token.span))?;
-                self.charge_scalar_node(token.span)?;
-                Ok(Parsed {
-                    id,
-                    span: token.span,
-                })
-            }
-            TokenKind::LeftParen => self.parse_group(),
-            TokenKind::Word => self.parse_function_or_unknown(),
-            TokenKind::End => Err(ParseError::new(
-                ParseErrorKind::Expected("an expression"),
-                token.span,
-            )),
-            _ => Err(ParseError::new(
-                ParseErrorKind::Expected(
-                    "an integer, dice pool, function call, unary sign, or `(`",
-                ),
-                token.span,
-            )),
-        }
-    }
-
-    fn parse_group(&mut self) -> Result<Parsed, ParseError> {
-        let open = self.take()?;
-        self.enter_nesting(open.span)?;
-        let expression = self.parse_expression();
-        self.leave_nesting();
-        let expression = expression?;
-        let close = self.expect(TokenKind::RightParen, "`)`")?;
-        Ok(Parsed {
-            id: expression.id,
-            span: join(open.span, close.span),
-        })
-    }
-
-    fn parse_function_or_unknown(&mut self) -> Result<Parsed, ParseError> {
-        let name = self.take()?;
-        let function = match self.word(name) {
-            "min" => Function::Min,
-            "max" => Function::Max,
-            "clamp" => Function::Clamp,
-            "abs" => Function::Abs,
-            "floor" => Function::Floor,
-            "ceil" => Function::Ceil,
-            "trunc" => Function::Trunc,
-            "round" => Function::Round,
-            _ => {
-                return Err(ParseError::new(
-                    ParseErrorKind::UnknownIdentifier,
-                    name.span,
-                ));
-            }
-        };
-        if self.peek(0)?.kind != TokenKind::LeftParen {
-            return Err(ParseError::new(
-                ParseErrorKind::Expected("`(` after function name"),
-                name.span,
-            ));
-        }
-        let open = self.take()?;
-        self.enter_nesting(name.span)?;
-
-        let mut arguments = Vec::new();
-        let mut end = open.span;
-        let parse_args = (|| {
-            if self.peek(0)?.kind == TokenKind::RightParen {
-                end = self.take()?.span;
-                return Ok(());
-            }
-            loop {
-                let argument = self.parse_expression()?;
-                arguments.try_reserve(1).map_err(|_| {
-                    ParseError::new(
-                        ParseErrorKind::AllocationFailed("FDN function arguments"),
-                        argument.span,
-                    )
-                })?;
-                arguments.push(argument.id);
-                end = argument.span;
-                if arguments.len() > function.arity() {
-                    return Err(ParseError::new(
-                        ParseErrorKind::FunctionArity {
-                            function,
-                            expected: function.arity(),
-                            actual: arguments.len(),
+            if expecting_operand {
+                let token = self.peek(0)?;
+                match token.kind {
+                    TokenKind::Plus | TokenKind::Minus => {
+                        let sign = self.take()?;
+                        if matches!(self.peek(0)?.kind, TokenKind::Number(_))
+                            && !is_word(self.peek(1)?, self.source, "d")
+                        {
+                            // Scalar signed integer spellings normalize to a
+                            // literal, including the i128::MIN spelling. If a
+                            // `d` follows, the sign instead applies to a pool.
+                            let number = self.take()?;
+                            let value = signed_value(number, Some(sign.kind))?;
+                            let span = join(sign.span, number.span);
+                            let id = self.builder.integer(value).map_err(|error| {
+                                ParseError::new(ParseErrorKind::Ast(error), span)
+                            })?;
+                            self.charge_scalar_node(span)?;
+                            let Some(ParserFrame::Expression(expression)) = frames.last_mut()
+                            else {
+                                unreachable!("the current expression frame remains active")
+                            };
+                            self.push_expression_value(expression, Parsed { id, span })?;
+                        } else {
+                            self.enter_nesting(sign.span)?;
+                            let operator = PendingOperator {
+                                kind: PendingOperatorKind::Unary(if sign.kind == TokenKind::Plus {
+                                    UnaryOperator::Plus
+                                } else {
+                                    UnaryOperator::Minus
+                                }),
+                                token: sign,
+                            };
+                            let Some(ParserFrame::Expression(expression)) = frames.last_mut()
+                            else {
+                                unreachable!("the current expression frame remains active")
+                            };
+                            Self::push_operator(expression, operator)?;
+                        }
+                    }
+                    TokenKind::Number(_) if is_word(self.peek(1)?, self.source, "d") => {
+                        let count_token = self.take()?;
+                        let count = unsigned_value(count_token)?;
+                        let d_token = self.take()?;
+                        let parsed =
+                            self.parse_pool(count_token, d_token, count, count_token.span)?;
+                        let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                            unreachable!("the current expression frame remains active")
+                        };
+                        self.push_expression_value(expression, parsed)?;
+                    }
+                    TokenKind::Word if is_word(token, self.source, "d") => {
+                        let d_token = self.take()?;
+                        let parsed = self.parse_pool(d_token, d_token, 1, d_token.span)?;
+                        let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                            unreachable!("the current expression frame remains active")
+                        };
+                        self.push_expression_value(expression, parsed)?;
+                    }
+                    TokenKind::Number(value) => {
+                        let number = self.take()?;
+                        let value = i128::try_from(value).map_err(|_| {
+                            ParseError::new(
+                                ParseErrorKind::IntegerOutOfRange(IntegerDomain::Signed128),
+                                number.span,
+                            )
+                        })?;
+                        let id = self.builder.integer(value).map_err(|error| {
+                            ParseError::new(ParseErrorKind::Ast(error), number.span)
+                        })?;
+                        self.charge_scalar_node(number.span)?;
+                        let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                            unreachable!("the current expression frame remains active")
+                        };
+                        self.push_expression_value(
+                            expression,
+                            Parsed {
+                                id,
+                                span: number.span,
+                            },
+                        )?;
+                    }
+                    TokenKind::LeftParen => {
+                        let open = self.take()?;
+                        self.enter_nesting(open.span)?;
+                        self.push_expression_frame(
+                            &mut frames,
+                            ExpressionEnd::Group(open),
+                            open.span,
+                        )?;
+                    }
+                    TokenKind::Word => {
+                        let name = self.take()?;
+                        let function = match self.word(name) {
+                            "min" => Function::Min,
+                            "max" => Function::Max,
+                            "clamp" => Function::Clamp,
+                            "abs" => Function::Abs,
+                            "floor" => Function::Floor,
+                            "ceil" => Function::Ceil,
+                            "trunc" => Function::Trunc,
+                            "round" => Function::Round,
+                            _ => {
+                                return Err(ParseError::new(
+                                    ParseErrorKind::UnknownIdentifier,
+                                    name.span,
+                                ));
+                            }
+                        };
+                        if self.peek(0)?.kind != TokenKind::LeftParen {
+                            return Err(ParseError::new(
+                                ParseErrorKind::Expected("`(` after function name"),
+                                name.span,
+                            ));
+                        }
+                        let open = self.take()?;
+                        self.enter_nesting(name.span)?;
+                        if self.peek(0)?.kind == TokenKind::RightParen {
+                            let close = self.take()?;
+                            self.leave_nesting();
+                            return Err(ParseError::new(
+                                ParseErrorKind::FunctionArity {
+                                    function,
+                                    expected: function.arity(),
+                                    actual: 0,
+                                },
+                                join(name.span, close.span),
+                            ));
+                        }
+                        self.push_frame(
+                            &mut frames,
+                            ParserFrame::Function(FunctionFrame {
+                                name,
+                                function,
+                                arguments: Vec::new(),
+                            }),
+                            name.span,
+                        )?;
+                        self.push_expression_frame(
+                            &mut frames,
+                            ExpressionEnd::FunctionArgument,
+                            open.span,
+                        )?;
+                    }
+                    TokenKind::End => {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Expected("an expression"),
+                            token.span,
+                        ));
+                    }
+                    _ => {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Expected(
+                                "an integer, dice pool, function call, unary sign, or `(`",
+                            ),
+                            token.span,
+                        ));
+                    }
+                }
+            } else {
+                let token = self.peek(0)?;
+                let operator = match token.kind {
+                    TokenKind::Plus => Some(BinaryOperator::Add),
+                    TokenKind::Minus => Some(BinaryOperator::Subtract),
+                    TokenKind::Star => Some(BinaryOperator::Multiply),
+                    TokenKind::Slash => Some(BinaryOperator::Divide),
+                    TokenKind::Percent => Some(BinaryOperator::Remainder),
+                    _ => None,
+                };
+                if let Some(operator) = operator {
+                    self.take()?;
+                    let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                        unreachable!("the current expression frame remains active")
+                    };
+                    while expression
+                        .operators
+                        .last()
+                        .is_some_and(|pending| pending.precedence() >= binary_precedence(operator))
+                    {
+                        self.reduce_operator(expression)?;
+                    }
+                    Self::push_operator(
+                        expression,
+                        PendingOperator {
+                            kind: PendingOperatorKind::Binary(operator),
+                            token,
                         },
-                        join(name.span, argument.span),
-                    ));
-                }
-                match self.peek(0)?.kind {
-                    TokenKind::Comma => {
-                        self.take()?;
+                    )?;
+                    expression.expect_operand = true;
+                } else {
+                    let Some(ParserFrame::Expression(mut expression)) = frames.pop() else {
+                        unreachable!("the current frame is an expression")
+                    };
+                    while !expression.operators.is_empty() {
+                        self.reduce_operator(&mut expression)?;
                     }
-                    TokenKind::RightParen => {
-                        end = self.take()?.span;
-                        break;
+                    let parsed = expression
+                        .values
+                        .pop()
+                        .expect("a completed expression has one value");
+                    debug_assert!(expression.values.is_empty());
+                    match expression.end {
+                        ExpressionEnd::Root => return Ok(parsed),
+                        ExpressionEnd::Group(open) => {
+                            // Match the recursive parser's ordering: syntax
+                            // nesting ends before checking the closing token.
+                            self.leave_nesting();
+                            let close = self.expect(TokenKind::RightParen, "`)`")?;
+                            let grouped = Parsed {
+                                id: parsed.id,
+                                span: join(open.span, close.span),
+                            };
+                            self.push_completed_value(&mut frames, grouped)?;
+                        }
+                        ExpressionEnd::FunctionArgument => {
+                            self.finish_function_argument(&mut frames, parsed)?;
+                        }
                     }
-                    _ => return Err(self.expected("`,` or `)`")),
                 }
             }
-            Ok(())
-        })();
-        self.leave_nesting();
-        parse_args?;
-        if arguments.len() != function.arity() {
+        }
+    }
+
+    fn finish_function_argument(
+        &mut self,
+        frames: &mut Vec<ParserFrame>,
+        argument: Parsed,
+    ) -> Result<(), ParseError> {
+        let Some(ParserFrame::Function(mut call)) = frames.pop() else {
+            unreachable!("function arguments are enclosed by a function frame")
+        };
+        call.arguments.try_reserve(1).map_err(|_| {
+            ParseError::new(
+                ParseErrorKind::AllocationFailed("FDN function arguments"),
+                argument.span,
+            )
+        })?;
+        call.arguments.push(argument.id);
+        if call.arguments.len() > call.function.arity() {
             return Err(ParseError::new(
                 ParseErrorKind::FunctionArity {
-                    function,
-                    expected: function.arity(),
-                    actual: arguments.len(),
+                    function: call.function,
+                    expected: call.function.arity(),
+                    actual: call.arguments.len(),
                 },
-                join(name.span, end),
+                join(call.name.span, argument.span),
             ));
         }
-        let span = join(name.span, end);
-        let id = self
-            .builder
-            .function(function, arguments)
-            .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), span))?;
-        self.charge_scalar_node(span)?;
-        Ok(Parsed { id, span })
+
+        match self.peek(0)?.kind {
+            TokenKind::Comma => {
+                let comma = self.take()?;
+                self.push_frame(frames, ParserFrame::Function(call), comma.span)?;
+                self.push_expression_frame(frames, ExpressionEnd::FunctionArgument, comma.span)?;
+            }
+            TokenKind::RightParen => {
+                let close = self.take()?;
+                self.leave_nesting();
+                if call.arguments.len() != call.function.arity() {
+                    return Err(ParseError::new(
+                        ParseErrorKind::FunctionArity {
+                            function: call.function,
+                            expected: call.function.arity(),
+                            actual: call.arguments.len(),
+                        },
+                        join(call.name.span, close.span),
+                    ));
+                }
+                let span = join(call.name.span, close.span);
+                let id = self
+                    .builder
+                    .function(call.function, call.arguments)
+                    .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), span))?;
+                self.charge_scalar_node(span)?;
+                self.push_completed_value(frames, Parsed { id, span })?;
+            }
+            _ => return Err(self.expected("`,` or `)`")),
+        }
+        Ok(())
+    }
+
+    fn push_completed_value(
+        &mut self,
+        frames: &mut [ParserFrame],
+        parsed: Parsed,
+    ) -> Result<(), ParseError> {
+        let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+            unreachable!("a completed nested expression has a parent expression")
+        };
+        self.push_expression_value(expression, parsed)
+    }
+
+    fn push_expression_frame(
+        &self,
+        frames: &mut Vec<ParserFrame>,
+        end: ExpressionEnd,
+        span: SourceSpan,
+    ) -> Result<(), ParseError> {
+        self.push_frame(
+            frames,
+            ParserFrame::Expression(ExpressionFrame::new(end)),
+            span,
+        )
+    }
+
+    fn push_frame(
+        &self,
+        frames: &mut Vec<ParserFrame>,
+        frame: ParserFrame,
+        span: SourceSpan,
+    ) -> Result<(), ParseError> {
+        frames.try_reserve(1).map_err(|_| {
+            ParseError::new(ParseErrorKind::AllocationFailed("FDN parser frames"), span)
+        })?;
+        frames.push(frame);
+        Ok(())
+    }
+
+    fn push_expression_value(
+        &mut self,
+        expression: &mut ExpressionFrame,
+        parsed: Parsed,
+    ) -> Result<(), ParseError> {
+        expression.values.try_reserve(1).map_err(|_| {
+            ParseError::new(
+                ParseErrorKind::AllocationFailed("FDN parser values"),
+                parsed.span,
+            )
+        })?;
+        expression.values.push(parsed);
+        expression.expect_operand = false;
+        while expression
+            .operators
+            .last()
+            .is_some_and(|operator| matches!(operator.kind, PendingOperatorKind::Unary(_)))
+        {
+            self.reduce_operator(expression)?;
+        }
+        // `parse_product` in the grammar commits each product node as soon as
+        // its right unary operand is complete. Eagerly reduce this level before
+        // looking ahead again so AST resource diagnostics keep their historic
+        // priority over a malformed token following the product.
+        while expression
+            .operators
+            .last()
+            .is_some_and(|operator| operator.precedence() == 2)
+        {
+            self.reduce_operator(expression)?;
+        }
+        Ok(())
+    }
+
+    fn push_operator(
+        expression: &mut ExpressionFrame,
+        operator: PendingOperator,
+    ) -> Result<(), ParseError> {
+        expression.operators.try_reserve(1).map_err(|_| {
+            ParseError::new(
+                ParseErrorKind::AllocationFailed("FDN parser operators"),
+                operator.token.span,
+            )
+        })?;
+        expression.operators.push(operator);
+        Ok(())
+    }
+
+    fn reduce_operator(&mut self, expression: &mut ExpressionFrame) -> Result<(), ParseError> {
+        let pending = expression
+            .operators
+            .pop()
+            .expect("operator reduction has a pending operator");
+        match pending.kind {
+            PendingOperatorKind::Unary(operator) => {
+                self.leave_nesting();
+                let operand = expression
+                    .values
+                    .pop()
+                    .expect("unary reduction has an operand");
+                let span = join(pending.token.span, operand.span);
+                let id = self.builder.unary(operator, operand.id).map_err(|error| {
+                    ParseError::new(ParseErrorKind::Ast(error), pending.token.span)
+                })?;
+                self.charge_scalar_node(span)?;
+                expression.values.push(Parsed { id, span });
+            }
+            PendingOperatorKind::Binary(operator) => {
+                let right = expression
+                    .values
+                    .pop()
+                    .expect("binary reduction has a right operand");
+                let left = expression
+                    .values
+                    .pop()
+                    .expect("binary reduction has a left operand");
+                let span = join(left.span, right.span);
+                let id = self
+                    .builder
+                    .binary(operator, left.id, right.id)
+                    .map_err(|error| {
+                        ParseError::new(ParseErrorKind::Ast(error), pending.token.span)
+                    })?;
+                self.charge_scalar_node(span)?;
+                expression.values.push(Parsed { id, span });
+            }
+        }
+        Ok(())
     }
 
     fn parse_pool(
@@ -891,6 +1135,13 @@ fn unsigned_value(token: Token) -> Result<u64, ParseError> {
             token.span,
         )
     })
+}
+
+const fn binary_precedence(operator: BinaryOperator) -> u8 {
+    match operator {
+        BinaryOperator::Add | BinaryOperator::Subtract => 1,
+        BinaryOperator::Multiply | BinaryOperator::Divide | BinaryOperator::Remainder => 2,
+    }
 }
 
 fn comparison(kind: TokenKind) -> Option<Comparison> {

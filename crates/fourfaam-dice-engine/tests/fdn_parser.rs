@@ -383,6 +383,80 @@ fn precedence_of_remainder_and_percentile_marker_is_contextual() {
 }
 
 #[test]
+fn iterative_parser_preserves_mixed_precedence_and_error_boundaries() {
+    let source = "1+2*3-4%3/2";
+    let mut limits = ExpressionLimits::unlimited();
+    limits.max_source_bytes = Some(u64::try_from(source.len()).expect("source length fits u64"));
+    limits.max_nodes = Some(11);
+    limits.max_depth = Some(4);
+    let expression = parse_with_limits(source, limits).expect("bounded mixed precedence parses");
+    let Some(ScalarNode::Binary {
+        operator: BinaryOperator::Subtract,
+        left,
+        right,
+    }) = expression.node(expression.root())
+    else {
+        panic!("expected subtraction at the root")
+    };
+    assert!(matches!(
+        expression.node(*left),
+        Some(ScalarNode::Binary {
+            operator: BinaryOperator::Add,
+            ..
+        })
+    ));
+    let Some(ScalarNode::Binary {
+        operator: BinaryOperator::Divide,
+        left: remainder,
+        ..
+    }) = expression.node(*right)
+    else {
+        panic!("expected remainder/division on the right")
+    };
+    assert!(matches!(
+        expression.node(*remainder),
+        Some(ScalarNode::Binary {
+            operator: BinaryOperator::Remainder,
+            ..
+        })
+    ));
+
+    let error = parse("min(1 2)").unwrap_err();
+    assert_eq!(error.kind(), ParseErrorKind::Expected("`,` or `)`"));
+    assert_eq!(error.span().start_byte(), 6);
+    assert_eq!(error.span().end_byte(), 7);
+
+    let error = parse("((1)").unwrap_err();
+    assert_eq!(error.kind(), ParseErrorKind::Expected("`)`"));
+    assert_eq!(error.span().start_byte(), 4);
+    assert_eq!(error.span().end_byte(), 4);
+
+    let error = parse("-").unwrap_err();
+    assert_eq!(error.kind(), ParseErrorKind::Expected("an expression"));
+    assert_eq!(error.span().start_byte(), 1);
+    assert_eq!(error.span().end_byte(), 1);
+
+    let mut limits = ExpressionLimits::unlimited();
+    limits.max_depth = Some(1);
+    let error = parse_with_limits("1*2é", limits).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ParseErrorKind::Ast(FdnError::ExpressionLimitExceeded {
+            resource: ExpressionLimit::Depth,
+            limit: 1,
+            attempted: 2,
+        })
+    ));
+    assert_eq!(error.span().start_byte(), 1);
+    assert_eq!(error.span().end_byte(), 2);
+
+    let error = parse_with_limits("1+2é", limits).unwrap_err();
+    assert_eq!(error.kind(), ParseErrorKind::UnexpectedCharacter('é'));
+    assert_eq!(error.span().start_byte(), 3);
+    assert_eq!(error.span().end_byte(), 5);
+}
+
+#[test]
 fn policy_caps_and_unlimited_parser_remain_stack_safe_and_iterative() {
     let limits = ExpressionLimits {
         max_source_bytes: Some(3),
@@ -430,6 +504,20 @@ fn policy_caps_and_unlimited_parser_remain_stack_safe_and_iterative() {
             attempted: 3,
         })
     ));
+    assert_eq!(error.span().start_byte(), 3);
+    assert_eq!(error.span().end_byte(), 4);
+
+    let error = parse_with_limits("(((1)))", limits).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ParseErrorKind::Ast(FdnError::ExpressionLimitExceeded {
+            resource: ExpressionLimit::Depth,
+            limit: 2,
+            attempted: 3,
+        })
+    ));
+    assert_eq!(error.span().start_byte(), 2);
+    assert_eq!(error.span().end_byte(), 3);
 
     let mut hostile_limits = ExpressionLimits::unlimited();
     hostile_limits.max_depth = None;
@@ -443,6 +531,73 @@ fn policy_caps_and_unlimited_parser_remain_stack_safe_and_iterative() {
             limit: HARD_NESTING_LIMIT
         }
     );
+}
+
+#[test]
+fn nested_groups_functions_and_unaries_are_safe_on_a_64k_stack() {
+    std::thread::Builder::new()
+        .name("fdn-parser-64k-stack".to_owned())
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let limits = ExpressionLimits::unlimited();
+
+            for source in [
+                "((((1))))".to_owned(),
+                "abs(abs(1))".to_owned(),
+                "---d6".to_owned(),
+            ] {
+                assert!(parse_with_limits(&source, limits).is_ok(), "{source:?}");
+            }
+
+            let groups = "(".repeat(usize::try_from(HARD_NESTING_LIMIT).unwrap());
+            let group_closes = ")".repeat(usize::try_from(HARD_NESTING_LIMIT).unwrap());
+            let at_cap = format!("{groups}1{group_closes}");
+            assert!(parse_with_limits(&at_cap, limits).is_ok());
+            let over_cap = format!("({at_cap})");
+            let error = parse_with_limits(&over_cap, limits).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                ParseErrorKind::HardNestingLimit {
+                    limit: HARD_NESTING_LIMIT
+                }
+            );
+            assert_eq!(error.span().start_byte(), HARD_NESTING_LIMIT);
+            assert_eq!(error.span().end_byte(), HARD_NESTING_LIMIT + 1);
+
+            let nested_functions = "abs(".repeat(usize::try_from(HARD_NESTING_LIMIT).unwrap());
+            let function_closes = ")".repeat(usize::try_from(HARD_NESTING_LIMIT).unwrap());
+            let at_cap = format!("{nested_functions}1{function_closes}");
+            assert!(parse_with_limits(&at_cap, limits).is_ok());
+            let over_cap = format!("abs({at_cap})");
+            let error = parse_with_limits(&over_cap, limits).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                ParseErrorKind::HardNestingLimit {
+                    limit: HARD_NESTING_LIMIT
+                }
+            );
+            assert_eq!(error.span().start_byte(), 4 * HARD_NESTING_LIMIT);
+            assert_eq!(error.span().end_byte(), 4 * HARD_NESTING_LIMIT + 3);
+
+            let unary_at_cap = format!(
+                "{}d6",
+                "-".repeat(usize::try_from(HARD_NESTING_LIMIT).unwrap())
+            );
+            assert!(parse_with_limits(&unary_at_cap, limits).is_ok());
+            let unary_over_cap = format!("-{unary_at_cap}");
+            let error = parse_with_limits(&unary_over_cap, limits).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                ParseErrorKind::HardNestingLimit {
+                    limit: HARD_NESTING_LIMIT
+                }
+            );
+            assert_eq!(error.span().start_byte(), HARD_NESTING_LIMIT);
+            assert_eq!(error.span().end_byte(), HARD_NESTING_LIMIT + 1);
+        })
+        .expect("spawn 64 KiB parser test thread")
+        .join()
+        .expect("64 KiB parser test thread did not panic");
 }
 
 #[test]
