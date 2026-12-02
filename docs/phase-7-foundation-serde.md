@@ -48,7 +48,7 @@ Serde data models are format-independent; a codec may choose different physical 
 
 ## Development dependency license evidence
 
-The test-only JSON codec is pinned as `serde_json = "=1.0.154"` under `[dev-dependencies]`; it is not a runtime dependency. The locked dev graph at this task's starting lockfile was:
+Phase 7 enabled `alloc` and `derive` on the existing optional `serde` dependency and added pinned `serde_json = "=1.0.154"` as a dev-only dependency; this added `itoa`, `memchr`, and `zmij` lock entries, while `serde_core` was already locked. P07-A repair 1 did not change dependencies. The locked dev graph is:
 
 | Package | Locked version | Declared license expression | Finding |
 |---|---:|---|---|
@@ -58,4 +58,4 @@ The test-only JSON codec is pinned as `serde_json = "=1.0.154"` under `[dev-depe
 | `serde_core` | 1.0.229 | `MIT OR Apache-2.0` | Permissive; use MIT terms. |
 | `zmij` | 1.0.23 | `MIT` | Permissive. |
 
-Evidence was obtained with `cargo tree --locked --offline --edges normal,dev -e normal,dev`, `cargo metadata --locked --offline --format-version 1`, and inspection of the locked crate `Cargo.toml` license declarations and packaged license files in the local Cargo registry. These are the direct codec's transitive runtime dependencies. The lockfile and manifest are unchanged by this task. This is scoped evidence for the dev-only codec graph, not a replacement for the complete direct/transitive dependency audit required at release.
+The locked dev-only graph was identified with `cargo tree --locked --offline --edges normal,dev -e normal,dev` and `cargo metadata --locked --offline --format-version 1`; license expressions and terms were checked by inspecting each locked crate's `Cargo.toml` declaration and packaged license files in the local Cargo registry. No automated license audit is claimed. This is scoped evidence for the dev-only codec graph, not a replacement for the complete direct/transitive dependency audit required at release.
