@@ -18,6 +18,8 @@ mod definition;
 mod error;
 mod pure;
 mod sampling;
+#[cfg(feature = "serde")]
+mod serde_definition;
 mod validation;
 
 pub use definition::{
@@ -31,3 +33,5 @@ pub use definition::{
 pub use error::{ProfileError, ProfileSamplingError, SampleBindingProblem};
 pub use pure::{ProfileEvaluation, ProfileValue};
 pub use sampling::{ProfileSampled, sample};
+#[cfg(feature = "serde")]
+pub use serde_definition::{MAX_SERDE_PROFILE_UNITS, PROFILE_IR_VERSION};
