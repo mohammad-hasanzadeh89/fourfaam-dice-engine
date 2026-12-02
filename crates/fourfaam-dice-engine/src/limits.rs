@@ -8,6 +8,8 @@ use crate::error::{Error, InputError, ResourceLimit};
 /// representability, and memory safety remain mandatory. A die's side count is
 /// `u64`, so the default accepts the full positive `u64` range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Limits {
     /// Maximum charged deterministic work units.
     pub max_work_units: Option<u64>,

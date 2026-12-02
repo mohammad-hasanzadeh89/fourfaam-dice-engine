@@ -552,6 +552,7 @@ impl fmt::Display for ExactRational {
 
 /// Choice of tie and direction behavior for [`ExactRational::round`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RoundingMode {
     /// Directional floor or magnitude-based truncation.
     Down,
@@ -565,6 +566,7 @@ pub enum RoundingMode {
 
 /// Interpret the directional modes in [`RoundingConfig`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RoundingConvention {
     /// Down/Up are floor/ceiling; half ties choose the lower/higher integer.
     Directional,
@@ -577,6 +579,8 @@ pub enum RoundingConvention {
 /// The default is Half Up, magnitude convention, with no minimum magnitude; it
 /// is deliberately not the 4Faam6 profile's default.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct RoundingConfig {
     /// Rounding mode.
     pub mode: RoundingMode,
@@ -758,4 +762,44 @@ fn signed_from_magnitude(
 
 fn overflow(operation: ExactOperation, stage: OverflowStage) -> ExactError {
     ExactError::Overflow { operation, stage }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for ExactRational {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+
+        let mut state = serializer.serialize_struct("ExactRational", 2)?;
+        state.serialize_field("numerator", &self.numerator)?;
+        state.serialize_field("denominator", &self.denominator)?;
+        state.end()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for ExactRational {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct RationalWire {
+            numerator: i128,
+            denominator: u128,
+        }
+
+        let wire = <RationalWire as serde::Deserialize>::deserialize(deserializer)?;
+        let rational = Self::from_parts(wire.numerator, wire.denominator)
+            .map_err(serde::de::Error::custom)?;
+        if rational.numerator != wire.numerator || rational.denominator != wire.denominator {
+            return Err(serde::de::Error::custom(
+                "exact rational components are not in canonical reduced form",
+            ));
+        }
+        Ok(rational)
+    }
 }
