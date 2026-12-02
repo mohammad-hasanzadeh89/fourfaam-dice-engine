@@ -1066,12 +1066,9 @@ impl<'a> Parser<'a> {
             draws,
             span,
         )?;
-        check_core_limit(
-            ResourceLimit::RawRngCalls,
-            self.limits.dice.max_raw_rng_calls,
-            draws,
-            span,
-        )?;
+        // Face shape is not known while incrementally reading a pool. Defer
+        // raw-call preflight until the shared builder validates its completed
+        // face definition and guaranteed modifier draws.
         let work = nodes
             .checked_add(draws)
             .ok_or_else(|| ParseError::new(ParseErrorKind::RepresentationLimit, span))?;

@@ -16,6 +16,7 @@ pub struct ValidationReport {
     structural_nodes: u64,
     scalar_depth: u64,
     minimum_logical_draws: u64,
+    minimum_raw_rng_calls: u64,
     maximum_logical_draws: Option<u64>,
 }
 
@@ -25,6 +26,7 @@ impl ValidationReport {
             structural_nodes: 0,
             scalar_depth: 0,
             minimum_logical_draws: 0,
+            minimum_raw_rng_calls: 0,
             maximum_logical_draws: Some(0),
         }
     }
@@ -48,6 +50,15 @@ impl ValidationReport {
         self.minimum_logical_draws
     }
 
+    /// Guaranteed minimum raw RNG provider calls, excluding possible
+    /// rejection-sampling retries. A physical one-face die needs no raw call;
+    /// each guaranteed draw from a pool with multiple physical faces needs at
+    /// least one.
+    #[must_use]
+    pub const fn minimum_raw_rng_calls(self) -> u64 {
+        self.minimum_raw_rng_calls
+    }
+
     /// Finite worst-case logical draws where statically knowable. `None`
     /// means an unbounded or unrepresentable maximum; runtime budgets still
     /// govern recursive and condition-dependent work.
@@ -60,6 +71,7 @@ impl ValidationReport {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PoolBounds {
     pub(crate) minimum_draws: u64,
+    pub(crate) minimum_raw_calls: u64,
     pub(crate) maximum_draws: Option<u64>,
 }
 
@@ -135,6 +147,7 @@ pub(crate) fn validate_expression(
     }
 
     let mut minimum_draws = 0_u64;
+    let mut minimum_raw_calls = 0_u64;
     let mut maximum_draws = Some(0_u64);
     let mut root_depth = 0_u64;
 
@@ -200,6 +213,11 @@ pub(crate) fn validate_expression(
             minimum_draws = minimum_draws.checked_add(bounds.minimum_draws).ok_or(
                 Error::arithmetic_overflow("summing FDN minimum logical draws"),
             )?;
+            minimum_raw_calls = minimum_raw_calls
+                .checked_add(bounds.minimum_raw_calls)
+                .ok_or(Error::arithmetic_overflow(
+                    "summing FDN minimum raw RNG calls",
+                ))?;
             maximum_draws = add_optional(maximum_draws, bounds.maximum_draws);
         }
     }
@@ -223,12 +241,13 @@ pub(crate) fn validate_expression(
         limits.dice.max_logical_draws,
         minimum_draws,
     )?;
-    // At least one raw provider call is necessary for every logical sample.
-    // Rejection-sampling retries are runtime-only and charged by Budget.
+    // Every guaranteed draw from a pool with multiple physical faces needs
+    // at least one provider call. One-face pools are deterministic; additional
+    // rejection-sampling calls remain runtime-only and are charged by Budget.
     check_limit(
         ResourceLimit::RawRngCalls,
         limits.dice.max_raw_rng_calls,
-        minimum_draws,
+        minimum_raw_calls,
     )?;
     let minimum_work =
         structural_nodes
@@ -246,6 +265,7 @@ pub(crate) fn validate_expression(
         structural_nodes,
         scalar_depth: root_depth,
         minimum_logical_draws: minimum_draws,
+        minimum_raw_rng_calls: minimum_raw_calls,
         maximum_logical_draws: maximum_draws,
     })
 }
@@ -405,13 +425,19 @@ pub(crate) fn validate_pool(
         limits.dice.max_logical_draws,
         minimum_draws,
     )?;
+    let minimum_raw_calls = if pool.faces.face_count().is_some_and(|count| count > 1) {
+        minimum_draws
+    } else {
+        0
+    };
     check_limit(
         ResourceLimit::RawRngCalls,
         limits.dice.max_raw_rng_calls,
-        minimum_draws,
+        minimum_raw_calls,
     )?;
     Ok(PoolBounds {
         minimum_draws,
+        minimum_raw_calls,
         maximum_draws,
     })
 }

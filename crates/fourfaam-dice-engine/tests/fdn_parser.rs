@@ -467,6 +467,41 @@ fn iterative_parser_preserves_mixed_precedence_and_error_boundaries() {
 }
 
 #[test]
+fn raw_call_validation_waits_for_face_shape_and_aggregates_guaranteed_draws() {
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_logical_draws = Some(9);
+    limits.dice.max_raw_rng_calls = Some(0);
+    let deterministic = parse_with_limits("d1!{2}!{2}", limits).unwrap();
+    assert_eq!(deterministic.validation_report().minimum_logical_draws(), 9);
+    assert_eq!(deterministic.validation_report().minimum_raw_rng_calls(), 0);
+
+    let source = "d1!{2}!{2}+2d2!>=1{2}!>=1{2}";
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_logical_draws = Some(27);
+    limits.dice.max_raw_rng_calls = Some(18);
+    let mixed = parse_with_limits(source, limits).unwrap();
+    assert_eq!(mixed.validation_report().minimum_logical_draws(), 27);
+    assert_eq!(mixed.validation_report().minimum_raw_rng_calls(), 18);
+
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_raw_rng_calls = Some(0);
+    let source = "d[4,4]";
+    let error = parse_with_limits(source, limits).unwrap_err();
+    assert_eq!(error.span().start_byte(), 0);
+    assert_eq!(error.span().end_byte(), source.len() as u64);
+    assert!(matches!(
+        error.kind(),
+        ParseErrorKind::Ast(FdnError::Core(
+            fourfaam_dice_engine::error::Error::LimitExceeded {
+                resource: fourfaam_dice_engine::error::ResourceLimit::RawRngCalls,
+                limit: 0,
+                attempted: 1,
+            }
+        ))
+    ));
+}
+
+#[test]
 fn policy_caps_and_unlimited_parser_remain_stack_safe_and_iterative() {
     let limits = ExpressionLimits {
         max_source_bytes: Some(3),

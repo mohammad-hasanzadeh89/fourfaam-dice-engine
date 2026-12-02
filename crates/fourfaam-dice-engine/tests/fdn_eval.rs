@@ -479,6 +479,69 @@ fn arithmetic_domain_errors_are_exact_and_contextualized() {
 }
 
 #[test]
+fn zero_raw_cap_allows_deterministic_explosions_but_logical_caps_remain_independent() {
+    let mut config = EvaluationConfig::default();
+    config.expression_limits.dice.max_logical_draws = Some(9);
+    config.expression_limits.dice.max_raw_rng_calls = Some(0);
+    let mut rng = ScriptedRng::new(&[]);
+    let result = evaluate(&parse("d1!{2}!{2}").unwrap(), &mut rng, config).unwrap();
+    assert_eq!(result.value, integer(9));
+    assert_eq!(rng.calls, 0);
+    assert_eq!(result.budget_usage.logical_draws, 9);
+    assert_eq!(result.budget_usage.raw_rng_calls, 0);
+
+    let source = "d1!{2}!{2}+2d2!>=1{2}!>=1{2}";
+    let mut config = EvaluationConfig::default();
+    config.expression_limits.dice.max_logical_draws = Some(27);
+    config.expression_limits.dice.max_raw_rng_calls = Some(18);
+    let mut rng = ScriptedRng::new(&[u64::MAX; 18]);
+    let result = evaluate(&parse(source).unwrap(), &mut rng, config).unwrap();
+    assert_eq!(result.budget_usage.logical_draws, 27);
+    assert_eq!(result.budget_usage.raw_rng_calls, 18);
+    assert_eq!(rng.calls, 18, "only the d2 draws invoke the raw provider");
+
+    let mut logical_too_low = EvaluationConfig::default();
+    logical_too_low.expression_limits.dice.max_logical_draws = Some(8);
+    logical_too_low.expression_limits.dice.max_raw_rng_calls = Some(0);
+    let mut rng = ScriptedRng::new(&[]);
+    let error = evaluate(&parse("d1!{2}!{2}").unwrap(), &mut rng, logical_too_low).unwrap_err();
+    assert!(matches!(error.kind, EvaluationErrorKind::Validation(_)));
+    assert_eq!(rng.calls, 0);
+
+    let mut raw_too_low = EvaluationConfig::default();
+    raw_too_low.expression_limits.dice.max_logical_draws = Some(9);
+    raw_too_low.expression_limits.dice.max_raw_rng_calls = Some(8);
+    let mut rng = ScriptedRng::new(&[]);
+    let error = evaluate(&parse("d2!>=1{2}!>=1{2}").unwrap(), &mut rng, raw_too_low).unwrap_err();
+    assert!(matches!(error.kind, EvaluationErrorKind::Validation(_)));
+    assert_eq!(rng.calls, 0);
+}
+
+#[test]
+fn repeated_custom_face_values_still_require_raw_sampling() {
+    let expression = parse("d[5,5]").unwrap();
+    let mut no_raw = EvaluationConfig::default();
+    no_raw.expression_limits.dice.max_raw_rng_calls = Some(0);
+    let mut rng = ScriptedRng::new(&[1]);
+    assert!(matches!(
+        evaluate(&expression, &mut rng, no_raw).unwrap_err().kind,
+        EvaluationErrorKind::Validation(_)
+    ));
+    assert_eq!(rng.calls, 0);
+
+    let mut one_raw = EvaluationConfig::default();
+    one_raw.expression_limits.dice.max_raw_rng_calls = Some(1);
+    let mut rng = ScriptedRng::new(&[1]);
+    let result = evaluate(&expression, &mut rng, one_raw).unwrap();
+    assert_eq!(rng.calls, 1);
+    assert_eq!(result.budget_usage.logical_draws, 1);
+    assert_eq!(result.budget_usage.raw_rng_calls, 1);
+    let pool = result.trace.node_evaluations[0].pool.as_ref().unwrap();
+    assert_eq!(pool.samples[0].face_index, 0);
+    assert_eq!(pool.samples[0].sampled_value, 5);
+}
+
+#[test]
 fn preflight_expression_draw_trace_and_raw_limits_do_not_consume_rng() {
     let expression = parse("d6+2").unwrap();
     let mut too_shallow = EvaluationConfig::default();

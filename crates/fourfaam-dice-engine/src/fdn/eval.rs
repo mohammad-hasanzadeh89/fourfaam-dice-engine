@@ -357,7 +357,7 @@ pub fn evaluate<R: RawU64Rng + ?Sized>(
         .preflight_draws(report.minimum_logical_draws())
         .map_err(|error| core_error(error, None, None))?;
     budget
-        .preflight_raw_calls(minimum_initial_raw_calls(expression)?)
+        .preflight_raw_calls(report.minimum_raw_rng_calls())
         .map_err(|error| core_error(error, None, None))?;
     let arithmetic_dispatches = minimum_arithmetic_dispatches(expression)?;
     let mandatory_work = report
@@ -1626,25 +1626,6 @@ fn minimum_arithmetic_dispatches(expression: &Expression) -> Result<u64, Evaluat
         }
     }
     Ok(dispatches)
-}
-
-fn minimum_initial_raw_calls(expression: &Expression) -> Result<u64, EvaluationError> {
-    let mut calls = 0_u64;
-    for node in expression.nodes() {
-        let ScalarNode::DicePool(pool) = node else {
-            continue;
-        };
-        let face_count = pool
-            .faces
-            .face_count()
-            .ok_or_else(|| representation_error("initial raw-call face count", None, None))?;
-        if face_count > 1 {
-            calls = calls
-                .checked_add(pool.count)
-                .ok_or_else(|| representation_error("minimum initial raw calls", None, None))?;
-        }
-    }
-    Ok(calls)
 }
 
 fn sortable_work_bound(len: usize) -> Option<u64> {

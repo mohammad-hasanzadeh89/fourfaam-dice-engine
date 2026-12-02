@@ -109,6 +109,68 @@ fn full_u64_sides_and_ordered_repeated_custom_faces_are_preserved() {
         _ => panic!("expected pool node"),
     }
     assert_eq!(expression.validation_report().structural_nodes(), 5);
+    assert_eq!(expression.validation_report().minimum_raw_rng_calls(), 1);
+}
+
+#[test]
+fn builder_aggregates_guaranteed_logical_and_raw_bounds_independently() {
+    let deterministic_modifiers = || {
+        vec![
+            PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(2),
+            },
+            PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(2),
+            },
+        ]
+    };
+    let always_matches = || {
+        vec![
+            PoolModifier::Explode {
+                condition: Some(Condition::new(Comparison::GreaterOrEqual, 1)),
+                max_extra_rolls: Some(2),
+            },
+            PoolModifier::Explode {
+                condition: Some(Condition::new(Comparison::GreaterOrEqual, 1)),
+                max_extra_rolls: Some(2),
+            },
+        ]
+    };
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_logical_draws = Some(27);
+    limits.dice.max_raw_rng_calls = Some(18);
+    let mut builder = ExpressionBuilder::with_limits(limits);
+    let d1 = builder
+        .pool(
+            1,
+            PoolFaces::Standard { sides: 1 },
+            deterministic_modifiers(),
+        )
+        .unwrap();
+    let d2 = builder
+        .pool(2, PoolFaces::Standard { sides: 2 }, always_matches())
+        .unwrap();
+    let root = builder.binary(BinaryOperator::Add, d1, d2).unwrap();
+    let expression = builder.build(root).unwrap();
+    assert_eq!(expression.validation_report().minimum_logical_draws(), 27);
+    assert_eq!(expression.validation_report().minimum_raw_rng_calls(), 18);
+
+    // Repeated custom values remain separate physical face slots: even though
+    // their numeric values coincide, d[4,4] requires a provider call.
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_raw_rng_calls = Some(0);
+    assert!(matches!(
+        pool_expr(limits, 1, PoolFaces::Custom(vec![4, 4]), vec![]),
+        Err(fourfaam_dice_engine::fdn::FdnError::Core(
+            Error::LimitExceeded {
+                resource: ResourceLimit::RawRngCalls,
+                limit: 0,
+                attempted: 1,
+            }
+        ))
+    ));
 }
 
 #[test]
@@ -263,9 +325,34 @@ fn guaranteed_bounded_explosions_accumulate_minimum_active_dice_and_draws() {
 
     let mut limits = ExpressionLimits::default();
     limits.dice.max_logical_draws = Some(9);
+    limits.dice.max_raw_rng_calls = Some(0);
+    let deterministic =
+        pool_expr(limits, 1, PoolFaces::Standard { sides: 1 }, modifiers()).unwrap();
+    assert_eq!(deterministic.validation_report().minimum_logical_draws(), 9);
+    assert_eq!(deterministic.validation_report().minimum_raw_rng_calls(), 0);
+
+    let always_matches = || {
+        vec![
+            PoolModifier::Explode {
+                condition: Some(Condition::new(Comparison::GreaterOrEqual, 1)),
+                max_extra_rolls: Some(2),
+            },
+            PoolModifier::Explode {
+                condition: Some(Condition::new(Comparison::GreaterOrEqual, 1)),
+                max_extra_rolls: Some(2),
+            },
+        ]
+    };
+    let mut limits = ExpressionLimits::default();
+    limits.dice.max_logical_draws = Some(9);
     limits.dice.max_raw_rng_calls = Some(8);
     assert!(matches!(
-        pool_expr(limits, 1, PoolFaces::Standard { sides: 1 }, modifiers(),),
+        pool_expr(
+            limits,
+            1,
+            PoolFaces::Standard { sides: 2 },
+            always_matches(),
+        ),
         Err(fourfaam_dice_engine::fdn::FdnError::Core(
             Error::LimitExceeded {
                 resource: ResourceLimit::RawRngCalls,

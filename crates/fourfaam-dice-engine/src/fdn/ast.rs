@@ -419,6 +419,7 @@ pub struct ExpressionBuilder {
     parent_uses: Vec<u8>,
     structural_nodes: u64,
     minimum_draws: u64,
+    minimum_raw_calls: u64,
 }
 
 impl ExpressionBuilder {
@@ -439,6 +440,7 @@ impl ExpressionBuilder {
             parent_uses: Vec::new(),
             structural_nodes: 0,
             minimum_draws: 0,
+            minimum_raw_calls: 0,
         }
     }
 
@@ -461,7 +463,7 @@ impl ExpressionBuilder {
 
     /// Add a signed integer literal.
     pub fn integer(&mut self, value: i128) -> Result<NodeId, FdnError> {
-        self.insert(ScalarNode::Integer(value), &[], 1, 0)
+        self.insert(ScalarNode::Integer(value), &[], 1, 0, 0)
     }
 
     /// Add and locally validate a numeric dice pool.
@@ -474,6 +476,7 @@ impl ExpressionBuilder {
             &[],
             weight,
             bounds.minimum_draws,
+            bounds.minimum_raw_calls,
         )
     }
 
@@ -493,7 +496,7 @@ impl ExpressionBuilder {
 
     /// Add unary arithmetic over an earlier scalar node.
     pub fn unary(&mut self, operator: UnaryOperator, operand: NodeId) -> Result<NodeId, FdnError> {
-        self.insert(ScalarNode::Unary { operator, operand }, &[operand], 1, 0)
+        self.insert(ScalarNode::Unary { operator, operand }, &[operand], 1, 0, 0)
     }
 
     /// Add binary arithmetic over two distinct earlier occurrence nodes.
@@ -512,6 +515,7 @@ impl ExpressionBuilder {
             &[left, right],
             1,
             0,
+            0,
         )
     }
 
@@ -529,7 +533,7 @@ impl ExpressionBuilder {
                 actual: arguments.len(),
             });
         }
-        let plan = self.prepare_insert(&arguments, 1, 0)?;
+        let plan = self.prepare_insert(&arguments, 1, 0, 0)?;
         for child in &arguments {
             self.parent_uses[child.index()] = 1;
         }
@@ -588,8 +592,9 @@ impl ExpressionBuilder {
         children: &[NodeId],
         weight: u64,
         draw_increment: u64,
+        raw_call_increment: u64,
     ) -> Result<NodeId, FdnError> {
-        let plan = self.prepare_insert(children, weight, draw_increment)?;
+        let plan = self.prepare_insert(children, weight, draw_increment, raw_call_increment)?;
         for child in children {
             self.parent_uses[child.index()] = 1;
         }
@@ -601,7 +606,8 @@ impl ExpressionBuilder {
         children: &[NodeId],
         weight: u64,
         draw_increment: u64,
-    ) -> Result<(NodeId, u64, u64, u64), FdnError> {
+        raw_call_increment: u64,
+    ) -> Result<(NodeId, u64, u64, u64, u64), FdnError> {
         let index = u32::try_from(self.nodes.len()).map_err(|_| FdnError::RepresentationLimit {
             resource: "scalar node identity",
         })?;
@@ -633,9 +639,15 @@ impl ExpressionBuilder {
             next_minimum_draws,
             crate::error::ResourceLimit::LogicalDraws,
         )?;
+        let next_minimum_raw_calls = self
+            .minimum_raw_calls
+            .checked_add(raw_call_increment)
+            .ok_or(Error::arithmetic_overflow(
+                "summing FDN minimum raw RNG calls during construction",
+            ))?;
         check_limit_draws(
             self.limits.dice.max_raw_rng_calls,
-            next_minimum_draws,
+            next_minimum_raw_calls,
             crate::error::ResourceLimit::RawRngCalls,
         )?;
         let minimum_work = next_structural_nodes
@@ -688,19 +700,27 @@ impl ExpressionBuilder {
             depth,
             next_structural_nodes,
             next_minimum_draws,
+            next_minimum_raw_calls,
         ))
     }
 
     fn finish_insert(
         &mut self,
         node: ScalarNode,
-        (id, depth, next_structural_nodes, next_minimum_draws): (NodeId, u64, u64, u64),
+        (id, depth, next_structural_nodes, next_minimum_draws, next_minimum_raw_calls): (
+            NodeId,
+            u64,
+            u64,
+            u64,
+            u64,
+        ),
     ) -> NodeId {
         self.nodes.push(node);
         self.depths.push(depth);
         self.parent_uses.push(0);
         self.structural_nodes = next_structural_nodes;
         self.minimum_draws = next_minimum_draws;
+        self.minimum_raw_calls = next_minimum_raw_calls;
         id
     }
 }
