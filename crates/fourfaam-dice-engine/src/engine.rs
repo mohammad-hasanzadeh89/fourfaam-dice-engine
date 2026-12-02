@@ -30,6 +30,19 @@ impl<R: RawU64Rng> DiceEngine<R> {
         Self { rng, limits }
     }
 
+    /// Roll a typed request using the engine's limits and its canonical
+    /// explicit-RNG implementation.
+    ///
+    /// This is the stateful counterpart to [`crate::request::roll`] and keeps
+    /// the request's associated output and error types. Request-local policy
+    /// caps can tighten, but never relax, the engine policy.
+    pub fn roll<Q: crate::request::RollRequest>(
+        &mut self,
+        request: Q,
+    ) -> Result<Q::Output, Q::Error> {
+        crate::request::roll_with_limits(&mut self.rng, request, self.limits)
+    }
+
     /// Return the policy limits applied to each operation.
     #[must_use]
     pub const fn limits(&self) -> Limits {
