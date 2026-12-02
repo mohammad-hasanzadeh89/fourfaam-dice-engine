@@ -3,6 +3,7 @@
 use core::fmt;
 
 use super::definition::ValueType;
+use crate::fdn::EvaluationError;
 
 /// The invalid part of a supplied raw sample binding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -142,6 +143,80 @@ pub enum ProfileError {
         collection: &'static str,
     },
 }
+
+/// Failure while sampling the ordered dice declarations of a preflighted profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProfileSamplingError {
+    /// A declaration failed static validation or runtime FDN evaluation. Aggregate
+    /// preflight failures have no single declaration index.
+    Evaluation {
+        /// Failed zero-based declaration, when the error belongs to one expression.
+        declaration: Option<u32>,
+        /// Canonical FDN evaluator error.
+        source: EvaluationError,
+    },
+    /// The evaluator trace did not have the one fixed-pool shape guaranteed by
+    /// profile declaration validation.
+    InvalidTrace {
+        /// Zero-based sample declaration.
+        declaration: u32,
+        /// Static explanation of the invariant violation.
+        reason: &'static str,
+    },
+    /// A sampled value set was bound against a different immutable profile.
+    ProfileMismatch,
+    /// A bounded allocation failed.
+    AllocationFailed {
+        /// Collection being allocated.
+        collection: &'static str,
+    },
+    /// A generic profile binding/evaluation contract failed.
+    Profile(ProfileError),
+}
+
+impl fmt::Display for ProfileSamplingError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Evaluation {
+                declaration,
+                source,
+            } => {
+                if let Some(declaration) = declaration {
+                    write!(formatter, "profile sample declaration {declaration}: ")?;
+                } else {
+                    formatter.write_str("profile sample preflight: ")?;
+                }
+                source.fmt(formatter)
+            }
+            Self::InvalidTrace {
+                declaration,
+                reason,
+            } => write!(
+                formatter,
+                "profile sample declaration {declaration} produced an invalid FDN trace: {reason}"
+            ),
+            Self::ProfileMismatch => {
+                formatter.write_str("sampled FDN values belong to a different profile definition")
+            }
+            Self::AllocationFailed { collection } => {
+                write!(
+                    formatter,
+                    "allocation failed for profile sampling {collection}"
+                )
+            }
+            Self::Profile(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl From<ProfileError> for ProfileSamplingError {
+    fn from(error: ProfileError) -> Self {
+        Self::Profile(error)
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for ProfileSamplingError {}
 
 impl fmt::Display for ProfileError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

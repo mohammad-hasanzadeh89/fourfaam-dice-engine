@@ -718,7 +718,26 @@ pub struct ProfilePreflight<'p, 'a> {
     pub(crate) minimum_work_units: u64,
 }
 
-impl ProfilePreflight<'_, '_> {
+impl<'p, 'a> ProfilePreflight<'p, 'a> {
+    /// Reborrow this validated plan for a shorter-lived set of sampled values.
+    ///
+    /// This is useful when bindings borrow values owned by a sampling result:
+    /// the reborrowed plan and those bindings can share the shorter lifetime
+    /// required by [`ProfilePreflight::evaluate`](super::ProfilePreflight::evaluate).
+    #[must_use]
+    pub fn reborrow<'s>(&'s self) -> ProfilePreflight<'p, 's>
+    where
+        'a: 's,
+    {
+        ProfilePreflight {
+            profile: self.profile,
+            inputs: self.inputs,
+            work_limit: self.work_limit,
+            input_list_values: self.input_list_values,
+            minimum_work_units: self.minimum_work_units,
+        }
+    }
+
     /// Exact total fixed raw-value count that subsequent sample bindings must contain.
     #[must_use]
     pub const fn sample_value_count(&self) -> u64 {
