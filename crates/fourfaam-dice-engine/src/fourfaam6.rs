@@ -1,11 +1,18 @@
-//! Bundled, declarative 4Faam6 rules profile.
+//! Bundled, declarative 4Faam6 rules profile and typed Rust adapter.
 //!
-//! This module contains the standard `4faam6@1` FDN profile only. It delegates
-//! all rule calculation to the generic typed FDN profile IR and never samples
-//! dice. A [`StandardProfile`] owns one validated definition, including its
-//! parsed `4d6` expression, so callers can reuse it for preflight and manual
-//! evaluation without parsing on each resolution.
+//! The reusable [`StandardProfile`] owns the canonical validated FDN profile.
+//! Its typed roller and manual resolver delegate to the generic profile
+//! sampler and pure evaluator; this module contains no independent resolver.
 
+mod adapter;
 pub mod standard;
 
-pub use standard::{StandardOutput, StandardProfile, standard_profile};
+pub use adapter::{
+    AdvantageState, CombinedShiftLimit, FaceRole, FourFaam6Error, FourFaam6Faces, FourFaam6Options,
+    FourFaam6Result, NaturalCriticalEvent, OptionsError, Outcome, RollerTier, ShiftLimitError,
+    SourceListRole, TierIndex,
+};
+pub use standard::{
+    MAX_SOURCE_VALUES_PER_LIST, PROFILE_IDENTIFIER, PROFILE_NAMESPACE, PROFILE_VERSION,
+    StandardOutput, StandardProfile, standard_profile,
+};
