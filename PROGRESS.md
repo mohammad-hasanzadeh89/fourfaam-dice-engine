@@ -147,6 +147,7 @@ Scope: eight-entry generic typed mappings, independently configurable direct/sav
 ### Phase 6 — unified polymorphic API
 
 Compose existing explicit-RNG operations behind static typed request dispatch and a stateful convenience façade. Preserve accepted operation semantics, structured errors, request-specific output types and the separation between resolution and effect lookup.
+- Dispatched isolated P06-A Luna 6 Max worker `42ad5fbe-a502-47d` from clean `9c6901c` after reviewing technical §§7, 10–11, 14.1, 14.3 and 17.5. Scope: explicit/stateful static dispatch, existing numeric/custom/weighted dice and reusable FDN/standard/generic profile seams, interoperable policy ceilings, no edits to the underlying roll math or versioned determinism. Next: integrate and independently verify.
 
 ## Gate report template
 - Phase / starting and candidate commit:
