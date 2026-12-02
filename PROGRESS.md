@@ -1,9 +1,9 @@
 # Resume checkpoint
 
-Status: Phase 1 foundation, dependency-policy repair, and RNG primitives integrated. Universal dice sampling remains in progress; independent RNG vectors are next.
+Status: Phase 1 foundation, RNG and sampling candidates integrated on `dev`; the sampling repair and independent vectors/runtime verification are still pending.
 
 Current phase: 01 — deterministic RNG and universal dice.
-Next: independently verify the integrated RNG contracts with golden vectors; inspect and integrate the universal dice candidate when ready, then delegate independent sampling vectors and a WASM runtime smoke test.
+Next: repair sampling prevalidation/format/lint, complete independent vectors and the WASM runtime smoke test, then independently review and verify the assembled Phase 1 candidate.
 
 | Phase | Status |
 |---|---|
@@ -29,6 +29,8 @@ Next: independently verify the integrated RNG contracts with golden vectors; ins
 - P01-A repair 1: integrated `d1e1a9d`. Independent §13 review admitted Unicode-3.0 only for `unicode-ident`; its upstream notice is retained and other required SPDX terms passed locked-metadata review. CI explicitly invokes `check` with `--all-features` as supported by the upstream action. Local `cargo deny --version` exited 101 (tool not installed); automated policy check remains unverified.
 - P01-B: candidate `062ccea` integrated as `c6806b7` after coordinator diff inspection. The worktree was isolated and tool transcript reports `openai/gpt-6-luna`, `max`. Worker passed fmt, default/full native tests, default Clippy, targeted feature tests/checks and default/minimal WASM compile. Opt-in entropy/full are explicitly unsupported on bare WASM (getrandom compile failure, exit 101); no runtime WASM test yet.
 - Dispatched from clean `dev` at `93aea57`: P01-A repair `d9d5a40a-0c98-4e4` (dependency policy and notices), P01-B `dc914ddf-d00a-499` (RNG, seeds, streams and snapshots), P01-C `7b9803ae-7126-493` (universal dice and sampling). Write sets do not overlap.
+- Dispatched P01-D1 independent RNG golden vectors to worker `4b5327bf-ab1b-460` from clean `dev` at `9df9b0b`. Coordinator checks at that baseline: format, locked default native tests (18), locked full native tests (20), default strict Clippy and default bare-WASM compile all exit 0.
+- P01-C: `be6f099` inspected and cherry-picked as `9f40d1f` to establish the committed sampling API baseline. Exported candidate native tests passed (default 30; minimal 29) and default/minimal WASM compiled. `cargo fmt --all -- --check` exited 1 (two expressions in `dice.rs`); strict default/minimal Clippy exited 101 (`random.rs:406`, `clippy::len_zero`). Coordinator inspection additionally found known minimum raw calls not preflighted for nondegenerate operations; this can advance RNG/mutate shuffle despite a statically insufficient cap. Repair 1 is needed before gate verification.
 - The owner selects the coordinator model and reasoning level through Pi and authorized the current session. Phase acceptance and owner quota check have not been reached.
 
 ## Gate report template
