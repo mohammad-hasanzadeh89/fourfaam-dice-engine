@@ -1,0 +1,31 @@
+//! Restricted generic typed FDN rule profiles (profile IR v1).
+//!
+//! A profile is a stable caller-namespaced immutable definition containing
+//! typed inputs, ordered fixed-pool sample declarations, earlier-only pure
+//! operations, and named outputs. This is not a profile-specific roller: dice
+//! values are explicit borrowed bindings supplied by an external sampler, and
+//! evaluation itself is deterministic and RNG-free.
+//!
+//! Resource bounds are part of the interface. Defaults cap inputs, samples,
+//! operations, lists, sample shape, and evaluator work; callers may lower but
+//! never raise the documented v1 hard ceilings. Integer lists and sampled
+//! sequences are borrowed, so the evaluator does not duplicate large values.
+//! List sums and searches charge one work unit per visited value/comparison;
+//! unique-frequency detection is bounded quadratic work and can return a work
+//! limit error. Evaluation uses an explicit stack and does not recurse.
+
+mod definition;
+mod error;
+mod pure;
+mod validation;
+
+pub use definition::{
+    DecisionCase, DerivedDefinition, DerivedId, InputDefinition, InputId, InputType, InputValue,
+    IntegerComparison, IntegerRange, MAX_PROFILE_DERIVED, MAX_PROFILE_INPUT_LIST_VALUES,
+    MAX_PROFILE_INPUTS, MAX_PROFILE_LIST_LENGTH, MAX_PROFILE_OUTPUTS, MAX_PROFILE_SAMPLE_VALUES,
+    MAX_PROFILE_SAMPLES, MAX_PROFILE_WORK_UNITS, OutputDefinition, OutputId, PreflightLimits,
+    Profile, ProfileBuilder, ProfileIdentity, ProfileLimits, ProfilePreflight, PureOperation,
+    SampleBinding, SampleDeclaration, SampleId, ValueRef, ValueType,
+};
+pub use error::{ProfileError, SampleBindingProblem};
+pub use pure::{ProfileEvaluation, ProfileValue};
