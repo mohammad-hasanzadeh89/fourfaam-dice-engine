@@ -22,6 +22,9 @@ use super::ast::{
 use super::error::FdnError;
 use super::limits::ExpressionLimits;
 
+#[cfg(feature = "serde")]
+pub mod serde_trace;
+
 /// Stable creation identity for one sampled die value within an evaluation.
 ///
 /// IDs start at zero and increase in actual sample-consumption order across
@@ -221,6 +224,8 @@ pub struct EvaluationTrace {
 /// is a count of retained logical elements, not a byte estimate; every backing
 /// vector also uses checked, fallible reservation.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct TraceUsage {
     /// Number of retained logical trace elements.
     pub entries: u64,
