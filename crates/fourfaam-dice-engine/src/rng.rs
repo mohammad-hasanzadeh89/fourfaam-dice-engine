@@ -1,4 +1,8 @@
-//! Minimal raw-u64 provider interface and adapter for `rand_core` providers.
+//! Raw-u64 provider interface plus optional built-in RNG capabilities.
+//!
+//! [`RawU64Rng`] and [`RandCoreAdapter`] remain usable without the built-in
+//! generator, seed derivation, or host entropy features. Advanced built-in
+//! capabilities are independently feature-gated and re-exported here.
 
 /// A provider of raw 64-bit words for deterministic sampling.
 ///
@@ -58,3 +62,14 @@ impl<R: rand_core::RngCore> RawU64Rng for RandCoreAdapter<R> {
         rand_core::RngCore::next_u64(&mut self.inner)
     }
 }
+
+mod seed;
+pub use seed::Seed256;
+
+#[cfg(feature = "entropy")]
+pub use seed::{EntropyError, EntropyErrorKind};
+
+#[cfg(feature = "chacha8")]
+mod chacha8;
+#[cfg(feature = "chacha8")]
+pub use chacha8::{ChaCha8Rng, RngSnapshot, SnapshotError};
