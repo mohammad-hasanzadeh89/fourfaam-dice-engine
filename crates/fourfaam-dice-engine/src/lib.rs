@@ -18,6 +18,7 @@ pub mod fdn;
 pub mod fourfaam6;
 pub mod limits;
 pub mod random;
+pub mod request;
 pub mod rng;
 pub mod sampling;
 pub mod version;
@@ -29,4 +30,9 @@ pub use dice::{
 pub use engine::DiceEngine;
 pub use error::{CounterKind, Error, InputError, ResourceLimit};
 pub use limits::Limits;
+pub use request::{
+    DiceRequest, NumericFacesRequest, RollRequest, WeightedFacesRequest, roll, roll_with_limits,
+};
+#[cfg(feature = "expressions")]
+pub use request::{ExpressionRequest, ProfileSampleRequest, StandardProfileRequest};
 pub use rng::{RandCoreAdapter, RawU64Rng};
