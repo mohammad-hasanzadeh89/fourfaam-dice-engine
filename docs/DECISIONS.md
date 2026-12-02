@@ -20,6 +20,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D011 (Phase 5 outcome tables): `OutcomeTable<T>` contains `[T; 8]`, so safe construction enforces cardinality without requiring `Copy` or heap allocation. Direct/save percentage tables have separate defaults and replacement methods; both select the final roller tier index. Explicit compatibility lookup alone selects the inverted effect coordinates. Exact scaling delegates to Phase 3 and requires explicit quantization; neither lookup nor scaling rerolls or changes critical facts. See v3 §§17.4–5, `docs/phase-5-outcomes.md`, and accepted `32964d52`.
 
+- D012 (Phase 6 roll request dispatch): sealed static `RollRequest` preserves each operation's result/error types. Explicit and stateful entry points use the same path and reuse borrowed definitions. For each shared dice cap, `None` is unbounded and the strictest present bound wins across request/config/engine without replacing expression, trace, or rounding options. Generic profile sampling remains an explicit first stage before the pure borrowed binding evaluator; manual resolution and table selection remain RNG-free. See technical §10, `docs/phase-6-unified-api.md`, and accepted `01a1c77`.
+
 ## Entry template
 
 - ID / date / phase / status:

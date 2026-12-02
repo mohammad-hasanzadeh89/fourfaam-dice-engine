@@ -1,6 +1,6 @@
 # Phase 06 — Unified polymorphic API
 
-Status: authorized and in progress. Phase 5 was accepted at `32964d52`.
+Status: accepted under standing owner authorization at `01a1c77ebfb71c62ccdc73cb3f4bdcfd3d3cfa6b`. See `PROGRESS.md` for gate evidence.
 
 Source: technical spec v3 §§10, 14.1, 17.5.
 

@@ -1,6 +1,6 @@
 # Resume checkpoint
 
-Status: Phases 1 and 2 are accepted and archived. The owner accepted Phase 2 at `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294` and granted standing authorization for autonomous development and milestone acceptance through Phase 10. Phases 3 through 5 are accepted and archived. Phase 6 is in progress.
+Status: Phases 1 and 2 are accepted and archived. The owner accepted Phase 2 at `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294` and granted standing authorization for autonomous development and milestone acceptance through Phase 10. Phases 3 through 6 are accepted and archived. Phase 7 is in progress.
 
 Current phase: 02 — FDN language.
 Next: implement the lexer/parser against the verified typed AST while the independent exact arithmetic work proceeds; then build bounded evaluation and formatting/tooling on the committed contracts. No production probability or later-phase rule/profile implementation.
@@ -148,7 +148,11 @@ Scope: eight-entry generic typed mappings, independently configurable direct/sav
 
 Compose existing explicit-RNG operations behind static typed request dispatch and a stateful convenience façade. Preserve accepted operation semantics, structured errors, request-specific output types and the separation between resolution and effect lookup.
 - Dispatched isolated P06-A Luna 6 Max worker `42ad5fbe-a502-47d` from clean `9c6901c` after reviewing technical §§7, 10–11, 14.1, 14.3 and 17.5. Scope: explicit/stateful static dispatch, existing numeric/custom/weighted dice and reusable FDN/standard/generic profile seams, interoperable policy ceilings, no edits to the underlying roll math or versioned determinism. P06-A `eb331d2` integrated as `01a1c77ebfb71c62ccdc73cb3f4bdcfd3d3cfa6b` (isolated Luna 6 Max runtime confirmed); strict default Clippy passed after the worker's final fixture edit. Independent isolated reviewer `6fb92cae-7310-4cf` is reviewing that exact candidate.
-- On `01a1c77`, fmt, locked native workspace tests, and strict locked Clippy passed in the same 13 configurations as Phase 4: default 186, minimal 61, `full` 188, `expressions` 167, `chacha8` 72, `seed-derivation` 68, `entropy` 62, `serde` 61, `std,expressions` 167, `chacha8,expressions` 178, `seed-derivation,expressions` 174, `serde,expressions` 167, `std,chacha8,seed-derivation` 80. The same 11 locked bare WASM compile checks, strict all-feature Rustdoc, locked metadata/dependency tree, spec hashes, unchanged manifests/lock/license files, diff check, and Phase 1 Node WASM smoke (433 bytes equal) passed. Logs: `/tmp/fourfaam-p06-gates.9keqKq`. Phase 6 awaits independent review.
+- On `01a1c77`, fmt, locked native workspace tests, and strict locked Clippy passed in the same 13 configurations as Phase 4: default 186, minimal 61, `full` 188, `expressions` 167, `chacha8` 72, `seed-derivation` 68, `entropy` 62, `serde` 61, `std,expressions` 167, `chacha8,expressions` 178, `seed-derivation,expressions` 174, `serde,expressions` 167, `std,chacha8,seed-derivation` 80. The same 11 locked bare WASM compile checks, strict all-feature Rustdoc, locked metadata/dependency tree, spec hashes, unchanged manifests/lock/license files, diff check, and Phase 1 Node WASM smoke (433 bytes equal) passed. Logs: `/tmp/fourfaam-p06-gates.9keqKq`. Independent isolated Luna 6 Max reviewer `6fb92cae-7310-4cf` passed exact `01a1c77`; locked default/minimal/expressions-only crate tests, fmt and diff checks passed, with no request, limits, or determinism defect found. Accepted `01a1c77ebfb71c62ccdc73cb3f4bdcfd3d3cfa6b` under standing authorization; archived `done_tasks/06-api.md`.
+
+### Phase 7 — serialization and portable state
+
+Stage shared Serde support and foundational public models/snapshots before dispatching FDN expression encoding, rule-profile encoding, and higher-level result/configuration integration. Deserialize invariant-bearing values through checked constructors or validated wire conversions. The Rust model is format-independent; precision-preserving official JS adapters remain Phase 8 and probability results Phase 9.
 
 ## Gate report template
 - Phase / starting and candidate commit:

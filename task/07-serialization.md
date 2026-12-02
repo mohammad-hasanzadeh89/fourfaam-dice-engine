@@ -1,6 +1,6 @@
 # Phase 07 — Serialization and portable state
 
-Status: pending; do not start until previous phase accepted.
+Status: authorized and in progress. Phase 6 was accepted at `01a1c77`.
 
 Source: technical spec v3 §§5, 11, 14.1.
 
