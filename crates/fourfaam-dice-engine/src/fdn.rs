@@ -11,6 +11,7 @@ mod format;
 mod limits;
 mod metadata;
 pub mod parser;
+pub mod profile;
 mod validate;
 
 pub use ast::{
