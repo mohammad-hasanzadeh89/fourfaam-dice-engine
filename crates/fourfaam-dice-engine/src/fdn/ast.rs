@@ -16,6 +16,8 @@ use super::validate::{ValidationReport, validate_expression, validate_pool};
 /// occurrences; a node is intentionally not shareable, avoiding ambiguous
 /// repeated dice sampling and exponentially expanded expression graphs.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
 pub struct NodeId(u32);
 
 impl NodeId {

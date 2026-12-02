@@ -24,6 +24,8 @@ pub enum ExpressionLimit {
 /// eligible policy fields are also disabled; integer representation and
 /// arithmetic checks are never disabled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct ExpressionLimits {
     /// Maximum UTF-8 source length; parser-facing, not applicable to builders.
     pub max_source_bytes: Option<u64>,
