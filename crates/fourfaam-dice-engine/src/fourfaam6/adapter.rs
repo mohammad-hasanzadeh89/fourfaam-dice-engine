@@ -676,26 +676,27 @@ impl StandardProfile {
     ) -> Result<FourFaam6Result<'a, 'p>, FourFaam6Error> {
         let prepared = PreparedInputs::new(options)?;
         let inputs = prepared.input_values(options)?;
-        let preflight = self
-            .preflight(&inputs, PreflightLimits::default())
-            .map_err(FourFaam6Error::Profile)?;
+        let (sampled, facts, profile_identity) = {
+            let preflight = self
+                .preflight(&inputs, PreflightLimits::default())
+                .map_err(FourFaam6Error::Profile)?;
 
-        let sampled = profile::sample(&preflight, rng, config).map_err(FourFaam6Error::Sampling)?;
-        let bindings = sampled
-            .bindings(&preflight)
-            .map_err(FourFaam6Error::Sampling)?;
-        let evaluation = preflight
-            .reborrow()
-            .evaluate(&bindings)
-            .map_err(FourFaam6Error::Profile)?;
-        let facts = map_outputs(self, &evaluation, options)?;
-        let profile_identity = evaluation.profile().identity();
+            let sampled =
+                profile::sample(&preflight, rng, config).map_err(FourFaam6Error::Sampling)?;
+            let bindings = sampled
+                .bindings(&preflight)
+                .map_err(FourFaam6Error::Sampling)?;
+            let evaluation = preflight
+                .reborrow()
+                .evaluate(&bindings)
+                .map_err(FourFaam6Error::Profile)?;
+            let facts = map_outputs(self, &evaluation, options)?;
+            let profile_identity = evaluation.profile().identity();
 
-        // All typed facts own their values or refer to the caller's i64 slices;
-        // the pure evaluation's borrows into prepared/sample data end here.
-        drop(evaluation);
-        drop(bindings);
-        drop(preflight);
+            // The returned facts own their values or refer to the caller's i64
+            // slices, so all borrows into prepared/sample data end with this scope.
+            (sampled, facts, profile_identity)
+        };
         Ok(facts.into_result(options, profile_identity, Some(sampled)))
     }
 
