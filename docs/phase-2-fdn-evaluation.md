@@ -70,6 +70,17 @@ side count to a signed integer. Repeated custom face values remain separate
 physical outcomes, with their original zero-based ordered face-list positions
 in `DieTrace::face_index`.
 
+Static modifier analysis retains conservative current-value extrema across
+`mi`/`ma` and later modifiers, while separately using the original die face
+domain for reroll replacements and explosion-chain continuation samples.
+Bounded-explosion minimums therefore distinguish a certain first trigger from
+whether the raw domain can force further rolls. Recursive nontermination is
+rejected only when every raw sample matches and entry into the recursive
+modifier is provable after preceding transforms. For sparse transformed
+custom domains, extrema can fail to prove a reachable interior value; the
+validator deliberately leaves such uncertain cases to runtime draw budgets
+rather than using a whole-expression reachability or probability solver.
+
 ## Deterministic evaluation order
 
 The validated AST is flat postorder storage, but its arena order does not
@@ -96,8 +107,12 @@ Pool modifiers run in written left-to-right order:
    up to `N` additional samples per root chain, including a final sample that
    still matches. `N = 0` adds none. The default trigger is the maximum numeric
    face in the original die definition, even if an earlier `mi`/`ma` changed
-   active values. As with all other conditions, the trigger is compared with
-   the current numeric value.
+   active values. As with all other conditions, the first trigger is compared
+   with the current active value; every continuation sample is compared using
+   its original sampled numeric face. Thus an active value that certainly
+   triggers guarantees a first additional roll even when the raw sampling
+   domain can stop the chain, while raw faces that can never retrigger limit
+   the chain to one extra roll.
 4. For every keep/drop selection, equal values are ranked by earlier stable
    creation ID first. No selection count is clamped: a runtime-dependent
    request larger than the current active pool is a structured

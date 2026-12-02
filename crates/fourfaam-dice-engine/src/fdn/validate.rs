@@ -6,7 +6,9 @@ use crate::error::{Error, InputError, ResourceLimit};
 use crate::limits::check_limit;
 
 use super::FDN_VERSION;
-use super::ast::{Comparison, Condition, DicePool, NodeId, PoolFaces, PoolModifier, ScalarNode};
+use super::ast::{
+    Comparison, Condition, DicePool, FaceBound, NodeId, PoolFaces, PoolModifier, ScalarNode,
+};
 use super::error::{ExpressionProblem, FdnError, NonTerminatingModifier};
 use super::limits::{ExpressionLimit, ExpressionLimits, check_expression_limit};
 
@@ -284,12 +286,25 @@ pub(crate) fn validate_pool(
         .into());
     }
     validate_faces(&pool.faces, limits)?;
+    // Cache the physical sampling extrema once. Besides avoiding repeated
+    // custom-face scans for default explosion triggers, these are the domain
+    // used by every later replacement/additional roll, even after mi/ma.
+    let raw_bounds = face_extrema(&pool.faces).ok_or(FdnError::InvalidExpression {
+        node,
+        problem: ExpressionProblem::EmptyCustomFaces,
+    })?;
 
     let mut minimum_draws = pool.count;
     let mut maximum_draws = Some(pool.count);
     let mut minimum_active = pool.count;
     let mut maximum_active = Some(pool.count);
     let mut face_domain_unchanged = true;
+    // Bounds are conservative extrema for values currently in the pool.
+    // Witnesses are concrete reachable extrema used only to prove an entry
+    // into an unbounded recursive modifier; lose them when an operation may
+    // remove those particular values.
+    let mut current_value_bounds = None;
+    let mut current_value_witnesses = Some(raw_bounds);
 
     for (modifier_index, modifier) in pool.modifiers.iter().enumerate() {
         if modifier.is_terminal_reducer() && modifier_index + 1 != pool.modifiers.len() {
@@ -304,6 +319,7 @@ pub(crate) fn validate_pool(
                 validate_selection(node, modifier_index, *requested, maximum_active)?;
                 minimum_active = *requested;
                 maximum_active = Some(*requested);
+                current_value_witnesses = None;
             }
             PoolModifier::DropHighest(requested) | PoolModifier::DropLowest(requested) => {
                 validate_selection(node, modifier_index, *requested, maximum_active)?;
@@ -311,29 +327,58 @@ pub(crate) fn validate_pool(
                 // this is validation analysis, never game-result clamping.
                 minimum_active = minimum_active.saturating_sub(*requested);
                 maximum_active = maximum_active.map(|active| active - *requested);
+                current_value_witnesses = None;
             }
             PoolModifier::Reroll { mode, condition } => {
                 if maximum_active == Some(0) {
                     continue;
                 }
-                let possibility =
-                    face_domain_unchanged.then(|| condition_domain(&pool.faces, *condition));
+                let active_domain = current_condition_domain(
+                    &pool.faces,
+                    face_domain_unchanged,
+                    current_value_bounds,
+                    *condition,
+                );
+                let entry_proven = provable_entry(
+                    face_domain_unchanged,
+                    active_domain,
+                    current_value_witnesses,
+                    maximum_active,
+                    *condition,
+                );
+                let raw_domain = if face_domain_unchanged {
+                    active_domain
+                } else {
+                    condition_domain(&pool.faces, *condition)
+                };
                 match mode {
-                    super::ast::RerollMode::Once => match possibility {
-                        Some((false, _)) => {}
-                        Some((true, true)) => {
+                    super::ast::RerollMode::Once => {
+                        if active_domain.1 {
                             minimum_draws = minimum_draws.checked_add(minimum_active).ok_or(
                                 Error::arithmetic_overflow("summing guaranteed FDN reroll draws"),
                             )?;
-                            maximum_draws = add_optional(maximum_draws, maximum_active);
                         }
-                        Some((true, false)) | None => {
+                        if active_domain.0 {
                             maximum_draws = add_optional(maximum_draws, maximum_active);
+                            if !face_domain_unchanged {
+                                current_value_bounds = Some(union_bounds(
+                                    current_value_bounds.unwrap_or(raw_bounds),
+                                    raw_bounds,
+                                ));
+                                current_value_witnesses = reroll_witnesses(
+                                    current_value_witnesses,
+                                    *condition,
+                                    active_domain.1,
+                                    entry_proven,
+                                    raw_bounds,
+                                );
+                            } else {
+                                current_value_witnesses = None;
+                            }
                         }
-                    },
-                    super::ast::RerollMode::Recursive => match possibility {
-                        Some((false, _)) => {}
-                        Some((true, true)) => {
+                    }
+                    super::ast::RerollMode::Recursive => {
+                        if raw_domain.1 && entry_proven {
                             return Err(FdnError::InvalidExpression {
                                 node,
                                 problem: ExpressionProblem::ProvenNonTermination {
@@ -342,8 +387,27 @@ pub(crate) fn validate_pool(
                                 },
                             });
                         }
-                        Some((true, false)) | None => maximum_draws = None,
-                    },
+                        if active_domain.1 {
+                            minimum_draws = minimum_draws.checked_add(minimum_active).ok_or(
+                                Error::arithmetic_overflow(
+                                    "summing guaranteed recursive FDN reroll draws",
+                                ),
+                            )?;
+                        }
+                        if active_domain.0 {
+                            maximum_draws = None;
+                            if !face_domain_unchanged {
+                                current_value_bounds = Some(union_bounds(
+                                    current_value_bounds.unwrap_or(raw_bounds),
+                                    raw_bounds,
+                                ));
+                            }
+                            // The final sample is conditional on a raw
+                            // nonmatching face; without a dedicated set of
+                            // reachable values, retain no entry witnesses.
+                            current_value_witnesses = None;
+                        }
+                    }
                 }
             }
             PoolModifier::Explode {
@@ -353,48 +417,86 @@ pub(crate) fn validate_pool(
                 if maximum_active == Some(0) {
                     continue;
                 }
+                if *max_extra_rolls == Some(0) {
+                    continue;
+                }
                 let trigger = match condition {
                     Some(condition) => *condition,
-                    None => Condition::equal(maximum_face(&pool.faces).ok_or(
-                        FdnError::InvalidExpression {
-                            node,
-                            problem: ExpressionProblem::EmptyCustomFaces,
-                        },
-                    )?),
+                    None => Condition::equal(raw_bounds.1),
                 };
-                let possibility =
-                    face_domain_unchanged.then(|| condition_domain(&pool.faces, trigger));
+                let active_domain = current_condition_domain(
+                    &pool.faces,
+                    face_domain_unchanged,
+                    current_value_bounds,
+                    trigger,
+                );
+                let entry_proven = provable_entry(
+                    face_domain_unchanged,
+                    active_domain,
+                    current_value_witnesses,
+                    maximum_active,
+                    trigger,
+                );
+                let raw_domain = if face_domain_unchanged {
+                    active_domain
+                } else {
+                    condition_domain(&pool.faces, trigger)
+                };
                 match max_extra_rolls {
-                    Some(0) => {}
-                    Some(extra_per_chain) => match possibility {
-                        Some((false, _)) => {}
-                        Some((true, _)) | None => {
-                            if always_matches(possibility) {
-                                let additional_minimum = minimum_active
-                                    .checked_mul(*extra_per_chain)
-                                    .ok_or(Error::arithmetic_overflow(
+                    Some(extra_per_chain) => {
+                        if active_domain.0 {
+                            // Every certainly-triggering root adds a first
+                            // sample even when that sample's raw face may stop
+                            // the chain. Further guaranteed samples require
+                            // every raw face to keep matching.
+                            let additional_minimum = if active_domain.1 {
+                                let guaranteed_per_chain =
+                                    if raw_domain.1 { *extra_per_chain } else { 1 };
+                                minimum_active.checked_mul(guaranteed_per_chain).ok_or(
+                                    Error::arithmetic_overflow(
                                         "summing guaranteed bounded-explosion draws",
-                                    ))?;
-                                minimum_draws = minimum_draws
-                                    .checked_add(additional_minimum)
-                                    .ok_or(Error::arithmetic_overflow(
-                                        "summing guaranteed bounded-explosion draws",
-                                    ))?;
-                                minimum_active = minimum_active
-                                    .checked_add(additional_minimum)
-                                    .ok_or(Error::arithmetic_overflow(
-                                        "summing guaranteed bounded-explosion active dice",
-                                    ))?;
-                            }
+                                    ),
+                                )?
+                            } else {
+                                0
+                            };
+                            minimum_draws = minimum_draws.checked_add(additional_minimum).ok_or(
+                                Error::arithmetic_overflow(
+                                    "summing guaranteed bounded-explosion draws",
+                                ),
+                            )?;
+                            minimum_active = minimum_active.checked_add(additional_minimum).ok_or(
+                                Error::arithmetic_overflow(
+                                    "summing guaranteed bounded-explosion active dice",
+                                ),
+                            )?;
+
+                            // A chain can continue through all N extras iff
+                            // some raw face can retrigger it; otherwise only
+                            // its mandatory/possible first extra is possible.
+                            let possible_per_chain =
+                                if raw_domain.0 { *extra_per_chain } else { 1 };
                             let additional_max = maximum_active
-                                .and_then(|active| active.checked_mul(*extra_per_chain));
+                                .and_then(|active| active.checked_mul(possible_per_chain));
                             maximum_draws = add_optional(maximum_draws, additional_max);
                             maximum_active = add_optional(maximum_active, additional_max);
+
+                            if !face_domain_unchanged {
+                                current_value_bounds = Some(union_bounds(
+                                    current_value_bounds.unwrap_or(raw_bounds),
+                                    raw_bounds,
+                                ));
+                                if entry_proven {
+                                    current_value_witnesses = Some(union_bounds(
+                                        current_value_witnesses.unwrap_or(raw_bounds),
+                                        raw_bounds,
+                                    ));
+                                }
+                            }
                         }
-                    },
-                    None => match possibility {
-                        Some((false, _)) => {}
-                        Some((true, true)) => {
+                    }
+                    None => {
+                        if raw_domain.1 && entry_proven {
                             return Err(FdnError::InvalidExpression {
                                 node,
                                 problem: ExpressionProblem::ProvenNonTermination {
@@ -403,17 +505,37 @@ pub(crate) fn validate_pool(
                                 },
                             });
                         }
-                        Some((true, false)) | None => {
+                        if active_domain.1 {
+                            minimum_draws = minimum_draws.checked_add(minimum_active).ok_or(
+                                Error::arithmetic_overflow(
+                                    "summing guaranteed unbounded-explosion draws",
+                                ),
+                            )?;
+                        }
+                        if active_domain.0 {
                             maximum_draws = None;
                             maximum_active = None;
+                            if !face_domain_unchanged {
+                                current_value_bounds = Some(union_bounds(
+                                    current_value_bounds.unwrap_or(raw_bounds),
+                                    raw_bounds,
+                                ));
+                                if entry_proven {
+                                    current_value_witnesses = Some(union_bounds(
+                                        current_value_witnesses.unwrap_or(raw_bounds),
+                                        raw_bounds,
+                                    ));
+                                }
+                            }
                         }
-                    },
+                    }
                 }
             }
-            PoolModifier::FaceBound(_) => {
-                // Subsequent tests may see transformed values. We deliberately
-                // defer reachability proofs instead of making assumptions about
-                // modifier/evaluator interactions.
+            PoolModifier::FaceBound(bound) => {
+                let bounds = current_value_bounds.unwrap_or(raw_bounds);
+                current_value_bounds = Some(apply_face_bound(bounds, *bound));
+                current_value_witnesses =
+                    current_value_witnesses.map(|witnesses| apply_face_bound(witnesses, *bound));
                 face_domain_unchanged = false;
             }
             PoolModifier::CountSuccess(_) | PoolModifier::CountFailure(_) => {}
@@ -537,8 +659,97 @@ fn add_optional(left: Option<u64>, right: Option<u64>) -> Option<u64> {
     }
 }
 
-fn always_matches(possibility: Option<(bool, bool)>) -> bool {
-    possibility.is_some_and(|(any, all)| any && all)
+fn current_condition_domain(
+    faces: &PoolFaces,
+    face_domain_unchanged: bool,
+    current_bounds: Option<(i128, i128)>,
+    condition: Condition,
+) -> (bool, bool) {
+    if face_domain_unchanged {
+        condition_domain(faces, condition)
+    } else {
+        current_bounds.map_or((true, false), |(low, high)| {
+            range_condition(condition, low, high)
+        })
+    }
+}
+
+fn provable_entry(
+    face_domain_unchanged: bool,
+    active_domain: (bool, bool),
+    witnesses: Option<(i128, i128)>,
+    maximum_active: Option<u64>,
+    condition: Condition,
+) -> bool {
+    if maximum_active == Some(0) {
+        return false;
+    }
+    if face_domain_unchanged {
+        // The raw-domain proof is exact for an untouched numeric domain,
+        // including sparse custom face lists.
+        active_domain.0
+    } else {
+        // Universal range proofs are sound even for sparse domains. Existential
+        // proofs use concrete reachable witnesses, never a hull-only hit.
+        active_domain.1
+            || witnesses.is_some_and(|(low, high)| {
+                condition.comparison.matches(low, condition.value)
+                    || condition.comparison.matches(high, condition.value)
+            })
+    }
+}
+
+fn reroll_witnesses(
+    witnesses: Option<(i128, i128)>,
+    condition: Condition,
+    all_match: bool,
+    entry_proven: bool,
+    raw_bounds: (i128, i128),
+) -> Option<(i128, i128)> {
+    let mut result: Option<(i128, i128)> = None;
+    if !all_match {
+        if let Some((low, high)) = witnesses {
+            for value in [low, high] {
+                if !condition.comparison.matches(value, condition.value) {
+                    result = Some(
+                        result.map_or((value, value), |(current_low, current_high)| {
+                            (current_low.min(value), current_high.max(value))
+                        }),
+                    );
+                }
+            }
+        }
+    }
+    if entry_proven {
+        result = Some(result.map_or(raw_bounds, |current| union_bounds(current, raw_bounds)));
+    }
+    result
+}
+
+fn union_bounds(left: (i128, i128), right: (i128, i128)) -> (i128, i128) {
+    (left.0.min(right.0), left.1.max(right.1))
+}
+
+fn apply_face_bound(bounds: (i128, i128), bound: FaceBound) -> (i128, i128) {
+    match bound {
+        FaceBound::Minimum(minimum) => (bounds.0.max(minimum), bounds.1.max(minimum)),
+        FaceBound::Maximum(maximum) => (bounds.0.min(maximum), bounds.1.min(maximum)),
+    }
+}
+
+fn face_extrema(faces: &PoolFaces) -> Option<(i128, i128)> {
+    match faces {
+        PoolFaces::Standard { sides } => Some((1, i128::from(*sides))),
+        PoolFaces::Percentile => Some((1, 100)),
+        PoolFaces::Fate => Some((-1, 1)),
+        PoolFaces::Custom(values) => {
+            let mut values = values.iter().copied();
+            let first = values.next()?;
+            Some(values.fold((first, first), |(low, high), value| {
+                (low.min(value), high.max(value))
+            }))
+        }
+    }
 }
 
 fn condition_domain(faces: &PoolFaces, condition: Condition) -> (bool, bool) {
@@ -571,14 +782,5 @@ fn range_condition(condition: Condition, low: i128, high: i128) -> (bool, bool) 
         Comparison::GreaterOrEqual => (high >= value, low >= value),
         Comparison::Less => (low < value, high < value),
         Comparison::LessOrEqual => (low <= value, high <= value),
-    }
-}
-
-fn maximum_face(faces: &PoolFaces) -> Option<i128> {
-    match faces {
-        PoolFaces::Standard { sides } => Some(i128::from(*sides)),
-        PoolFaces::Percentile => Some(100),
-        PoolFaces::Fate => Some(1),
-        PoolFaces::Custom(values) => values.iter().copied().max(),
     }
 }

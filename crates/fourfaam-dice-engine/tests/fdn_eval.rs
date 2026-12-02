@@ -270,6 +270,53 @@ fn bounded_unbounded_zero_and_consecutive_explosions_follow_chain_order() {
 }
 
 #[test]
+fn face_bound_explosion_minimum_is_preflighted_without_consuming_rng() {
+    let expression = parse("d6mi6!{1}").unwrap();
+    let mut config = EvaluationConfig::default();
+    config.expression_limits.dice.max_logical_draws = Some(1);
+    let mut rng = ScriptedRng::new(&[u64::MAX, 1]);
+    let error = evaluate(&expression, &mut rng, config).unwrap_err();
+    assert!(matches!(error.kind, EvaluationErrorKind::Validation(_)));
+    assert_eq!(
+        rng.calls, 0,
+        "the guaranteed first explosion is preflighted"
+    );
+
+    let expression = parse("d6mi6r=6").unwrap();
+    let mut config = EvaluationConfig::default();
+    config.expression_limits.dice.max_logical_draws = Some(1);
+    let mut rng = ScriptedRng::new(&[u64::MAX, 1]);
+    let error = evaluate(&expression, &mut rng, config).unwrap_err();
+    assert!(matches!(error.kind, EvaluationErrorKind::Validation(_)));
+    assert_eq!(rng.calls, 0, "a guaranteed transformed reroll is preflighted");
+
+    let expression = parse("d6mi6!{2}").unwrap();
+    let report = expression.validate(ExpressionLimits::default()).unwrap();
+    assert_eq!(report.minimum_logical_draws(), 2);
+    assert_eq!(report.maximum_logical_draws(), Some(3));
+    let expression = parse("d6mi7!>=7{2}").unwrap();
+    let report = expression.validate(ExpressionLimits::default()).unwrap();
+    assert_eq!(report.minimum_logical_draws(), 2);
+    assert_eq!(report.maximum_logical_draws(), Some(2));
+}
+
+#[test]
+fn selection_reroll_and_two_explosions_stay_within_proved_draw_bounds() {
+    let expression = parse("4d6mi6kh2ro>=1mi6!>=6{2}!>=6{1}").unwrap();
+    let report = expression.validate(ExpressionLimits::default()).unwrap();
+    assert_eq!(report.minimum_logical_draws(), 8);
+    assert_eq!(report.maximum_logical_draws(), Some(16));
+
+    let words = [u64::MAX, u64::MAX, u64::MAX, u64::MAX, 1, 1, 1, 1, 1, 1];
+    let mut rng = ScriptedRng::new(&words);
+    let result = evaluate(&expression, &mut rng, EvaluationConfig::default()).unwrap();
+    assert_eq!(result.budget_usage.logical_draws, 10);
+    assert!(result.budget_usage.logical_draws >= report.minimum_logical_draws());
+    assert!(result.budget_usage.logical_draws <= report.maximum_logical_draws().unwrap());
+    assert_eq!(rng.calls, 10);
+}
+
+#[test]
 fn lowest_selection_and_success_count_use_the_same_ordered_active_pool() {
     let words = [1, (1_u64 << 63) + 1, u64::MAX];
     let (kept_low, _) = run("3d6kl1", &words);
@@ -692,6 +739,11 @@ fn statically_known_nonterminating_modifiers_are_rejected_without_rng() {
     let expression = parse("d1r=1").unwrap_err();
     assert!(matches!(
         expression.kind(),
+        fourfaam_dice_engine::fdn::ParseErrorKind::Ast(_)
+    ));
+    let transformed_nontermination = parse("d6mi6r>=1").unwrap_err();
+    assert!(matches!(
+        transformed_nontermination.kind(),
         fourfaam_dice_engine::fdn::ParseErrorKind::Ast(_)
     ));
     // Also cover the exact evaluator's validation path for an AST created with

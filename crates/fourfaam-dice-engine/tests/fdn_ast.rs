@@ -471,6 +471,246 @@ fn recursive_nontermination_proof_is_local_and_respects_unreachable_modifiers() 
 }
 
 #[test]
+fn face_bound_extrema_distinguish_active_triggers_from_raw_replacements() {
+    let always_active_but_raw_can_stop = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 6 },
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(6)),
+            PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(2),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        always_active_but_raw_can_stop
+            .validation_report()
+            .minimum_logical_draws(),
+        2,
+        "the active value guarantees one extra sample even though raw d6 can stop"
+    );
+    assert_eq!(
+        always_active_but_raw_can_stop
+            .validation_report()
+            .maximum_logical_draws(),
+        Some(3)
+    );
+    assert_eq!(
+        always_active_but_raw_can_stop
+            .validation_report()
+            .minimum_raw_rng_calls(),
+        2
+    );
+
+    let guaranteed_once_reroll = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 6 },
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(6)),
+            PoolModifier::Reroll {
+                mode: RerollMode::Once,
+                condition: Condition::new(Comparison::GreaterOrEqual, 1),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(guaranteed_once_reroll.validation_report().minimum_logical_draws(), 2);
+    assert_eq!(guaranteed_once_reroll.validation_report().maximum_logical_draws(), Some(2));
+
+    let raw_never_retriggers = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 6 },
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(7)),
+            PoolModifier::Explode {
+                condition: Some(Condition::new(Comparison::GreaterOrEqual, 7)),
+                max_extra_rolls: Some(2),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        raw_never_retriggers
+            .validation_report()
+            .minimum_logical_draws(),
+        2
+    );
+    assert_eq!(
+        raw_never_retriggers
+            .validation_report()
+            .maximum_logical_draws(),
+        Some(2)
+    );
+
+    let raw_always_retriggers = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 6 },
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(6)),
+            PoolModifier::Explode {
+                condition: Some(Condition::new(Comparison::GreaterOrEqual, 1)),
+                max_extra_rolls: Some(2),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        raw_always_retriggers
+            .validation_report()
+            .minimum_logical_draws(),
+        3
+    );
+    assert_eq!(
+        raw_always_retriggers
+            .validation_report()
+            .maximum_logical_draws(),
+        Some(3)
+    );
+
+    let active_never_triggers = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 6 },
+        vec![
+            PoolModifier::FaceBound(FaceBound::Maximum(5)),
+            PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(2),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        active_never_triggers
+            .validation_report()
+            .minimum_logical_draws(),
+        1
+    );
+    assert_eq!(
+        active_never_triggers
+            .validation_report()
+            .maximum_logical_draws(),
+        Some(1)
+    );
+}
+
+#[test]
+fn transformed_recursive_proofs_require_entry_and_raw_all_match() {
+    let certain_entry = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 6 },
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(6)),
+            PoolModifier::Reroll {
+                mode: RerollMode::Recursive,
+                condition: Condition::new(Comparison::GreaterOrEqual, 1),
+            },
+        ],
+    )
+    .unwrap_err();
+    assert!(matches!(
+        certain_entry,
+        fourfaam_dice_engine::fdn::FdnError::InvalidExpression {
+            problem: ExpressionProblem::ProvenNonTermination {
+                modifier: NonTerminatingModifier::RecursiveReroll,
+                ..
+            },
+            ..
+        }
+    ));
+
+    // The trigger is reached after mi, but the original d6 domain contains
+    // nonmatching faces, so recursive reroll can terminate.
+    let transformed_match_can_stop = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Standard { sides: 6 },
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(6)),
+            PoolModifier::Reroll {
+                mode: RerollMode::Recursive,
+                condition: Condition::equal(6),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        transformed_match_can_stop
+            .validation_report()
+            .minimum_logical_draws(),
+        2
+    );
+    assert_eq!(
+        transformed_match_can_stop
+            .validation_report()
+            .maximum_logical_draws(),
+        None
+    );
+
+    // Raw faces all satisfy >=6, but ma5 makes every current value a
+    // nonmatch. A raw-domain-only proof would reject this incorrectly.
+    let transformed_nonmatch = pool_expr(
+        ExpressionLimits::default(),
+        1,
+        PoolFaces::Custom(vec![6, 7]),
+        vec![
+            PoolModifier::FaceBound(FaceBound::Maximum(5)),
+            PoolModifier::Reroll {
+                mode: RerollMode::Recursive,
+                condition: Condition::new(Comparison::GreaterOrEqual, 6),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        transformed_nonmatch
+            .validation_report()
+            .maximum_logical_draws(),
+        Some(1)
+    );
+}
+
+#[test]
+fn composed_selection_reroll_and_second_explosion_bounds_are_conservative() {
+    let expression = pool_expr(
+        ExpressionLimits::default(),
+        4,
+        PoolFaces::Standard { sides: 6 },
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(6)),
+            PoolModifier::KeepHighest(2),
+            PoolModifier::Reroll {
+                mode: RerollMode::Once,
+                condition: Condition::new(Comparison::GreaterOrEqual, 1),
+            },
+            PoolModifier::FaceBound(FaceBound::Minimum(6)),
+            PoolModifier::Explode {
+                condition: Some(Condition::new(Comparison::GreaterOrEqual, 6)),
+                max_extra_rolls: Some(2),
+            },
+            PoolModifier::Explode {
+                condition: Some(Condition::new(Comparison::GreaterOrEqual, 6)),
+                max_extra_rolls: Some(1),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(expression.validation_report().minimum_logical_draws(), 8);
+    assert_eq!(
+        expression.validation_report().maximum_logical_draws(),
+        Some(16)
+    );
+    assert_eq!(expression.validation_report().minimum_raw_rng_calls(), 8);
+}
+
+#[test]
 fn partial_recursive_triggers_are_validated_but_left_to_runtime_budget() {
     let expression = pool_expr(
         ExpressionLimits::default(),
