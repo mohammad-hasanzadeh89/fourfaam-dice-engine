@@ -1,9 +1,9 @@
 # Resume checkpoint
 
-Status: Phase 1 foundation, RNG, sampling and sampling repair integrated on `dev`; independent sampling vectors, Node WASM runtime verification, and a minimal test-target lint repair remain in progress.
+Status: Phase 1 implementation, independent test vectors, Node WASM smoke test, and targeted repairs integrated on `dev`. Final verification and independent review remain.
 
 Current phase: 01 — deterministic RNG and universal dice.
-Next: close the minimal-config RNG vector test lint, complete independent sampling vectors and the WASM runtime smoke test, then independently review and verify the assembled Phase 1 candidate.
+Next: run the final verification matrix and independently review the assembled Phase 1 candidate, then stop for the owner acceptance gate if no blocker remains.
 
 | Phase | Status |
 |---|---|
@@ -35,6 +35,9 @@ Next: close the minimal-config RNG vector test lint, complete independent sampli
 - P01-D1: `383cb0b` integrated as `34104e1`. Standalone Python generator uses no production code; documented BLAKE3 fixture self-checks and fixed vectors cover canonical seed frames, stream zero/nonzero, odd-position restoration, and wrap. Coordinator reran `cargo test -p fourfaam-dice-engine --locked --test rng_golden --quiet`: exit 0, 7 tests passed.
 - Dispatched P01-D2 (`49dfdc65-7908-466`) from clean `404c598`, for independent sampling-boundary/probability reasoning and fixed public API vectors; no production probability feature.
 - P01-C repair 1: `efbe61f` integrated as `a069793`. It preflights known minimum raw calls without changing sampling v1 acceptance/mapping; regression tests distinguish static no-advance errors from runtime rejection and partial shuffle swaps. Coordinator reran locked default/minimal/full native tests (53/34/55), fmt, default/full strict Clippy, default/minimal WASM compile, and strict rustdoc on `a069793`: exit 0. Minimal strict Clippy alone exited 101 because the independent RNG golden test imports `Seed256` when neither feature is enabled. This is a separate P01-D1 test-target issue, not a sampling defect.
+- P01-D1 repair 1: candidate `c100ca7` from `bf8913ec-66a4-4ce` integrated as `ca6aa0d`. Only the minimal-config test import was gated; no vector or production changes. Worker reproduced zero lint failures in minimal configuration.
+- P01-D2: `0ae4616` integrated as `9d88b45`. Four fixed/scripted and independent interval-based tests, including reduced-width exhaustive equal-preimage counts and full-width rejection/mapping boundaries; no production probability code.
+- P01-D3: `e8e8a56` integrated as `46bdf51`. Coordinator ran `./scripts/phase-1-wasm-smoke.sh`: exit 0. Node v26.13.0 executed bare `wasm32-unknown-unknown`; native and WASM matched all 433 report bytes (dice, seed/stream, rejection and snapshot continuation). Worker separately verified mismatch detection (exit 1 for a deliberately changed native report). Browser, WASM entropy, official bindings and non-Linux-x86-64 native targets were not tested.
 - The owner selects the coordinator model and reasoning level through Pi and authorized the current session. Phase acceptance and owner quota check have not been reached.
 
 ## Gate report template
