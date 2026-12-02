@@ -9,6 +9,7 @@ use core::fmt;
 /// optional BLAKE3-based derivation operations (see the `seed-derivation`
 /// feature). The byte sequence is suitable for recording and later replay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Seed256([u8; 32]);
 
 impl Seed256 {

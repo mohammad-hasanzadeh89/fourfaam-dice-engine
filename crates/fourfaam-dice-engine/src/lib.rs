@@ -21,6 +21,8 @@ pub mod random;
 pub mod request;
 pub mod rng;
 pub mod sampling;
+#[cfg(feature = "serde")]
+pub mod serialization;
 pub mod version;
 
 pub use budget::{Budget, BudgetUsage};

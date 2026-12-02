@@ -8,10 +8,13 @@ use crate::version::{DICE_SAMPLING_VERSION, RNG_CONTRACT_VERSION, SNAPSHOT_SCHEM
 
 /// Portable engine-owned state for a built-in ChaCha8 provider.
 ///
-/// This is a typed in-memory contract, not a wire format or Serde integration.
-/// All fields use fixed-width integer types. Call [`Self::validate`] or
-/// [`ChaCha8Rng::restore`] before trusting externally supplied values.
+/// Serde support is optional and format-independent; stream and word position
+/// are represented as canonical unsigned decimal strings so JSON readers do
+/// not round wide values. Call [`Self::validate`] or [`ChaCha8Rng::restore`]
+/// before trusting externally supplied values.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct RngSnapshot {
     /// Snapshot schema version used to interpret these fields.
     pub schema_version: u16,
@@ -22,8 +25,10 @@ pub struct RngSnapshot {
     /// Raw ChaCha8 key seed.
     pub seed: Seed256,
     /// Numeric ChaCha stream identifier, distinct from named seed derivation.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::decimal_u64"))]
     pub stream: u64,
     /// Position in 32-bit words within this stream; valid values are below `2^68`.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::decimal_u128"))]
     pub word_position: u128,
 }
 
@@ -136,3 +141,36 @@ impl fmt::Display for SnapshotError {
 
 #[cfg(feature = "std")]
 impl std::error::Error for SnapshotError {}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for RngSnapshot {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct SnapshotWire {
+            schema_version: u16,
+            rng_version: u16,
+            sampling_version: u16,
+            seed: Seed256,
+            #[serde(with = "crate::serialization::decimal_u64")]
+            stream: u64,
+            #[serde(with = "crate::serialization::decimal_u128")]
+            word_position: u128,
+        }
+
+        let wire = <SnapshotWire as serde::Deserialize>::deserialize(deserializer)?;
+        let snapshot = Self {
+            schema_version: wire.schema_version,
+            rng_version: wire.rng_version,
+            sampling_version: wire.sampling_version,
+            seed: wire.seed,
+            stream: wire.stream,
+            word_position: wire.word_position,
+        };
+        snapshot.validate().map_err(serde::de::Error::custom)?;
+        Ok(snapshot)
+    }
+}

@@ -6,6 +6,8 @@ use crate::rng::RawU64Rng;
 
 /// Usage accumulated by a [`Budget`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct BudgetUsage {
     /// Explicitly charged deterministic work units.
     pub work_units: u64,
