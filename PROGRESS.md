@@ -153,6 +153,7 @@ Compose existing explicit-RNG operations behind static typed request dispatch an
 ### Phase 7 — serialization and portable state
 
 Stage shared Serde support and foundational public models/snapshots before dispatching FDN expression encoding, rule-profile encoding, and higher-level result/configuration integration. Deserialize invariant-bearing values through checked constructors or validated wire conversions. The Rust model is format-independent; precision-preserving official JS adapters remain Phase 8 and probability results Phase 9.
+- Dispatched isolated P07-A Luna 6 Max worker `0188ba0e-dac4-44a` from clean `ff7949b` for optional Serde feature/codec-test foundation, seeds/dice/exact/rounding/limits and validated versioned RNG snapshots. Commit this shared feature/dependency and wire foundation before dispatching dependent tasks; no production dependency additions beyond existing optional Serde.
 
 ## Gate report template
 - Phase / starting and candidate commit:
