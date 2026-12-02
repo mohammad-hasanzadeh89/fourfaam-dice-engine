@@ -3,7 +3,7 @@
 use fourfaam_dice_engine::error::{Error, ResourceLimit};
 use fourfaam_dice_engine::fdn::profile::{
     InputValue, PreflightLimits, ProfileBuilder, ProfileError, ProfileSamplingError, ProfileValue,
-    SampleBinding, ValueRef, sample,
+    PureOperation, SampleBinding, ValueRef, sample,
 };
 use fourfaam_dice_engine::fdn::{
     EvaluationConfig, EvaluationErrorKind, ExpressionLimits, evaluate, parse,
@@ -158,6 +158,58 @@ fn sample_sum_work_lower_bound_rejects_before_counting_rng_can_advance() {
         })
     ));
     assert_eq!(rng.calls, 0, "preflight must not touch the caller RNG");
+}
+
+#[test]
+fn unique_frequency_preflights_quadratic_work_before_rng_and_exactly_at_cap() {
+    let mut builder = ProfileBuilder::new("sampling.tests", "unique-frequency-budget", 1).unwrap();
+    let sample_id = builder.add_sample("faces", parse("3d6").unwrap()).unwrap();
+    let unique = builder
+        .add_derived(
+            "matching_face",
+            PureOperation::UniqueFrequency {
+                values: ValueRef::SampleList(sample_id),
+                minimum: 2,
+            },
+        )
+        .unwrap();
+    builder
+        .add_output("matching_face", ValueRef::Derived(unique))
+        .unwrap();
+    let profile = builder.build().unwrap();
+    let inputs = options();
+
+    for (limit, attempted) in [(7, 8), (12, 13)] {
+        let limits = PreflightLimits::new(65_536, 65_536, limit).unwrap();
+        let rng = ScriptedRng::new(&[1, 1, u64::MAX / 3]);
+        assert!(matches!(
+            profile.preflight(&inputs, limits),
+            Err(ProfileError::WorkLimit {
+                limit: actual_limit,
+                attempted: actual_attempted,
+            }) if actual_limit == limit && actual_attempted == attempted
+        ));
+        assert_eq!(rng.calls, 0, "preflight must not touch the caller RNG");
+    }
+
+    let limits = PreflightLimits::new(65_536, 65_536, 13).unwrap();
+    let preflight = profile.preflight(&inputs, limits).unwrap();
+    assert_eq!(preflight.minimum_work_units(), 13);
+
+    // Version-1 bounded sampling maps these raw words to the declared [1, 1, 2].
+    let mut rng = ScriptedRng::new(&[1, 1, u64::MAX / 3]);
+    let sampled = sample(&preflight, &mut rng, EvaluationConfig::default()).unwrap();
+    assert_eq!(sampled.raw_values(), &[vec![1, 1, 2]]);
+    assert_eq!(rng.calls, 3);
+
+    let bindings = sampled.bindings(&preflight).unwrap();
+    let evaluated = preflight.reborrow().evaluate(&bindings).unwrap();
+    assert_eq!(
+        evaluated.outputs(),
+        &[ProfileValue::OptionalInteger(Some(1))]
+    );
+    // Three binding-membership checks, nine frequency comparisons and one op.
+    assert_eq!(evaluated.work_units(), 13);
 }
 
 #[test]
