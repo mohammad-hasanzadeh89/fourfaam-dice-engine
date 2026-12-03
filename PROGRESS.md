@@ -332,6 +332,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H2 repair 1 `d12fc15` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `5814cb84d79c05ccd0623f0baab275db948ad041`. Only declaration/TS smoke changed: exclusive mapped union and expected errors for both inline and previously assigned double tags. Runtime still rejects extra `undefined` tags under permissive TS optional-property semantics. Coordinator TS 5.9.3 NodeNext strict in both optional-property modes, actual Node regressions and scoped diff passed (`/tmp/fourfaam-p08h2-r1.MzzNUd`). Independent closure reviewer `e54e3215-6e49-4b0` verified detached on integrated candidate.
 
+- Independent reviewer `e54e3215-6e49-4b0` (actual OpenAI `gpt-6-luna`, Max confirmed) closed H2 P2 at `5814cb8`; verified fresh/assigned known-tag exclusivity, valid singleton, runtime guard for extra `undefined`, and scoped diff. Strict TS/Node remain coordinator runtime evidence. H2 browser/docs `d2ff261` (actual same model/effort confirmed) merged as `52cf11934bc891de347de47c56d124b8f6082836`. Actual Firefox passed: exact `-1/6` percent, `1/3` scale, denominator `340282366920938463463374607431768211455`, and division-by-zero/overflow/unreduced codes, with earlier rounding unchanged (`/tmp/fourfaam-p08h2-browser.Lwf7ER/firefox.json`). D023 closes H2. Phase 8 final gates remain; stale historical support wording in transport documentation is being updated by `76842e95-8475-4bf` on verified detached `52cf119`, doc-only.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
