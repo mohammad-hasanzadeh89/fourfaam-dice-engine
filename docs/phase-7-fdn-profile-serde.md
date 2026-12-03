@@ -23,10 +23,82 @@ contains only declared input types and maximum list shapes. It deliberately
 omits inferred derived/output types, inferred list sizes, and aggregate sample
 counts; those are recomputed by rebuilding the definition.
 
+Declarations and pure operations use Serde's **externally tagged** enum wire:
+each is a one-key object whose key is the snake-case variant and whose value is
+that variant's payload. For example, a sample declaration is
+`{"sample":{"name":"roll","expression":...}}`, and a sum operation is
+`{"sum":{"values":{"type":"sample_list","sample":0}}}`. References use
+their actual **internally tagged** form: `{"type":"sample_list","sample":0}`,
+`{"type":"sample_index","sample":0,"index":0}`,
+`{"type":"input","slot":0}`, or `{"type":"derived","slot":0}`. Input
+types are also internally tagged, for example `{"type":"integer"}`. These
+shapes are part of the current profile IR; declarations or operations are not
+encoded as objects with a `type` discriminator.
+
 Each sample declaration embeds the existing versioned FDN `Expression` wire
-object directly. It does not duplicate or reinterpret its AST schema. Its
-signed `i128` literals and ordered custom face entries retain the expression
-serializer's exact decimal representation and occurrence order.
+object directly. It does not duplicate or reinterpret its AST schema. The AST
+uses `schema_version`, `fdn_version`, `root`, and a flat `entries` sequence;
+node and auxiliary entries use a `type` discriminator. Its signed `i128`
+literals and ordered custom face entries retain the expression serializer's
+exact decimal representation and occurrence order.
+
+A complete small example (one `3d6` sample, a typed sum operation and output)
+is:
+
+```json
+{
+  "profile_ir_version": 1,
+  "identity": {"namespace": "example", "identifier": "sum-d6", "version": 1},
+  "limits": {
+    "max_inputs": 32,
+    "max_samples": 8,
+    "max_derived": 256,
+    "max_outputs": 64,
+    "max_list_length": 1024,
+    "max_sample_values": 4096,
+    "max_input_list_values": 4096,
+    "max_work_units": 100000
+  },
+  "declarations": [
+    {
+      "sample": {
+        "name": "roll",
+        "expression": {
+          "schema_version": 1,
+          "fdn_version": 1,
+          "root": 0,
+          "entries": [
+            {
+              "type": "node",
+              "id": 0,
+              "kind": {
+                "type": "dice_pool",
+                "count": 3,
+                "faces": {"standard": {"sides": 6}}
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "derived": {
+        "name": "total",
+        "operation": {
+          "sum": {"values": {"type": "sample_list", "sample": 0}}
+        }
+      }
+    },
+    {
+      "output": {"name": "total", "source": {"type": "derived", "slot": 0}}
+    }
+  ]
+}
+```
+
+The `sample_list` reference reuses the already-declared ordered sample; it does
+not declare another roll. The sample and derived slots are independently
+zero-based in their respective categories.
 
 ## Validated decoding and nullable fields
 
@@ -59,8 +131,12 @@ derived/output collections also obey their individual profile v1 hard ceilings;
 decision cases and candidate arrays have their own bounded visitors. Collection
 size hints are not trusted for reservation, and bounded collections reserve
 fallibly. Profile names and identity components are capped at 64 bytes on
-input. The declaration visitor accounts aggregate nested structure before
-retaining each decoded declaration.
+input. During nested decoding, the declaration visitor passes the remaining
+profile headroom (after reserving the current declaration's unit) into the
+embedded expression, decision-case, and priority-index bounded visitors. Each
+nested entry is checked against that remaining budget before its type is
+decoded; the decoded declaration's measured nested cost is then charged before
+it is retained. This is not an after-decoding-only aggregate check.
 
 The same aggregate rule is checked before serialization. A definition larger
 than the profile wire cap returns a serialization error rather than emitting

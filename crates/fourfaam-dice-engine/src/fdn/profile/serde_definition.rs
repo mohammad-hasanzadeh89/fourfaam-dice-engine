@@ -2194,13 +2194,13 @@ fn add_units(total: &mut usize, amount: usize) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod streaming_budget_tests {
-    use alloc::string::{String, ToString};
-    use alloc::vec;
-    use super::{ 
+    use super::{
         DecisionCase, InputType, Profile, ProfileBuilder, PureOperation, ValueRef,
         deserialize_profile_with_budget,
     };
     use crate::fdn::parse;
+    use alloc::string::{String, ToString};
+    use alloc::vec;
     use serde_json::{Value, json};
 
     fn decode_with_budget(value: Value, budget: usize) -> Result<Profile, String> {
@@ -2273,16 +2273,24 @@ mod streaming_budget_tests {
     fn embedded_ast_uses_remaining_profile_headroom_during_entry_decode() {
         let mut builder = ProfileBuilder::new("budget", "expression", 1).unwrap();
         let sample = builder
-            .add_sample("value", parse("1 + 2").unwrap())
+            .add_sample("value", parse("4d[3,1,5,5]").unwrap())
             .unwrap();
         builder
             .add_output("value", ValueRef::SampleList(sample))
             .unwrap();
         let mut wire = serde_json::to_value(builder.build().unwrap()).unwrap();
-        // Two AST entries fit after the sample declaration; the third entry is
-        // intentionally malformed and must not be decoded speculatively.
+
+        // One sample declaration leaves six of seven profile units for the
+        // five-entry custom-face AST and output declaration: the valid exact
+        // boundary must decode successfully.
+        assert!(decode_with_budget(wire.clone(), 7).is_ok());
+
+        // With a budget of three, the sample declaration leaves room for only
+        // two AST entries. Entry 2 is the first outside that headroom and is
+        // deliberately malformed; the aggregate AST limit must win before its
+        // entry type is decoded.
         wire["declarations"][0]["sample"]["expression"]["entries"][2] = json!("not an AST entry");
         let error = decode_with_budget(wire, 3).unwrap_err();
-        assert!(error.contains("aggregate Serde structure limit"), "{error}");
+        assert!(error.contains("aggregate Serde AST unit limit"), "{error}");
     }
 }
