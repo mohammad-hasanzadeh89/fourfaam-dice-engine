@@ -186,6 +186,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Dispatched isolated P07-F `57946724-b0d6-494` (owned generic evaluation/sampling diagnostics and real multi-expression round trip) and P07-G `75feb2f2-8181-468` (owned detailed manual/sampled 4Faam6 diagnostics) from committed `17c656d`, explicitly pinned to Luna 6 Max. Both detached worktrees verified; assignments have disjoint write sets and use the accepted-for-integration existing trace wire, not each other's new API. Worker runtime confirmation and independent reviews remain pending.
 
+- P07-G worker `75feb2f2-8181-468` (isolated Luna 6 Max metadata confirmed) reached its turn limit. Saved `e48e8c8` passed scoped diff checks and was integrated at `2b3bf89` for repair, not acceptance. Coordinator reproduced 6/7 focused tests (exit 101: `tier_index=6` fails to mutate the valid fixture) and strict Clippy exit 101 (three unused imports). Review before dispatch found a concrete gap: decode validates sampled role values against faces and trace against the standard 4d6 expression independently, without comparing the trace's actual samples and local total with the stored result. Assigned targeted repair 1 (`4ff1aa97-c17f-403`, detached isolated checkout verified) to fix these issues, regress a mismatched but independently valid trace, finish wire docs, and run focused gates. P07-F remains independent and active.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
