@@ -1,0 +1,37 @@
+Third-party notice record
+Packages: num-bigint 0.4.8 (Cargo.lock checksum c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367)
+          num-rational 0.4.2 (Cargo.lock checksum f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824)
+          num-integer 0.1.47 (Cargo.lock checksum 7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b)
+          num-traits 0.2.19 (Cargo.lock checksum 071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841)
+Cargo license expressions: MIT OR Apache-2.0
+Selected alternative: MIT
+Upstream file: num-bigint-0.4.8/LICENSE-MIT; verified byte-identical to the LICENSE-MIT files in the other three listed cached packages
+SHA-256 of verbatim upstream notice: 6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb
+The text between the markers below is copied verbatim from that file.
+----- BEGIN num-* LICENSE-MIT -----
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+----- END num-* LICENSE-MIT -----
