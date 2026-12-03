@@ -399,6 +399,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P09-E2C1 review retry `ea7b2e6b-15e7-413` (OpenAI `gpt-6-luna`, Max confirmed) at `54b4ad5` reproduced the eager-validation fixture failure and passed the other 6 focused tests. By inspection found a distribution-cap bypass: one `[-10,0,10]` die with `mi5`, `ro=10`, `cs=0` reaches 4 transformed outcomes under cap 3 because only the initial support and final count were checked; the scratch reproduction was not executed (offline path resolution). Checked conditional weighting, replacement-order safety and explicit overflow mass; no other semantic defect reported. R1 worker `be010be2-7014-420` dispatched from `f446519` for this and queued accounting/fixture/Clippy defects, with executable cap regressions. No slice acceptance.
 
+- R1 reached its turn limit; `dd26d12` is an incomplete source-only draft with unresolved helper signatures, incomplete metering/capacity changes, and no fixture fixes or green gates. It was inspected and not integrated. Last targeted repair split from clean `51b93d1` into disjoint isolated source (`81dffc21-2922-429`) and test (`b4dbb236-882e-417`) lanes. The test lane (`093dc0e`, OpenAI `gpt-6-luna`, Max confirmed) fixes eager `ProvenNonTermination`; the original seven focused tests pass and both independent cap regressions fail on the baseline as intended. Test-only changes integrated for verification, not acceptance.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
