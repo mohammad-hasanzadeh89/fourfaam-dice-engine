@@ -287,6 +287,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P08-F2 final repair `77b2e91` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `b60879332b0918eca510f202778c77e9c7e24baa`. Only JS profile counter parsing and Node fixture changed. Sample work ≤1,000,000, raw calls ≤100,000, pure work ≤100,000; at-cap and cap+1 regressions retain first-repair logical/trace checks and retry semantics. Coordinator release bare WASM, actual Node, syntax, strict TS, actual Firefox and scoped diff all passed (`/tmp/fourfaam-p08f2-r2.dhOP3o`). Independent reviewer `2950e9c4-7466-452` dispatched on the integrated candidate, detached checkout verified.
 
+- `2950e9c4-7466-452` and G1 worker `8f7dff3b-b9cb-40b` both ran on actual OpenAI `gpt-6-luna`, Max and disconnected with `UND_ERR_BODY_TIMEOUT` before final disposition. No review finding inferred. G1 left no branch; its transcript contains the one attempted `expression_ast.rs` draft and no `lib.rs` edits. Retried independent cap review (`c5c00c98-0910-4a9`) and G1 recovery (`43dfd199-f9f3-4da`) on verified detached `1daf603`. Recovery is to reuse the existing draft and connect it to ABI/validation/tests, not an additional targeted repair. `c5c00c98-0910-4a9` timed out connecting before any turns; retry `2597922a-644a-42e` on the same verified detached base.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
