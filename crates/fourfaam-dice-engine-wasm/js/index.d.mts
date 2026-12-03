@@ -112,11 +112,15 @@ export interface FourFaamDiceEngine {
   validateSnapshot(snapshot: SnapshotInput): RngSnapshot;
   /** Roll 1..=1024 dice with full-u64 sides and explicit, immutable input state. */
   rollDice(snapshot: SnapshotInput, count: bigint, sides: bigint): NumericDiceRoll;
-  /** Parse and canonically format FDN v1 without consuming random state. */
+  /**
+   * Parse and canonically format FDN v1 without consuming random state.
+   * Host preflight rejects sources above 4096 UTF-8 bytes with no parse span.
+   */
   formatExpression(source: string): string;
   /**
    * Evaluate FDN v1 with core default bounds, a 256-draw / 4096-trace-entry
-   * web policy, and default Half Up / magnitude rounding. Errors return no next snapshot.
+   * web policy, and default Half Up / magnitude rounding. Host preflight rejects
+   * sources above 4096 UTF-8 bytes with no parse span; errors return no next snapshot.
    */
   rollExpression(snapshot: SnapshotInput, source: string): ExpressionRoll;
 }

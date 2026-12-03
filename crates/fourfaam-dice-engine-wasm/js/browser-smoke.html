@@ -24,6 +24,17 @@
       throw new Error(`${label} mismatch: ${jsonText(actual)}`);
     }
   };
+  const equalRational = (actual, expected, label) => {
+    const actualKeys = Object.keys(actual).sort();
+    const expectedKeys = Object.keys(expected).sort();
+    if (
+      jsonText(actualKeys) !== jsonText(expectedKeys) ||
+      actual.numerator !== expected.numerator ||
+      actual.denominator !== expected.denominator
+    ) {
+      throw new Error(`${label} mismatch: ${jsonText(actual)}`);
+    }
+  };
   const assertTraceHasNoNumbers = (value) => {
     if (typeof value === 'number') throw new Error('FDN trace contains a JSON Number');
     if (Array.isArray(value)) {
@@ -58,8 +69,8 @@
       .filter((entry) => 'sample' in entry)
       .map((entry) => entry.sample.sampled_value);
     equalJson(fdnSamples, ['3', '2', '2', '5', '2', '6'], 'FDN ordered samples');
-    equalJson(fdn.value, { numerator: 43n, denominator: 3n }, 'FDN exact result');
-    equalJson(fdn.trace.final_value, { numerator: '43', denominator: '3' }, 'FDN trace result');
+    equalRational(fdn.value, { numerator: 43n, denominator: 3n }, 'FDN exact result');
+    equalRational(fdn.trace.final_value, { numerator: '43', denominator: '3' }, 'FDN trace result');
     if (fdn.snapshot.word_position !== 12n || fdn.budget_usage.logical_draws !== 6n) {
       throw new Error('FDN snapshot or draw count mismatch');
     }
@@ -132,6 +143,10 @@
     equalJson(output, expected, 'Node/browser deterministic output vector');
     await report(output);
   } catch (error) {
-    await report({ ok: false, error: String(error?.stack ?? error) });
+    await report({
+      ok: false,
+      error: String(error?.message ?? error),
+      stack: String(error?.stack ?? ''),
+    });
   }
 </script>

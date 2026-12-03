@@ -232,6 +232,7 @@ assert.deepEqual(nodeOutput, {
 // A source diagnostic's half-open span is measured in UTF-8 bytes, not UTF-16
 // code units. A failed operation returns no snapshot; retrying the original
 // explicit state deterministically reproduces the golden result.
+const initialPortableJson = JSON.stringify(toPortableSnapshot(initial));
 assert.throws(
   () => engine.rollExpression(initial, '1 + 💩'),
   (error) => {
@@ -243,7 +244,37 @@ assert.throws(
   },
 );
 assert.equal(initial.word_position, 0n);
+assert.equal(JSON.stringify(toPortableSnapshot(initial)), initialPortableJson);
 assert.deepEqual(engine.rollExpression(initial, fdnSource), fdn);
+
+function assertHostSourceLimit(operation) {
+  assert.throws(operation, (error) => {
+    assert.ok(error instanceof FourFaamWasmError);
+    assert.equal(error.code, 'resource_limit_exceeded');
+    assert.ok(!Object.hasOwn(error, 'span'));
+    return true;
+  });
+}
+const oversizedAsciiSource = '1'.repeat(inputCapacity + 1);
+const oversizedMultibyteSource = '💩'.repeat(1_025);
+assert.ok(oversizedAsciiSource.length > inputCapacity);
+assert.ok(oversizedMultibyteSource.length < 4_096);
+assert.ok(encoder.encode(oversizedMultibyteSource).byteLength > 4_096);
+for (const oversizedSource of [oversizedAsciiSource, oversizedMultibyteSource]) {
+  assertHostSourceLimit(() => engine.formatExpression(oversizedSource));
+  assertHostSourceLimit(() => engine.rollExpression(initial, oversizedSource));
+}
+assert.throws(() => engine.formatExpression(new String('1')), TypeError);
+assert.throws(() => engine.rollExpression(initial, 1), TypeError);
+assert.equal(JSON.stringify(toPortableSnapshot(initial)), initialPortableJson);
+
+const exactSourceLimit = `1${' '.repeat(4_095)}`;
+assert.equal(encoder.encode(exactSourceLimit).byteLength, 4_096);
+assert.equal(engine.formatExpression(exactSourceLimit), '1');
+const exactSourceLimitRoll = engine.rollExpression(initial, exactSourceLimit);
+assert.deepEqual(exactSourceLimitRoll.value, { numerator: 1n, denominator: 1n });
+assert.equal(exactSourceLimitRoll.snapshot.word_position, 0n);
+assert.equal(JSON.stringify(toPortableSnapshot(initial)), initialPortableJson);
 
 // Identical raw seed and operation sequence use distinct numeric streams.
 const highStream = 0xfedcba9876543210n;

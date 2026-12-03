@@ -1,6 +1,7 @@
 const ABI_VERSION = 1;
 const MAX_INPUT_BYTES = 65_536;
 const MAX_LOGICAL_DRAWS = 1_024n;
+const MAX_FDN_SOURCE_BYTES = 4_096;
 const MAX_FDN_LOGICAL_DRAWS = 256n;
 const MAX_FDN_TRACE_ENTRIES = 4_096n;
 const I128_MIN = -(1n << 127n);
@@ -49,6 +50,22 @@ function rejectUnknownKeys(value, allowed, label) {
     if (!allowed.includes(key)) {
       throw new TypeError(`${label} contains unknown field ${key}`);
     }
+  }
+}
+
+function preflightFdnSource(source, encoder) {
+  if (typeof source !== 'string') throw new TypeError('source must be a string');
+  if (source.length > MAX_FDN_SOURCE_BYTES) {
+    throw new FourFaamWasmError(
+      'resource_limit_exceeded',
+      `FDN source exceeds the ${MAX_FDN_SOURCE_BYTES}-byte limit`,
+    );
+  }
+  if (encoder.encode(source).byteLength > MAX_FDN_SOURCE_BYTES) {
+    throw new FourFaamWasmError(
+      'resource_limit_exceeded',
+      `FDN source exceeds the ${MAX_FDN_SOURCE_BYTES}-byte limit`,
+    );
   }
 }
 
@@ -580,7 +597,7 @@ export async function createFourFaamDiceEngine(source) {
     },
     /** Parse an FDN v1 expression and return its canonical core-formatted notation. */
     formatExpression(source) {
-      if (typeof source !== 'string') throw new TypeError('source must be a string');
+      preflightFdnSource(source, encoder);
       const result = request({ abi_version: ABI_VERSION, op: 'format_expression', source });
       const body = requireObject(result, 'WASM FDN format result');
       assertExactKeys(body, ['canonical'], 'WASM FDN format result');
@@ -589,7 +606,7 @@ export async function createFourFaamDiceEngine(source) {
     },
     /** Roll FDN with explicit snapshot state; failures return no advanced snapshot. */
     rollExpression(snapshot, source) {
-      if (typeof source !== 'string') throw new TypeError('source must be a string');
+      preflightFdnSource(source, encoder);
       const wireSnapshot = snapshotInputToWire(snapshot);
       const result = request({
         abi_version: ABI_VERSION,
