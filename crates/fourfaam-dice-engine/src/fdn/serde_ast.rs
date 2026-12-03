@@ -6,8 +6,9 @@
 
 use alloc::vec::Vec;
 use core::fmt;
+use core::marker::PhantomData;
 
-use serde::de::{self, Deserializer};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, SerializeStruct, Serializer};
 
 use super::ast::{
@@ -396,21 +397,218 @@ enum WireEntry {
     },
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WireExpression {
     schema_version: u16,
     fdn_version: u16,
     root: NodeId,
-    #[serde(deserialize_with = "deserialize_entries")]
     entries: Vec<WireEntry>,
 }
 
-fn deserialize_entries<'de, D>(deserializer: D) -> Result<Vec<WireEntry>, D::Error>
+struct WireExpressionSeed {
+    max_entries: usize,
+}
+
+impl<'de> DeserializeSeed<'de> for WireExpressionSeed {
+    type Value = WireExpression;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_struct(
+            "Expression",
+            &["schema_version", "fdn_version", "root", "entries"],
+            WireExpressionVisitor {
+                max_entries: self.max_entries.min(MAX_SERDE_AST_UNITS),
+            },
+        )
+    }
+}
+
+struct WireExpressionVisitor {
+    max_entries: usize,
+}
+
+impl<'de> Visitor<'de> for WireExpressionVisitor {
+    type Value = WireExpression;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a bounded versioned FDN expression")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut schema_version = None;
+        let mut fdn_version = None;
+        let mut root = None;
+        let mut entries = None;
+        while let Some(field) = map.next_key::<WireExpressionField>()? {
+            match field {
+                WireExpressionField::SchemaVersion => {
+                    set_once(&mut schema_version, map.next_value()?, "schema_version")?
+                }
+                WireExpressionField::FdnVersion => {
+                    set_once(&mut fdn_version, map.next_value()?, "fdn_version")?;
+                }
+                WireExpressionField::Root => {
+                    set_once(&mut root, map.next_value()?, "root")?;
+                }
+                WireExpressionField::Entries => {
+                    set_once(
+                        &mut entries,
+                        map.next_value_seed(BoundedVecSeed::<WireEntry> {
+                            maximum: self.max_entries,
+                            marker: PhantomData,
+                        })?,
+                        "entries",
+                    )?;
+                }
+            }
+        }
+        Ok(WireExpression {
+            schema_version: schema_version
+                .ok_or_else(|| de::Error::missing_field("schema_version"))?,
+            fdn_version: fdn_version.ok_or_else(|| de::Error::missing_field("fdn_version"))?,
+            root: root.ok_or_else(|| de::Error::missing_field("root"))?,
+            entries: entries.ok_or_else(|| de::Error::missing_field("entries"))?,
+        })
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let schema_version = sequence
+            .next_element()?
+            .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+        let fdn_version = sequence
+            .next_element()?
+            .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+        let root = sequence
+            .next_element()?
+            .ok_or_else(|| de::Error::invalid_length(2, &self))?;
+        let entries = sequence
+            .next_element_seed(BoundedVecSeed::<WireEntry> {
+                maximum: self.max_entries,
+                marker: PhantomData,
+            })?
+            .ok_or_else(|| de::Error::invalid_length(3, &self))?;
+        Ok(WireExpression {
+            schema_version,
+            fdn_version,
+            root,
+            entries,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum WireExpressionField {
+    SchemaVersion,
+    FdnVersion,
+    Root,
+    Entries,
+}
+
+fn set_once<T, E>(slot: &mut Option<T>, value: T, field: &'static str) -> Result<(), E>
 where
-    D: Deserializer<'de>,
+    E: de::Error,
 {
-    crate::serialization::deserialize_bounded_vec(deserializer, MAX_SERDE_AST_UNITS)
+    if slot.replace(value).is_some() {
+        return Err(E::duplicate_field(field));
+    }
+    Ok(())
+}
+
+struct BoundedVecSeed<T> {
+    maximum: usize,
+    marker: PhantomData<T>,
+}
+
+impl<'de, T> DeserializeSeed<'de> for BoundedVecSeed<T>
+where
+    T: serde::Deserialize<'de>,
+{
+    type Value = Vec<T>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(BoundedVecVisitor::<T> {
+            maximum: self.maximum,
+            marker: PhantomData,
+        })
+    }
+}
+
+struct BoundedVecVisitor<T> {
+    maximum: usize,
+    marker: PhantomData<T>,
+}
+
+impl<'de, T> Visitor<'de> for BoundedVecVisitor<T>
+where
+    T: serde::Deserialize<'de>,
+{
+    type Value = Vec<T>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "a sequence with at most {} entries",
+            self.maximum
+        )
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut values = Vec::new();
+        loop {
+            let remaining = self.maximum.saturating_sub(values.len());
+            let Some(value) = sequence.next_element_seed(BoundedElementSeed::<T> {
+                remaining,
+                marker: PhantomData,
+            })?
+            else {
+                break;
+            };
+            values
+                .try_reserve(1)
+                .map_err(|_| de::Error::custom("unable to reserve bounded FDN AST entries"))?;
+            values.push(value);
+        }
+        Ok(values)
+    }
+}
+
+struct BoundedElementSeed<T> {
+    remaining: usize,
+    marker: PhantomData<T>,
+}
+
+impl<'de, T> DeserializeSeed<'de> for BoundedElementSeed<T>
+where
+    T: serde::Deserialize<'de>,
+{
+    type Value = T;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        if self.remaining == 0 {
+            return Err(de::Error::custom(
+                "FDN expression exceeds the aggregate Serde AST unit limit",
+            ));
+        }
+        T::deserialize(deserializer)
+    }
 }
 
 impl Serialize for Expression {
@@ -532,16 +730,29 @@ impl<'de> serde::Deserialize<'de> for Expression {
     where
         D: Deserializer<'de>,
     {
-        let wire = WireExpression::deserialize(deserializer)?;
-        if wire.schema_version != FDN_AST_SCHEMA_VERSION {
-            return Err(de::Error::custom(alloc::format!(
-                "unsupported FDN AST schema version {}; supported version is {}",
-                wire.schema_version,
-                FDN_AST_SCHEMA_VERSION
-            )));
-        }
-        decode_expression(wire).map_err(de::Error::custom)
+        let expression = deserialize_expression_with_budget(deserializer, MAX_SERDE_AST_UNITS)?;
+        Ok(expression)
     }
+}
+
+/// Deserialize one embedded expression while respecting its caller's remaining
+/// profile-wide structural budget.
+pub(crate) fn deserialize_expression_with_budget<'de, D>(
+    deserializer: D,
+    max_entries: usize,
+) -> Result<Expression, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let wire = WireExpressionSeed { max_entries }.deserialize(deserializer)?;
+    if wire.schema_version != FDN_AST_SCHEMA_VERSION {
+        return Err(de::Error::custom(alloc::format!(
+            "unsupported FDN AST schema version {}; supported version is {}",
+            wire.schema_version,
+            FDN_AST_SCHEMA_VERSION
+        )));
+    }
+    decode_expression(wire).map_err(de::Error::custom)
 }
 
 #[derive(Debug)]
