@@ -857,7 +857,7 @@ fn execute_validate_expression_ast(input: &[u8]) -> Response {
     }
     let expression = match decode_expression_ast(request.ast_json) {
         Ok(expression) => expression,
-        Err(response) => return response,
+        Err(error) => return expression_ast_decode_error(error),
     };
     if let Err(error) = expression.validate(ExpressionLimits::default()) {
         return expression_ast_validation_error(error);
@@ -905,7 +905,7 @@ fn execute_roll_expression_ast(input: &[u8]) -> Response {
     }
     let expression = match decode_expression_ast(request.ast_json) {
         Ok(expression) => expression,
-        Err(response) => return response,
+        Err(error) => return expression_ast_decode_error(error),
     };
     let snapshot = match decode_snapshot(request.snapshot) {
         Ok(snapshot) => snapshot,
@@ -914,24 +914,33 @@ fn execute_roll_expression_ast(input: &[u8]) -> Response {
     evaluate_expression(&expression, snapshot)
 }
 
+#[derive(Clone, Copy)]
+enum ExpressionAstDecodeError {
+    TooLarge,
+    Invalid,
+}
+
 fn decode_expression_ast(
     ast_json: expression_ast::AstJsonText<'_>,
-) -> Result<Expression, Response> {
+) -> Result<Expression, ExpressionAstDecodeError> {
     let ast_json = match ast_json {
         expression_ast::AstJsonText::Text(ast_json) => ast_json,
-        expression_ast::AstJsonText::TooLarge => {
-            return Err(Response::failure(
-                "resource_limit_exceeded",
-                "native FDN AST JSON exceeds the 32768-byte transport limit",
-            ));
-        }
+        expression_ast::AstJsonText::TooLarge => return Err(ExpressionAstDecodeError::TooLarge),
     };
-    serde_json::from_str::<Expression>(&ast_json).map_err(|_| {
-        Response::failure(
+    serde_json::from_str::<Expression>(&ast_json).map_err(|_| ExpressionAstDecodeError::Invalid)
+}
+
+fn expression_ast_decode_error(error: ExpressionAstDecodeError) -> Response {
+    match error {
+        ExpressionAstDecodeError::TooLarge => Response::failure(
+            "resource_limit_exceeded",
+            "native FDN AST JSON exceeds the 32768-byte transport limit",
+        ),
+        ExpressionAstDecodeError::Invalid => Response::failure(
             "invalid_expression",
             "ast_json is not a valid native Phase 7 FDN expression",
-        )
-    })
+        ),
+    }
 }
 
 fn expression_ast_validation_error(error: FdnError) -> Response {
