@@ -27,6 +27,19 @@ impl RawU64Rng for ScriptedRng {
     }
 }
 
+#[derive(Debug, Default)]
+struct RejectOnceRng {
+    calls: usize,
+}
+
+impl RawU64Rng for RejectOnceRng {
+    fn next_raw_u64(&mut self) -> u64 {
+        let value = if self.calls == 0 { 0 } else { u64::MAX };
+        self.calls += 1;
+        value
+    }
+}
+
 fn manual_snapshot() -> FourFaam6ResultSnapshot {
     let profile = standard_profile().unwrap();
     let modifiers = [i64::MAX, i64::MIN];
@@ -126,6 +139,9 @@ fn sampled_snapshot_round_trips_raw_faces_trace_and_counters_deterministically()
     let value: Value = serde_json::from_str(&wire).unwrap();
     assert_eq!(value["sampling"]["raw_values"], json!(["6", "6", "6", "6"]));
     assert_eq!(value["sampling"]["budget_usage"]["logical_draws"], 4);
+    assert_eq!(value["sampling"]["budget_usage"]["raw_rng_calls"], 4);
+    assert_eq!(value["sampling"]["budget_usage"]["work_units"], 23);
+    assert_eq!(value["sampling"]["trace_usage"]["entries"], 10);
     assert_eq!(value["sampling"]["trace"]["schema_version"], 1);
 
     let decoded: FourFaam6ResultSnapshot = serde_json::from_str(&wire).unwrap();
@@ -167,6 +183,49 @@ fn sampled_snapshot_rejects_a_different_whole_valid_trace() {
     let mut wire = serde_json::to_value(original).unwrap();
     wire["sampling"]["trace"] = serde_json::to_value(alternate_trace).unwrap();
     assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
+}
+
+#[test]
+fn sampled_snapshot_rejects_inflated_local_trace_and_draw_counters() {
+    let profile = standard_profile().unwrap();
+    let mut rng = ScriptedRng::new([u64::MAX; 4]);
+    let result = profile.roll(FourFaam6Options::new(14), &mut rng).unwrap();
+    let valid =
+        serde_json::to_value(FourFaam6ResultSnapshot::try_capture(&result).unwrap()).unwrap();
+
+    let mut wire = valid.clone();
+    wire["sampling"]["trace_usage"]["entries"] = json!(11);
+    assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
+
+    let mut wire = valid.clone();
+    wire["sampling"]["budget_usage"]["logical_draws"] = json!(5);
+    assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
+
+    let mut wire = valid;
+    wire["sampling"]["budget_usage"]["work_units"] = json!(24);
+    assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
+}
+
+#[test]
+fn rejection_sampling_extra_raw_call_round_trips_valid_snapshot_counters() {
+    let profile = standard_profile().unwrap();
+    let mut rng = RejectOnceRng::default();
+    let result = profile.roll(FourFaam6Options::new(14), &mut rng).unwrap();
+    assert_eq!(rng.calls, 5);
+    assert_eq!(result.faces.ordered(), [6, 6, 6, 6]);
+    assert_eq!(result.sampling_budget_usage().unwrap().logical_draws, 4);
+    assert_eq!(result.sampling_budget_usage().unwrap().raw_rng_calls, 5);
+    assert_eq!(result.sampling_budget_usage().unwrap().work_units, 24);
+    assert_eq!(result.sampling_trace_usage().unwrap().entries, 10);
+
+    let snapshot = FourFaam6ResultSnapshot::try_capture(&result).unwrap();
+    let wire = serde_json::to_string(&snapshot).unwrap();
+    let decoded: FourFaam6ResultSnapshot = serde_json::from_str(&wire).unwrap();
+    assert_eq!(decoded, snapshot);
+    assert_eq!(decoded.sampling_budget_usage().unwrap().logical_draws, 4);
+    assert_eq!(decoded.sampling_budget_usage().unwrap().raw_rng_calls, 5);
+    assert_eq!(decoded.sampling_budget_usage().unwrap().work_units, 24);
+    assert_eq!(decoded.sampling_trace_usage().unwrap().entries, 10);
 }
 
 #[test]
@@ -268,6 +327,10 @@ fn sampled_role_trace_and_counter_contradictions_are_rejected() {
 
     let mut wire = valid.clone();
     wire["sampling"]["budget_usage"]["logical_draws"] = json!(0);
+    assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
+
+    let mut wire = valid.clone();
+    wire["sampling"]["budget_usage"]["raw_rng_calls"] = json!(3);
     assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
 
     let mut wire = valid;

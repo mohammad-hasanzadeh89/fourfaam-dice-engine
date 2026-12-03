@@ -13,8 +13,8 @@ use crate::budget::BudgetUsage;
 use crate::exact::ExactRational;
 use crate::fdn::profile::{ProfileError, ProfileIdentity};
 use crate::fdn::{
-    DieTrace, EvaluationResult, EvaluationTrace, ModifierTrace, NodeTrace, PoolTrace,
-    ScalarOperation, TraceUsage,
+    DieTrace, EvaluationResult, EvaluationTrace, ModifierTrace, NodeTrace, PoolFaceKind,
+    PoolReduction, PoolTrace, ScalarOperation, TraceUsage,
 };
 
 use super::adapter::{
@@ -502,14 +502,24 @@ fn validate_snapshot(data: &SnapshotData) -> Result<(), FourFaam6ResultSnapshotE
                 "canonical 4d6 trace must contain exactly one scalar node",
             ));
         };
+        if !matches!(node.operation, ScalarOperation::DicePool) {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 trace must contain exactly one fixed-pool operation",
+            ));
+        }
         let Some(pool) = node.pool.as_ref() else {
             return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
                 "canonical 4d6 trace must contain a fixed pool",
             ));
         };
-        if pool.samples.len() != sampling.raw_values.len() {
+        if pool.face_kind != (PoolFaceKind::Standard { sides: 6 })
+            || pool.reduction != PoolReduction::Sum
+            || !pool.modifiers.is_empty()
+            || pool.samples.len() != sampling.raw_values.len()
+            || pool.final_active.len() != sampling.raw_values.len()
+        {
             return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
-                "canonical 4d6 trace must contain exactly four initial samples",
+                "canonical 4d6 trace must be one unmodified four-sample sum pool",
             ));
         }
         let mut trace_raw_values = [0_i128; 4];
@@ -537,6 +547,63 @@ fn validate_snapshot(data: &SnapshotData) -> Result<(), FourFaam6ResultSnapshotE
         {
             return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
                 "sampled FDN trace total differs from the stored raw total",
+            ));
+        }
+
+        let sample_count = u64::try_from(pool.samples.len()).map_err(|_| {
+            FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 sample count is not representable",
+            )
+        })?;
+        if sampling.budget_usage.logical_draws != sample_count {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 logical draw count must equal its four samples",
+            ));
+        }
+        if sampling.budget_usage.raw_rng_calls < sample_count {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 raw-call count is below the required sampling minimum",
+            ));
+        }
+
+        // For this single, unmodified `4d6` pool the checked trace consists of
+        // one scalar node, one pool record, four samples, and four final-active
+        // snapshots. Unlike generic batch results, no other declaration can
+        // contribute cumulative trace units here.
+        let expected_trace_usage = 2_usize
+            .checked_add(pool.samples.len())
+            .and_then(|units| units.checked_add(pool.final_active.len()))
+            .and_then(|units| u64::try_from(units).ok())
+            .ok_or(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 trace usage count overflows",
+            ))?;
+        if sampling.trace_usage.entries != expected_trace_usage {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 trace usage must exactly match its retained trace",
+            ));
+        }
+
+        // FDN v1 charges structural nodes, retained trace units, one unit per
+        // recorded sample, one per raw range-reduction candidate, and one per
+        // active value reduced by this sum pool. This fixed-shape accounting
+        // check is not a general evaluator or trace replay.
+        let structural_work = sample.expression().validation_report().structural_nodes();
+        let final_active_count = u64::try_from(pool.final_active.len()).map_err(|_| {
+            FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 active-value count is not representable",
+            )
+        })?;
+        let expected_work = structural_work
+            .checked_add(expected_trace_usage)
+            .and_then(|work| work.checked_add(sample_count))
+            .and_then(|work| work.checked_add(final_active_count))
+            .and_then(|work| work.checked_add(sampling.budget_usage.raw_rng_calls))
+            .ok_or(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 work count overflows",
+            ))?;
+        if sampling.budget_usage.work_units != expected_work {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 work count disagrees with versioned fixed-pool accounting",
             ));
         }
     }
