@@ -251,6 +251,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P08-D completion/repair 1 `23e21f0` (actual OpenAI `gpt-6-luna`, Max confirmed) integrated at `74304788ac9b3d3a5f268f893aafe464b5b303cc`. Wrapper response test compilation fixed; runtime uses validated snapshot capture without the redundant JSON re-decode. Added public JS methods/types and native/Node/TS/browser fixtures. Coordinator passed fmt, diff, locked offline workspace tests (14 wrapper), strict workspace Clippy, release bare WASM, Node smoke, and strict NodeNext TypeScript 5.9.3 (`/tmp/fourfaam-p08d-r1.yGQnXX`). Actual Firefox failed at `js/browser-smoke.html:126` because the fixture compares named face property order, even though named values G/W/B/R `3,2,2,5` were correct. The standalone binding note was not delivered. Independent reviewer `18a6d5e0-9202-434` dispatched on `7430478`, detached checkout verified. Batch the confirmed browser fixture bug and binding note with any substantive findings in targeted repair 2.
 
+- Independent reviewer `18a6d5e0-9202-434` (actual OpenAI `gpt-6-luna`, Max confirmed) hit a provider connection timeout before returning a report. Retried as `7de391d9-6640-46c`, pinned Luna 6 Max with detached checkout at `b6f4252` (progress-only delta from `7430478`), instructed to review the same candidate. This is a review transport retry, not an implementation repair. The browser fixture and binding note remain queued.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
