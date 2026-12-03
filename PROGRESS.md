@@ -282,6 +282,9 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Repair 1 `e8f6217` (actual OpenAI `gpt-6-luna`, Max confirmed) integrated as `82ed5f3e7b1b942d95f0c7b2f615849c4a63bf95`: counts match retained raw values and flat trace entries and obey the web caps; raw provider-call count stays independent. Coordinator passed locked offline release bare WASM, Node syntax and actual smoke (including malformed ABI cases), strict NodeNext TypeScript, actual Firefox and scoped diff (`/tmp/fourfaam-p08f2-r1.MxD5Np`). Detached independent closure reviewer `72c9c9c6-359e-400` verified on `82ed5f3`.
 
+- Reviewer `72c9c9c6-359e-400` (actual OpenAI `gpt-6-luna`, Max confirmed) independently passed focused wrapper tests (18), release WASM, Node smoke and scoped diff; confirmed the first fix, but reproduced residual acceptance of over-cap sample work `1000001` and raw calls `100001` from the malformed fixture. Final targeted repair 2 dispatched to `d0f8d29d-5be4-452` on detached `309bf39`: check remaining operation caps, including pure evaluation work, with regression cases. Canonical Rust remains unaffected.
+- Started independent Rust-only P08-G1 while the JS-only profile repair runs. Worker `cafe314c-3f3b-46c` at detached `309bf39` (both checkouts verified) owns wrapper `src/lib.rs` and optional `src/expression_ast.rs` only: strict parse/validate/roll through native Phase 7 AST JSON text, bounded transport and shared evaluator; no JS/TS or core edits. Later host work waits for this contract and the profile repair. Initial G1 invocation failed at transport with `UND_ERR_CONNECT_TIMEOUT`, zero turns and no branch; initial transport retry `8f7dff3b-b9cb-40b` verified detached on the same base. This was not an implementation repair or usage limit.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
