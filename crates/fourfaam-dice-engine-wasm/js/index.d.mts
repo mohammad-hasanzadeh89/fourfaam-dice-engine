@@ -7,6 +7,18 @@ export interface ExactRational {
   readonly denominator: bigint;
 }
 
+/** One strict externally tagged exact operation; all rational fields use bigint. */
+export type ExactCalculation =
+  | { readonly add: { readonly left: ExactRational; readonly right: ExactRational } }
+  | { readonly subtract: { readonly left: ExactRational; readonly right: ExactRational } }
+  | { readonly multiply: { readonly left: ExactRational; readonly right: ExactRational } }
+  | { readonly divide: { readonly left: ExactRational; readonly right: ExactRational } }
+  | { readonly remainder: { readonly left: ExactRational; readonly right: ExactRational } }
+  | { readonly negate: { readonly value: ExactRational } }
+  | { readonly absolute: { readonly value: ExactRational } }
+  | { readonly scale: { readonly value: ExactRational; readonly multiplier: ExactRational } }
+  | { readonly scale_percent: { readonly value: ExactRational; readonly percentage: bigint } };
+
 /** Generic exact rounding policy. Omitted values use Half Up / magnitude / no minimum. */
 export interface RoundingConfig {
   readonly mode?: RoundingMode;
@@ -398,6 +410,8 @@ export class FourFaamWasmError extends Error {
 export interface FourFaamDiceEngine {
   readonly abiVersion: 1;
   roundExact(value: ExactRational, config?: RoundingConfig): bigint;
+  /** Return the checked exact result; inputs must be reduced and are never rounded. */
+  calculateExact(calculation: ExactCalculation): ExactRational;
   /** Start a ChaCha8 snapshot from exactly 32 raw seed bytes; stream defaults to 0n. */
   createSnapshot(seed: Uint8Array, stream?: bigint): RngSnapshot;
   /**

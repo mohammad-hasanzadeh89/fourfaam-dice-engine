@@ -4,6 +4,7 @@ import {
   type EntropyCryptoProvider,
   type EntropySnapshotOptions,
   type EntropySnapshotResult,
+  type ExactCalculation,
   type ExactRational,
   type ExpressionRoll,
   type FourFaam6Configuration,
@@ -45,6 +46,14 @@ const expectedSpan: SourceSpan = { start_byte: 4, end_byte: 8 };
 async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const engine = await createFourFaamDiceEngine(source);
   const rounded: bigint = engine.roundExact(value, config);
+  const exactCalculation: ExactCalculation = {
+    scale_percent: { value, percentage: -50n },
+  };
+  const exactResult: ExactRational = engine.calculateExact(exactCalculation);
+  const exactNumerator: bigint = exactResult.numerator;
+  const exactScale: ExactRational = engine.calculateExact({
+    scale: { value, multiplier: { numerator: 1n, denominator: 3n } },
+  });
   const snapshot: RngSnapshot = engine.createSnapshot(seed);
   const webCryptoProvider: EntropyCryptoProvider = globalThis.crypto;
   const entropyOptions: EntropySnapshotOptions = { crypto: webCryptoProvider, stream: 7n };
@@ -193,6 +202,8 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     entropySeed,
     entropyStream,
     rounded,
+    exactNumerator,
+    exactScale,
     total,
     draws,
     rawCalls,
@@ -219,6 +230,12 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
 
   // @ts-expect-error Wide integer inputs must not pass through Number.
   engine.roundExact({ numerator: 9_007_199_254_740_992, denominator: 1n });
+  // @ts-expect-error Exact operation numerators must be bigint.
+  engine.calculateExact({ negate: { value: { numerator: 1, denominator: 1n } } });
+  // @ts-expect-error The exact operation must be one known discriminator.
+  engine.calculateExact({ unknown: { value } });
+  // @ts-expect-error Binary operations require both rational operands.
+  engine.calculateExact({ add: { left: value } });
   // @ts-expect-error Seed bytes have to be an explicit Uint8Array.
   engine.createSnapshot([0, 1, 2]);
   // @ts-expect-error Entropy stream identifiers are bigint, not Number.
