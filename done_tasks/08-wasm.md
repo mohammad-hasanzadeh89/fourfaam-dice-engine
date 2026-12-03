@@ -1,6 +1,6 @@
 # Phase 08 — WASM and JS/TS rolling bindings
 
-Status: authorized and in progress. Phase 7 was accepted at `f6f7d7c`.
+Status: accepted under standing owner authorization at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`. See `PROGRESS.md` for gate evidence.
 
 Source: technical spec v3 §§4–5, 11–12, 14.1.
 

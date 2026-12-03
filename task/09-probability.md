@@ -1,6 +1,6 @@
 # Phase 09 — Exact probability analysis
 
-Status: pending; do not start until previous phase accepted.
+Status: authorized and in progress. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`.
 
 Source: technical spec v3 §§8, 14.1, 16.8–16.9, 17.6.
 
