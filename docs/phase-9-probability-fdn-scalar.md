@@ -1,21 +1,24 @@
-# Phase 9 — Finite scalar FDN probability slice (P09-E2B completion)
+# Phase 9 — Finite scalar FDN probability slice (P09-E2C3)
 
 `finite_expression` computes an exact finite probability mass function (PMF) for
 validated scalar FDN expressions with unmodified dice pools, per-face `mi`/`ma`
 bounds, keep/drop selection, once-only and terminating recursive rerolls, and
-an optional terminal `cs`/`cf` count modifier. Rerolls are supported only in
-fixed-cardinality bound/count pools: reroll combined with selection or explosion
-returns a specific `Unsupported` error. Explosions remain unsupported. This is
-an ideal mathematical analysis, not a roll: it consumes no RNG, does not call
-the runtime evaluator, and does not model whether a runtime draw budget would
-allow a roll to finish. Results are exact or the call returns a structured
-error; there is no approximation, truncation, or Monte Carlo fallback.
+an optional terminal `cs`/`cf` count modifier. Rerolls compose with all four
+selection operators in written order. Those mixed compositions use a budgeted
+ordered-state frontier so selection ties and reroll replacement order remain
+exact while the active cardinality changes. Explosions remain unsupported,
+and mixed reroll-plus-explosion remains a specific structured `Unsupported`
+error. This is an ideal mathematical analysis, not a roll: it consumes no RNG,
+does not call the runtime evaluator, and does not model whether a runtime draw
+budget would allow a roll to finish. Results are exact or the call returns a
+structured error; there is no approximation, truncation, or Monte Carlo
+fallback.
 
 This slice extends the unmodified-pool, bounds/count, scalar-expression,
-keep/drop, and fixed-cardinality reroll base. Technical spec v3 §§16.3–16.4
-and 16.8 define modifier semantics and the broader analysis target; reroll
-combined with selection or explosion, and explosion analysis, remain outside
-this slice.
+keep/drop, and fixed-cardinality reroll base through the verified ordered
+frontier. Technical spec v3 §§16.3–16.4 and 16.8 define modifier semantics and
+the broader analysis target; explosion analysis and reroll/explosion
+compositions remain outside this slice.
 
 ## Feature and public API
 
@@ -77,10 +80,15 @@ Pool leaves supported by this slice are:
 - Fate faces `[-1, 0, 1]`;
 - a nonempty ordered custom list of signed `i128` values.
 
-A pool count must be positive. Face-bound modifiers `mi`/`ma` and the four
-selection modifiers `kh`, `kl`, `dh`, and `dl` may be composed in any valid
-written order. Each modifier acts on the current active pool: a face bound
-changes current numeric values, and keep/drop chooses by those current values.
+A pool count must be positive. Face-bound modifiers `mi`/`ma`, once-only or
+terminating recursive rerolls, and the four selection modifiers `kh`, `kl`,
+`dh`, and `dl` may be composed in any valid written order. Any pool containing
+both reroll and selection uses an ordered-state frontier, including when a
+particular reroll condition is unreachable; pure reroll pools retain their
+fixed-cardinality single-die fast path, and pure selection pools retain their
+histogram/ordered selection paths. Explosions are unsupported. Each modifier
+acts on the current active pool: a face bound changes current numeric values,
+and keep/drop chooses by those current values.
 Keep-highest/lowest retain the requested number of values; drop-highest/lowest
 remove that number. The runtime validates selection counts against the known active pool; zero is
 legal where valid. When values tie, original creation order ranks earlier dice

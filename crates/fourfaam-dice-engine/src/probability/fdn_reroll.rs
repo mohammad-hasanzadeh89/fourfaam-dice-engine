@@ -1,6 +1,8 @@
-//! Exact finite fixed-cardinality FDN reroll analysis.
+//! Exact finite FDN reroll analysis.
 //!
-//! Each physical die is transformed independently in written modifier order.
+//! Without selection, each physical die is transformed independently in
+//! written modifier order. Reroll/selection compositions use the ordered state
+//! frontier so survivor order and changing active cardinality remain exact.
 //! Once-only replacements use the original face set; recursive replacements
 //! use its exact conditional nonmatching-slot distribution. The resulting
 //! weighted single-die distribution is then reduced by a count convolution or
@@ -26,9 +28,9 @@ use super::{
     fdn_finite::{integer_count_support_to_scalar, integer_pool_support_to_scalar},
 };
 
-/// Analyze a validated fixed-cardinality pool with face bounds, rerolls, and an
-/// optional terminal count. Selection and explosion compositions are rejected
-/// before this function is entered.
+/// Analyze a validated pool with face bounds, rerolls, and optional terminal
+/// counts. Reroll/selection compositions use an ordered frontier; explosions
+/// are rejected before this function is entered.
 pub(super) fn analyze_pool(
     pool: &DicePool,
     node: NodeId,
@@ -45,6 +47,30 @@ pub(super) fn analyze_pool(
 
     let (face_count, face_count_usize) = physical_face_count(&pool.faces)?;
     let raw_faces = collect_physical_faces(&pool.faces, face_count_usize, tracker)?;
+    let mut has_selection = false;
+    for modifier in &pool.modifiers {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        has_selection |= matches!(
+            modifier,
+            PoolModifier::KeepHighest(_)
+                | PoolModifier::KeepLowest(_)
+                | PoolModifier::DropHighest(_)
+                | PoolModifier::DropLowest(_)
+        );
+    }
+    if has_selection {
+        let support = super::fdn_reroll_ordered::analyze_ordered_mixed(
+            pool,
+            &raw_faces,
+            face_count,
+            node,
+            external_memory,
+            tracker,
+        )?;
+        drop(raw_faces);
+        return integer_pool_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker);
+    }
     let mut current = clone_support(&raw_faces, tracker)?;
     let mut denominator = BigInt::from(face_count);
     tracker.check_bits(denominator.bits())?;

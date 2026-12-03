@@ -1370,13 +1370,13 @@ fn aggregate_ordered_states(
     Ok(())
 }
 
-struct OrderedSelectionScratch {
+pub(super) struct OrderedSelectionScratch {
     indices: Vec<usize>,
     dropped: Vec<u8>,
 }
 
 impl OrderedSelectionScratch {
-    fn new(
+    pub(super) fn new(
         maximum_count: u64,
         tracker: &mut ProbabilityTracker<'_>,
     ) -> Result<Self, ProbabilityError> {
@@ -1384,6 +1384,7 @@ impl OrderedSelectionScratch {
             usize::try_from(maximum_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
                 operation: "converting ordered FDN selection scratch length",
             })?;
+        tracker.checkpoint()?;
         tracker.check_intermediate_states(maximum_count)?;
         let requested = vector_storage_estimate::<usize>(maximum_count)?
             .checked_add(vector_storage_estimate::<u8>(maximum_count)?)
@@ -1405,10 +1406,12 @@ impl OrderedSelectionScratch {
             }
         })?;
         dropped.resize(maximum_count, 0);
-        Ok(Self { indices, dropped })
+        let scratch = Self { indices, dropped };
+        tracker.preflight_working_memory(scratch.memory()?)?;
+        Ok(scratch)
     }
 
-    fn memory(&self) -> Result<u64, ProbabilityError> {
+    pub(super) fn memory(&self) -> Result<u64, ProbabilityError> {
         vector_storage_estimate::<usize>(self.indices.capacity())?
             .checked_add(vector_storage_estimate::<u8>(self.dropped.capacity())?)
             .ok_or(ProbabilityError::ArithmeticOverflow {
@@ -1437,17 +1440,11 @@ fn apply_ordered_modifiers(
                     };
                 }
             }
-            PoolModifier::KeepHighest(count) => {
-                apply_ordered_selection(values, *count, Selection::KeepHighest, scratch, tracker)?;
-            }
-            PoolModifier::KeepLowest(count) => {
-                apply_ordered_selection(values, *count, Selection::KeepLowest, scratch, tracker)?;
-            }
-            PoolModifier::DropHighest(count) => {
-                apply_ordered_selection(values, *count, Selection::DropHighest, scratch, tracker)?;
-            }
-            PoolModifier::DropLowest(count) => {
-                apply_ordered_selection(values, *count, Selection::DropLowest, scratch, tracker)?;
+            PoolModifier::KeepHighest(_)
+            | PoolModifier::KeepLowest(_)
+            | PoolModifier::DropHighest(_)
+            | PoolModifier::DropLowest(_) => {
+                apply_ordered_selection(values, modifier, scratch, tracker)?;
             }
             PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {
                 let mut count = 0_u64;
@@ -1484,13 +1481,24 @@ fn apply_ordered_modifiers(
     Ok(Some(total))
 }
 
-fn apply_ordered_selection(
+pub(super) fn apply_ordered_selection(
     values: &mut Vec<i128>,
-    requested: u64,
-    selection: Selection,
+    modifier: &PoolModifier,
     scratch: &mut OrderedSelectionScratch,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<(), ProbabilityError> {
+    tracker.checkpoint()?;
+    let (requested, selection) = match modifier {
+        PoolModifier::KeepHighest(count) => (*count, Selection::KeepHighest),
+        PoolModifier::KeepLowest(count) => (*count, Selection::KeepLowest),
+        PoolModifier::DropHighest(count) => (*count, Selection::DropHighest),
+        PoolModifier::DropLowest(count) => (*count, Selection::DropLowest),
+        _ => {
+            return Err(ProbabilityError::AnalysisInvariant {
+                description: "non-selection modifier reached ordered FDN selection helper",
+            });
+        }
+    };
     let active_count =
         u64::try_from(values.len()).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting ordered FDN active selection size",
@@ -1499,7 +1507,10 @@ fn apply_ordered_selection(
         usize::try_from(requested).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting ordered FDN selection request",
         })?;
-    if requested > values.len() || values.len() > scratch.indices.len() {
+    if requested > values.len()
+        || values.len() > scratch.indices.len()
+        || values.len() > scratch.dropped.len()
+    {
         return Err(ProbabilityError::AnalysisInvariant {
             description: "validated ordered FDN selection exceeds scratch or active size",
         });
@@ -1517,6 +1528,7 @@ fn apply_ordered_selection(
                 description: "ordered FDN selection survivor count underflowed",
             })?;
     tracker.charge_operations(active_count)?;
+    tracker.checkpoint()?;
     for (index, position) in scratch.indices.iter_mut().take(values.len()).enumerate() {
         tracker.checkpoint()?;
         *position = index;
@@ -1554,6 +1566,7 @@ fn apply_ordered_selection(
         };
         scratch.dropped[position] = u8::from(is_dropped);
     }
+    tracker.checkpoint()?;
     let mut write = 0_usize;
     for read in 0..values.len() {
         tracker.checkpoint()?;
