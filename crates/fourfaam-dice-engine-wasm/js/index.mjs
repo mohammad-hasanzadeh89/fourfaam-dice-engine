@@ -5,6 +5,7 @@ const MAX_FDN_SOURCE_BYTES = 4_096;
 const MAX_FDN_LOGICAL_DRAWS = 256n;
 const MAX_FDN_TRACE_ENTRIES = 4_096n;
 const MAX_PROFILE_JSON_BYTES = 32 * 1024;
+const MAX_EXPRESSION_AST_JSON_BYTES = 32 * 1024;
 const MAX_PROFILE_INPUTS = 64;
 const MAX_PROFILE_BINDINGS = 32;
 const MAX_PROFILE_VALUES = 256;
@@ -90,6 +91,26 @@ function preflightFdnSource(source, encoder) {
     throw new FourFaamWasmError(
       'resource_limit_exceeded',
       `FDN source exceeds the ${MAX_FDN_SOURCE_BYTES}-byte limit`,
+    );
+  }
+}
+
+function preflightExpressionAstJson(astJson, encoder) {
+  if (typeof astJson !== 'string') throw new TypeError('astJson must be a string');
+  // UTF-8 output cannot be shorter than the UTF-16 code-unit count. This guard
+  // bounds the following encodeInto allocation even for adversarial strings.
+  if (astJson.length > MAX_EXPRESSION_AST_JSON_BYTES) {
+    throw new FourFaamWasmError(
+      'resource_limit_exceeded',
+      `astJson exceeds the ${MAX_EXPRESSION_AST_JSON_BYTES}-byte limit`,
+    );
+  }
+  const bounded = new Uint8Array(MAX_EXPRESSION_AST_JSON_BYTES + 1);
+  const { read, written } = encoder.encodeInto(astJson, bounded);
+  if (read !== astJson.length || written > MAX_EXPRESSION_AST_JSON_BYTES) {
+    throw new FourFaamWasmError(
+      'resource_limit_exceeded',
+      `astJson exceeds the ${MAX_EXPRESSION_AST_JSON_BYTES}-byte UTF-8 limit`,
     );
   }
 }
@@ -1145,6 +1166,23 @@ export async function createFourFaamDiceEngine(source) {
     return requireSuccess(decoded);
   }
 
+  function requestExpressionAst(input) {
+    try {
+      return request(input);
+    } catch (error) {
+      if (
+        error instanceof RangeError &&
+        error.message === 'encoded WASM request exceeds the fixed input buffer'
+      ) {
+        throw new FourFaamWasmError(
+          'resource_limit_exceeded',
+          'encoded expression AST request exceeds the fixed input buffer',
+        );
+      }
+      throw error;
+    }
+  }
+
   function createSnapshot(seed, stream = 0n) {
     if (!(seed instanceof Uint8Array)) {
       throw new TypeError('seed must be a Uint8Array');
@@ -1264,6 +1302,40 @@ export async function createFourFaamDiceEngine(source) {
       assertExactKeys(body, ['canonical'], 'WASM FDN format result');
       if (typeof body.canonical !== 'string') throw new Error('WASM returned a non-string canonical expression');
       return body.canonical;
+    },
+    /** Parse FDN v1 and return the native Phase 7 AST JSON text unchanged. */
+    parseExpression(source) {
+      preflightFdnSource(source, encoder);
+      const result = request({ abi_version: ABI_VERSION, op: 'parse_expression', source });
+      const body = requireObject(result, 'WASM FDN AST parse result');
+      assertExactKeys(body, ['ast_json'], 'WASM FDN AST parse result');
+      if (typeof body.ast_json !== 'string') {
+        throw new Error('WASM returned a non-string native FDN AST');
+      }
+      preflightExpressionAstJson(body.ast_json, encoder);
+      return body.ast_json;
+    },
+    /** Validate unchanged native Phase 7 AST JSON text. */
+    validateExpressionAst(astJson) {
+      preflightExpressionAstJson(astJson, encoder);
+      const result = requestExpressionAst({
+        abi_version: ABI_VERSION,
+        op: 'validate_expression_ast',
+        ast_json: astJson,
+      });
+      assertExactKeys(result, [], 'WASM FDN AST validation result');
+    },
+    /** Roll an unchanged native Phase 7 AST with explicit snapshot state. */
+    rollExpressionAst(snapshot, astJson) {
+      preflightExpressionAstJson(astJson, encoder);
+      const wireSnapshot = snapshotInputToWire(snapshot);
+      const result = requestExpressionAst({
+        abi_version: ABI_VERSION,
+        op: 'roll_expression_ast',
+        ast_json: astJson,
+        snapshot: wireSnapshot,
+      });
+      return expressionRollResponse(result);
     },
     /** Roll FDN with explicit snapshot state; failures return no advanced snapshot. */
     rollExpression(snapshot, source) {

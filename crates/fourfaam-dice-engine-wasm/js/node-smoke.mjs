@@ -357,6 +357,21 @@ assert.deepEqual(
 );
 assert.equal(fdnContinuation.snapshot.word_position, 16n);
 
+// The parsed native AST is deliberately opaque at the JS boundary. AST-based
+// rolling uses the same canonical result and deterministic continuation as text.
+const fdnAstJson = engine.parseExpression(fdnSource);
+assert.equal(typeof fdnAstJson, 'string');
+assert.equal(engine.validateExpressionAst(fdnAstJson), undefined);
+const fdnAstRoll = engine.rollExpressionAst(initial, fdnAstJson);
+assert.deepEqual(fdnAstRoll, fdn);
+assert.equal(fdnAstRoll.snapshot.word_position, 12n);
+const fdnAstContinuation = engine.rollExpressionAst(
+  fdnAstRoll.snapshot,
+  engine.parseExpression('2d6'),
+);
+assert.deepEqual(fdnAstContinuation, fdnContinuation);
+assert.equal(fdnAstContinuation.snapshot.word_position, 16n);
+
 // The native Phase 7 JSON text uses the minimal fixed-pool nodes from the
 // profile-Serde example; it is passed to WASM as text, not parsed/re-encoded.
 const nativeProfileJson = `{
@@ -648,6 +663,22 @@ assert.equal(
 );
 const wideSample = wideTraceRoll.trace.entries.find((entry) => 'sample' in entry).sample;
 assert.equal(wideSample.sampled_value, '7686257455104398656');
+const wideAstJson = engine.parseExpression(`d${maxU64}`);
+assert.ok(wideAstJson.includes('"sides":18446744073709551615'));
+assert.ok(!wideAstJson.includes('"sides":"18446744073709551615"'));
+engine.validateExpressionAst(wideAstJson);
+assert.deepEqual(engine.rollExpressionAst(initial, wideAstJson), wideTraceRoll);
+const orderedCustomSource = '4d[3,1,3]';
+const orderedCustomAst = engine.parseExpression(orderedCustomSource);
+assert.match(
+  orderedCustomAst,
+  /"position":0,"value":"3".*"position":1,"value":"1".*"position":2,"value":"3"/,
+  'repeated custom faces retain their native order',
+);
+assert.deepEqual(
+  engine.rollExpressionAst(initial, orderedCustomAst),
+  engine.rollExpression(initial, orderedCustomSource),
+);
 assert.ok(BigInt(wideSample.sampled_value) > BigInt(Number.MAX_SAFE_INTEGER));
 assert.equal(wideTraceRoll.value.numerator, 7_686_257_455_104_398_656n);
 
@@ -824,15 +855,59 @@ assert.ok(oversizedMultibyteSource.length < 4_096);
 assert.ok(encoder.encode(oversizedMultibyteSource).byteLength > 4_096);
 for (const oversizedSource of [oversizedAsciiSource, oversizedMultibyteSource]) {
   assertHostSourceLimit(() => engine.formatExpression(oversizedSource));
+  assertHostSourceLimit(() => engine.parseExpression(oversizedSource));
   assertHostSourceLimit(() => engine.rollExpression(initial, oversizedSource));
 }
 assert.throws(() => engine.formatExpression(new String('1')), TypeError);
+assert.throws(() => engine.parseExpression(new String('1')), TypeError);
 assert.throws(() => engine.rollExpression(initial, 1), TypeError);
 assert.equal(JSON.stringify(toPortableSnapshot(initial)), initialPortableJson);
+
+const assertAstLimit = (operation) => {
+  assert.throws(operation, (error) =>
+    error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded');
+};
+for (const operation of [
+  () => engine.validateExpressionAst('x'.repeat(32_769)),
+  () => engine.rollExpressionAst(initial, 'x'.repeat(32_769)),
+]) {
+  assertAstLimit(operation);
+}
+const multibyteOversizedAst = '💩'.repeat(8_193);
+assert.ok(multibyteOversizedAst.length < 32_768);
+assert.ok(encoder.encode(multibyteOversizedAst).byteLength > 32_768);
+for (const operation of [
+  () => engine.validateExpressionAst(multibyteOversizedAst),
+  () => engine.rollExpressionAst(initial, multibyteOversizedAst),
+]) {
+  assertAstLimit(operation);
+}
+const transportOversizedAst = '"'.repeat(32_768);
+assertAstLimit(() => engine.validateExpressionAst(transportOversizedAst));
+assertAstLimit(() => engine.parseExpression('1+'.repeat(511) + '1'));
+assert.throws(
+  () => engine.validateExpressionAst(new String('{}')),
+  TypeError,
+);
+for (const operation of [
+  () => engine.validateExpressionAst('{}'),
+  () => engine.rollExpressionAst(initial, '{}'),
+]) {
+  assert.throws(operation, (error) =>
+    error instanceof FourFaamWasmError && error.code === 'invalid_expression');
+}
+assert.equal(JSON.stringify(toPortableSnapshot(initial)), initialPortableJson);
+const astAtLimitBase = engine.parseExpression('1');
+const astAtLimit = astAtLimitBase + ' '.repeat(32_768 - encoder.encode(astAtLimitBase).byteLength);
+assert.equal(encoder.encode(astAtLimit).byteLength, 32_768);
+engine.validateExpressionAst(astAtLimit);
+const oversizedAstOutputEngine = await engineWithProfileResponse({ ast_json: 'x'.repeat(32_769) });
+assertAstLimit(() => oversizedAstOutputEngine.parseExpression('1'));
 
 const exactSourceLimit = `1${' '.repeat(4_095)}`;
 assert.equal(encoder.encode(exactSourceLimit).byteLength, 4_096);
 assert.equal(engine.formatExpression(exactSourceLimit), '1');
+assert.equal(engine.parseExpression(exactSourceLimit), engine.parseExpression('1'));
 const exactSourceLimitRoll = engine.rollExpression(initial, exactSourceLimit);
 assert.deepEqual(exactSourceLimitRoll.value, { numerator: 1n, denominator: 1n });
 assert.equal(exactSourceLimitRoll.snapshot.word_position, 0n);

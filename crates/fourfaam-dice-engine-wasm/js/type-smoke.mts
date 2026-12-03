@@ -57,6 +57,9 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const rawCalls: bigint = result.usage.raw_rng_calls;
   const first: bigint = result.values[0];
 
+  const nativeAstJson: string = engine.parseExpression('4d6ro2kh3+1/3');
+  const validationResult: void = engine.validateExpressionAst(nativeAstJson);
+  const astExpression: ExpressionRoll = engine.rollExpressionAst(imported, nativeAstJson);
   const expression: ExpressionRoll = engine.rollExpression(imported, '4d6ro2kh3+1/3');
   const expressionNumerator: bigint = expression.value.numerator;
   const expressionDenominator: bigint = expression.value.denominator;
@@ -172,6 +175,9 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     draws,
     rawCalls,
     first,
+    nativeAstJson,
+    validationResult,
+    astExpression,
     expressionNumerator,
     expressionDenominator,
     expressionWork,
@@ -202,6 +208,12 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const lossyTotal: number = result.total;
   // @ts-expect-error Recorded counters remain bigint at the JS API.
   const lossyCounter: number = result.usage.raw_rng_calls;
+  // @ts-expect-error FDN source must be a primitive string.
+  engine.parseExpression(new String('1'));
+  // @ts-expect-error AST interchange accepts primitive native JSON text only.
+  engine.validateExpressionAst({});
+  // @ts-expect-error AST rolling requires explicit snapshot state.
+  engine.rollExpressionAst(nativeAstJson, imported);
   // @ts-expect-error FDN result rational values are bigint.
   const lossyExpressionValue: number = expression.value.numerator;
   // @ts-expect-error FDN counters remain bigint at the JS API.
