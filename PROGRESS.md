@@ -200,6 +200,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P07-G repair 2 `57ee98e` integrated at `ee33877` (worker `1e1ee44e-2745-4ea`, isolated Luna 6 Max metadata confirmed). Checks exact local draws and trace units, minimum raw calls and the FDN v1 fixed-pool work equation; a real rejected word round-trips with its extra call and a congruent work unit. Scoped diff/fmt, 10/10 focused locked offline no-defaults + `serde,expressions` tests and matching bare WASM compile passed on integration. Assigned isolated final targeted reviewer `1785bbd9-2f58-4e3` on `ee33877`, detached isolation verified. No combined lint pass claimed yet (pending P07-F repair).
 
+- Final P07-G reviewer `1785bbd9-2f58-4e3` (isolated Luna 6 Max metadata confirmed) passed on `ee33877`, with clean scoped diff and 10/10 focused locked offline no-defaults + `serde,expressions` tests. Inflated local trace/logical/work counters reject; checked FDN work is 23 for four raw calls and 24 for five calls with one rejection. Valid manual/sampled deterministic wire remains unchanged. Reviewer did not rerun WASM or broader gates; coordinator bare WASM pass is recorded above. P07-G is closed in scope. Phase 7 remains pending P07-F final repair/recheck and combined gates.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
