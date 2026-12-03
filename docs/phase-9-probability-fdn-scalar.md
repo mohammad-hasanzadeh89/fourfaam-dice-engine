@@ -187,9 +187,13 @@ least one child failure is computed exactly as `1 - product(1 - f_i)`. The
 solver then adds operator-failure mass from combinations where all children
 succeeded. This arithmetic is checked, and the resulting successful rows plus
 failure mass are validated to total exactly one. It never conditions on success
-or renormalizes away failed histories. For example, the tested expression
-`1 / (1d2 - 1)` has success mass `1/2` at value `1` and failure mass `1/2`
-from division by zero.
+or renormalizes away failed histories. If any eagerly analyzed child has no
+successful rows, the scalar result is canonically failure-only; it is built
+through the same shared tracked PMF builder without scanning other children for
+nonexistent Cartesian combinations. Eager child analysis and the failure-only
+builder remain subject to the configured resource controls. For example, the
+tested expression `1 / (1d2 - 1)` has success mass `1/2` at value `1` and
+failure mass `1/2` from division by zero.
 
 This PMF failure mass does **not** represent invalid ASTs, unsupported
 modifiers, probability-budget exhaustion, cancellation, timeout, allocation
@@ -236,7 +240,7 @@ not a count of CPU instructions:
 |---|---|
 | `DistributionEntries` | Peak distinct support/result rows after equal outcomes are aggregated, including the final PMF builder's distinct positive rows. The internal pool-sum support can also contain a checked-overflow sentinel row before it is transferred to public failure mass. |
 | `IntermediateStates` | Peak admitted raw face/support rows, convolution Cartesian candidates before aggregation, scalar Cartesian child-distribution combinations, or raw PMF-builder rows. This is a peak, not cumulative total history count. |
-| `ElementaryOperations` | Cumulative charges for expression-node visits; face-row/support work; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged two-pass scalar Cartesian combinations; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
+| `ElementaryOperations` | Cumulative charges for expression-node visits; face-row/support work; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged scalar Cartesian passes and child-row rational-width preflight scans; child-row inspections during scalar passes; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
 | `IntegerBits` | Supplied, retained, and prospective exact probability-mass numerator/denominator widths and conservative intermediate bounds. It is not a limit on scalar outcome width; scalar outcomes are independently checked in FDN's bounded `ExactRational` domain. Conservative preflight widths can reject before an exact intermediate is formed. |
 | `EstimatedMemoryBytes` | Estimates of simultaneously live engine-owned storage: node-distribution slots, retained child PMFs, pool support and convolution candidates, PMF rows, rational/BigInt payloads, and known arithmetic scratch. It is based on vector capacities and conservative payload allowances, not measured process memory. |
 

@@ -21,6 +21,12 @@ use super::{
     checked_add, checked_mul, checked_sub,
 };
 
+struct DistributionSlot {
+    distribution: Option<FinitePmf<ExactRational>>,
+    /// Retained PMF storage, cached when the PMF builder completes.
+    retained_memory: u64,
+}
+
 /// Analyze a validated FDN scalar expression as an exact finite PMF.
 ///
 /// `expression_limits` revalidates the canonical AST, its structure, pool
@@ -47,12 +53,6 @@ use super::{
 /// The function consumes no RNG state. It validates before starting one shared
 /// probability tracker that covers node work, universal leaf convolution,
 /// retained child distributions, operator composition, and final PMF building.
-struct DistributionSlot {
-    distribution: Option<FinitePmf<ExactRational>>,
-    /// Retained PMF storage, cached when the PMF builder completes.
-    retained_memory: u64,
-}
-
 pub fn finite_expression(
     expression: &Expression,
     expression_limits: ExpressionLimits,
@@ -380,6 +380,12 @@ fn single_success(
     )
 }
 
+fn single_failure(
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
+    FinitePmf::try_new_generated_with_tracker(|_| Ok(None), ExactProbability::one(), tracker)
+}
+
 #[derive(Clone, Copy)]
 enum ScalarOperation {
     Unary(UnaryOperator),
@@ -397,6 +403,13 @@ fn compose(
         return Err(ProbabilityError::AnalysisInvariant {
             description: "validated scalar operation has invalid child count",
         });
+    }
+    // A child with no successful rows makes every scalar combination fail.
+    // The children have all been analyzed already, and their retained memory
+    // remains charged; do not scan a potentially large sibling support to
+    // discover a Cartesian product that is empty.
+    if children.iter().any(|child| child.rows().len() == 0) {
+        return single_failure(tracker);
     }
     preflight_combinations(children, tracker)?;
 
@@ -443,18 +456,50 @@ fn preflight_combinations(
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<u64, ProbabilityError> {
     let mut count = 1_usize;
+    let mut rows_to_inspect = 0_usize;
+    for child in children {
+        let child_rows = child.rows().len();
+        count = count
+            .checked_mul(child_rows)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "counting scalar FDN combinations",
+            })?;
+        rows_to_inspect = rows_to_inspect.checked_add(child_rows).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "counting scalar FDN child rows to preflight",
+            },
+        )?;
+    }
+    tracker.check_intermediate_states(count)?;
+    let count_u64 = u64::try_from(count).map_err(|_| ProbabilityError::ArithmeticOverflow {
+        operation: "converting scalar FDN combination count",
+    })?;
+    tracker.charge_operations(count_u64.checked_mul(2).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "precharging scalar FDN combination passes",
+        },
+    )?)?;
+    let rows_to_inspect =
+        u64::try_from(rows_to_inspect).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting scalar FDN child row scan count",
+        })?;
+    // Charge the complete rational-width preflight scan before inspecting any
+    // row. Checkpoints then make cancellation/deadlines observable before each
+    // individual row access.
+    tracker.charge_operations(rows_to_inspect)?;
+
     let mut numerator_bits = 0_u64;
     let mut denominator_bits = 0_u64;
     for child in children {
-        count =
-            count
-                .checked_mul(child.rows().len())
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "counting scalar FDN combinations",
-                })?;
         let mut maximum_numerator = 0_u64;
         let mut maximum_denominator = 0_u64;
-        for (_, mass) in child.rows() {
+        for index in 0..child.rows().len() {
+            tracker.checkpoint()?;
+            let (_, mass) = child
+                .row_at(index)
+                .ok_or(ProbabilityError::AnalysisInvariant {
+                    description: "scalar FDN preflight row index escaped its child PMF",
+                })?;
             let (n, d) = tracker.check_rational(mass)?;
             maximum_numerator = maximum_numerator.max(n);
             maximum_denominator = maximum_denominator.max(d);
@@ -470,32 +515,21 @@ fn preflight_combinations(
             },
         )?;
     }
-    tracker.check_intermediate_states(count)?;
-    let count_u64 = u64::try_from(count).map_err(|_| ProbabilityError::ArithmeticOverflow {
-        operation: "converting scalar FDN combination count",
-    })?;
-    tracker.charge_operations(count_u64.checked_mul(2).ok_or(
+
+    tracker.check_bits(numerator_bits)?;
+    tracker.check_bits(denominator_bits)?;
+    let mass = rational_storage_estimate(numerator_bits, denominator_bits)?;
+    let mass_bytes = mass
+        .checked_mul(count_u64)
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "estimating scalar FDN combination masses",
+        })?;
+    let rows = vector_storage_estimate::<(ExactRational, ExactProbability)>(count)?;
+    tracker.preflight_working_memory(rows.checked_add(mass_bytes).ok_or(
         ProbabilityError::ArithmeticOverflow {
-            operation: "precharging scalar FDN combination passes",
+            operation: "estimating scalar FDN candidate rows",
         },
     )?)?;
-
-    if count != 0 {
-        tracker.check_bits(numerator_bits)?;
-        tracker.check_bits(denominator_bits)?;
-        let mass = rational_storage_estimate(numerator_bits, denominator_bits)?;
-        let mass_bytes =
-            mass.checked_mul(count_u64)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "estimating scalar FDN combination masses",
-                })?;
-        let rows = vector_storage_estimate::<(ExactRational, ExactProbability)>(count)?;
-        tracker.preflight_working_memory(rows.checked_add(mass_bytes).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "estimating scalar FDN candidate rows",
-            },
-        )?)?;
-    }
     Ok(count_u64)
 }
 
@@ -516,7 +550,16 @@ fn visit_combinations(
         tracker.checkpoint()?;
         return visitor(values, mass, tracker);
     }
-    for (value, row_mass) in children[position].rows() {
+    let row_count = children[position].rows().len();
+    for index in 0..row_count {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        let (value, row_mass) =
+            children[position]
+                .row_at(index)
+                .ok_or(ProbabilityError::AnalysisInvariant {
+                    description: "scalar FDN visitor row index escaped its child PMF",
+                })?;
         let next_mass = checked_mul(mass, row_mass, tracker)?;
         values[position] = *value;
         visit_combinations(children, position + 1, values, &next_mass, tracker, visitor)?;
@@ -590,6 +633,8 @@ impl<'a> CombinationRows<'a> {
             let mut values = [ExactRational::ZERO; 3];
             let mut mass = ExactProbability::one();
             for position in 0..self.child_count {
+                tracker.checkpoint()?;
+                tracker.charge_operations(1)?;
                 let (value, row_mass) = self.children[position]
                     .row_at(self.indices[position])
                     .ok_or(ProbabilityError::AnalysisInvariant {
