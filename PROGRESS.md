@@ -385,6 +385,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2B guide/fixture worker `23d4cef2-c49b-4ff` (OpenAI `gpt-6-luna`, Max confirmed) completed `067076d`, integrated at `7a69b49`. Only the guide and bounds fixture changed; the unsupported suffix is now bounded explosion after a supported prefix, retaining within-pool and across-pool coverage. Worker passed 6 bounds and 6 selection tests. Coordinator integrated focused rerun passed the bounds suite but exposed a second stale `KeepHighest` unsupported assertion in `probability_fdn_scalar.rs:642` (11 of 12 scalar tests passed); queue it with R1, preserving distinct unsupported/validation/budget cases. Independent source review remains pending; fmt/Clippy still open.
 
+- Independent P09-E2B reviewer `b4502fa2-3354-4be` (OpenAI `gpt-6-luna`, Max confirmed) on `5547fc9` passed all 6 selection tests with no-default mixed and `std` mixed. Reproduced empty-histogram uncharged work (1 vs 1,000 `KeepHighest(0)` modifiers both 19 ops/28 checkpoints and accepted at op cap 19), plus an ordered-state false bit-budget rejection (ordinary singleton slot weights nonetheless produce attempted width 65, cap 16; default output failure mass 107/256). No further result-semantic defect reported. R1 worker `1d65aeb4-2a57-467` dispatched at `46e624d` to fix both, related allocation/length-dependent accounting, obsolete scalar unsupported fixture, public Rustdoc, fmt and strict Clippy. P09-E2B remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
