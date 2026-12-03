@@ -110,7 +110,11 @@ fn parsed_expression_roundtrips_with_a_stable_versioned_flat_schema() {
     assert_eq!(json["fdn_version"], 1);
     assert!(json["entries"].is_array());
     assert!(json["entries"][0].get("node").is_some());
-    assert!(json["entries"][0]["node"]["kind"].get("dice_pool").is_some());
+    assert!(
+        json["entries"][0]["node"]["kind"]
+            .get("dice_pool")
+            .is_some()
+    );
     assert!(json["entries"].as_array().unwrap().iter().all(|entry| {
         entry.get("custom_face").is_none() || entry["custom_face"]["value"].is_string()
     }));
@@ -191,7 +195,13 @@ fn explosion_options_are_required_nullable_and_round_trip_without_changing_bound
         .iter()
         .find(|entry| entry.get("modifier").is_some())
         .unwrap();
-    assert_eq!(modifier_entry["modifier"]["modifier"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        modifier_entry["modifier"]["modifier"]
+            .as_object()
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(modifier_entry["modifier"]["modifier"]["explode"]["condition"].is_null());
     assert!(modifier_entry["modifier"]["modifier"]["explode"]["max_extra_rolls"].is_null());
     let decoded: Expression = serde_json::from_value(unbounded_wire.clone()).unwrap();
@@ -361,8 +371,7 @@ fn unsupported_versions_bad_ids_references_and_auxiliary_order_are_rejected() {
         .iter_mut()
         .find(|entry| entry["node"]["kind"].get("binary").is_some())
         .unwrap();
-    binary["node"]["kind"]["binary"]["right"] =
-        binary["node"]["kind"]["binary"]["left"].clone();
+    binary["node"]["kind"]["binary"]["right"] = binary["node"]["kind"]["binary"]["left"].clone();
     assert!(serde_json::from_value::<Expression>(multiple_use).is_err());
 
     let mut bad_order = serde_json::to_value(broad_programmatic_expression()).unwrap();
