@@ -373,6 +373,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2A isolated worker `4d362453-fe21-45f` dispatched from clean `afa5377` for finite face bounds and terminal success/failure counting. Selection, rerolls, bounded explosions, and analytical infinite FDN linkage remain separate; no Phase 9 or release acceptance yet.
 
+- P09-E2A worker `4d362453-fe21-45f` reached its turn limit after saving `25a2381` (OpenAI `gpt-6-luna`, Max confirmed). Integrated at `545cf02` for verification only; four scoped files and no protected changes. Bounds transform physical slots before aggregation; terminal counts use weighted Bernoulli convolution. Coordinator passed locked/offline workspace and package-isolated probability-only/mixed/default-plus-probability/full tests, strict workspace and probability-only/mixed/full Clippy, bare-WASM probability-only/mixed compile, strict mixed Rustdoc, fmt/diff and integrity (`/tmp/fourfaam-p09e2a.fngFTl`); 6 bounds and 12 scalar tests. Independent reviewer `38b88c9f-b347-45e` dispatched at `545cf02`, including review of the deterministic count allocation path. P09-E2A remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
