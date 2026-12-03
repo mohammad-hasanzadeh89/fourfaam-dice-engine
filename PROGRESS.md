@@ -237,6 +237,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P08-C completion/repair 1 `184a147` (actual OpenAI `gpt-6-luna`, Max confirmed) integrated the four fixture/doc files at `e0f037f874e4b1f8b1adae2b5203bdeadaaf3403`. Coordinator passed fmt, diff, locked offline workspace tests/strict Clippy, release bare WASM, updated Node golden smoke, and strict NodeNext TypeScript 5.9.3 (`/tmp/fourfaam-p08c-r1.RCLsYR`). Actual Firefox loopback failed at `js/browser-smoke.html:62`: the fixture compares objects by `JSON.stringify` insertion order, expecting numerator then denominator, but the valid trace rational has denominator then numerator (verified on the same WASM in Node; value is exactly 43/3). Independent review `1444753b-cd47-41d` is underway on `e0f037f`, detached checkout verified. Batch the confirmed browser assertion defect and any substantive reviewer findings into the remaining targeted repair; no Phase 8 acceptance or browser parity claim.
 
+- Independent reviewer `1444753b-cd47-41d` (actual OpenAI `gpt-6-luna`, Max confirmed) encountered a provider connection timeout before returning a report. Retried independent verification as `37d45af5-66fa-445`, pinned Luna 6 Max, isolated checkout at `ed8a6e6` (only a progress-record delta from candidate `e0f037f`); instructed to review the `e0f037f` candidate. This is a review transport retry, not an implementation repair. Confirmed Firefox assertion defect remains queued for repair 2.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
