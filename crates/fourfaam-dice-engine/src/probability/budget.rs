@@ -49,6 +49,10 @@ impl<'a> ProbabilityTracker<'a> {
         self.usage
     }
 
+    pub(crate) const fn live_memory_floor(&self) -> u64 {
+        self.live_memory_floor
+    }
+
     pub(crate) fn checkpoint(&mut self) -> Result<(), ProbabilityError> {
         if let (Some(limit), Some(start)) = (self.limits.max_elapsed, self.start_tick_ns) {
             let now = self.control.read_clock()?;
@@ -174,6 +178,27 @@ impl<'a> ProbabilityTracker<'a> {
         self.live_memory_floor = bytes;
         self.live_memory_estimate = self.live_memory_estimate.max(bytes);
         self.usage.peak_estimated_memory_bytes = self.usage.peak_estimated_memory_bytes.max(bytes);
+        Ok(())
+    }
+
+    /// Replace the operation's retained external-memory floor at a phase
+    /// boundary. Unlike `set_live_memory_floor`, this permits consumed child
+    /// PMFs to leave the live set; the peak remains monotone. Callers must
+    /// only use it after temporary builder buffers and consumed inputs have
+    /// actually been dropped.
+    pub(crate) fn replace_live_memory_floor(
+        &mut self,
+        bytes: u64,
+    ) -> Result<(), ProbabilityError> {
+        check_cap(
+            ProbabilityResource::EstimatedMemoryBytes,
+            self.limits.max_estimated_memory_bytes,
+            bytes,
+        )?;
+        self.live_memory_floor = bytes;
+        self.live_memory_estimate = bytes;
+        self.usage.peak_estimated_memory_bytes =
+            self.usage.peak_estimated_memory_bytes.max(bytes);
         Ok(())
     }
 

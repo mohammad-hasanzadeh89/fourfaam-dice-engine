@@ -140,6 +140,80 @@ pub fn numeric_faces(
     )
 }
 
+/// Shared exact integer-sum leaf seam for finite FDN scalar analysis.
+///
+/// The result uses `Some(sum)` for a successful checked `i128` pool sum and a
+/// `None` row for the exact mass of histories whose left-to-right checked pool
+/// sum overflows. The enclosing FDN solver converts that row to explicit PMF
+/// failure mass. This helper takes the caller's tracker and never resets its
+/// operation, cancellation, deadline, or live-memory accounting.
+pub(crate) fn uniform_integer_sum(
+    count: u64,
+    faces: impl IntoIterator<Item = i128>,
+    face_count: usize,
+    known_distinct_count: Option<usize>,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<Option<i128>>, ProbabilityError> {
+    validate_count(count)?;
+    if face_count == 0 {
+        return Err(ProbabilityError::InvalidInput {
+            field: "faces",
+            reason: ProbabilityInvalidInput::MustNotBeEmpty,
+        });
+    }
+    let support = initial_support(
+        faces.into_iter().map(|value| (Some(value), 1_u64)),
+        face_count,
+        known_distinct_count,
+        tracker,
+    )?;
+    if support.is_empty() {
+        return Err(ProbabilityError::InvalidInput {
+            field: "faces",
+            reason: ProbabilityInvalidInput::MustNotBeEmpty,
+        });
+    }
+
+    if support.len() == 1 {
+        tracker.charge_operations(1)?;
+        let count = i128::from(count);
+        let mut deterministic = support;
+        deterministic[0].0 = deterministic[0]
+            .0
+            .and_then(|value| value.checked_mul(count));
+        return integer_support_to_pmf(deterministic, tracker);
+    }
+    if count == 1 {
+        return integer_support_to_pmf(support, tracker);
+    }
+
+    // Non-deterministic counts need at least one later layer per die. Charge
+    // before cloning or looping, matching the universal solver's early bound.
+    tracker.charge_operations(count - 1)?;
+    let current = clone_support(&support, support.capacity(), tracker)?;
+    let die = support;
+    let mut current = current;
+    let mut remaining = count - 1;
+    while remaining > 0 {
+        tracker.checkpoint()?;
+        current = convolve(
+            current,
+            &die,
+            die.capacity(),
+            |left, right| {
+                Ok(match (left, right) {
+                    (Some(left), Some(right)) => left.checked_add(right),
+                    _ => None,
+                })
+            },
+            tracker,
+        )?;
+        remaining -= 1;
+    }
+    drop(die);
+    integer_support_to_pmf(current, tracker)
+}
+
 /// Exact sum distribution for `count` independent draws from weighted `i64` faces.
 ///
 /// Equal numeric values in different slots have their integer weights added
@@ -734,6 +808,7 @@ fn integer_support_to_pmf<T: Ord>(
             operation: "publishing empty universal dice support",
         });
     }
+    let enclosing_floor = tracker.live_memory_floor();
     let support_memory = support_storage(&support, support.capacity())?;
     tracker.observe_live_memory(support_memory)?;
     let mut denominator = BigInt::zero();
@@ -755,12 +830,13 @@ fn integer_support_to_pmf<T: Ord>(
     }
     tracker.observe_live_memory(support_memory)?;
     let denominator_payload = bigint_payload_estimate(denominator.bits())?;
-    let denominator_floor = support_memory.checked_add(denominator_payload).ok_or(
-        ProbabilityError::ArithmeticOverflow {
+    let denominator_floor = enclosing_floor
+        .checked_add(support_memory)
+        .and_then(|bytes| bytes.checked_add(denominator_payload))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "estimating universal probability denominator storage",
-        },
-    )?;
-    tracker.set_live_memory_floor(denominator_floor)?;
+        })?;
+    tracker.replace_live_memory_floor(denominator_floor)?;
     let copies = denominator_payload
         .checked_mul(u64::try_from(support.len()).map_err(|_| {
             ProbabilityError::ArithmeticOverflow {
@@ -778,5 +854,11 @@ fn integer_support_to_pmf<T: Ord>(
             ExactProbability::new_raw(coefficient, denominator.clone()),
         )
     });
-    FinitePmf::try_new_with_tracker(rows, ExactProbability::zero(), tracker)
+    let result = FinitePmf::try_new_with_tracker(rows, ExactProbability::zero(), tracker);
+    // The returned PMF is accounted by its enclosing caller at the next
+    // operation boundary. Restore the caller's live floor now, including on an
+    // error, so nested universal support construction cannot erase or retain a
+    // stale leaf floor.
+    tracker.replace_live_memory_floor(enclosing_floor)?;
+    result
 }

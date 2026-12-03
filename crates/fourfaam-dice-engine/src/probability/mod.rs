@@ -10,6 +10,8 @@
 //! thread and their arbitrary latency cannot be bounded by the engine.
 
 mod budget;
+#[cfg(feature = "expressions")]
+mod fdn_finite;
 mod infinite;
 mod universal;
 
@@ -23,10 +25,15 @@ pub use num_bigint::BigInt;
 
 use self::budget::{ProbabilityTracker, rational_storage_estimate, vector_storage_estimate};
 
+#[cfg(feature = "expressions")]
+use crate::fdn::FdnError;
+
 pub use self::infinite::ExplodingStandardDie;
 pub use self::universal::{
     numeric_faces, standard_dice, weighted_face_positions, weighted_numeric_dice,
 };
+#[cfg(feature = "expressions")]
+pub use self::fdn_finite::finite_expression;
 
 /// Canonical arbitrary-precision exact fraction used for probability masses.
 ///
@@ -112,6 +119,14 @@ pub enum ProbabilityError {
         /// Collection the allocation was intended for.
         collection: &'static str,
     },
+    /// FDN expression validation rejected the supplied canonical AST.
+    #[cfg(feature = "expressions")]
+    Expression(FdnError),
+    /// A canonical validated input violated an internal analysis invariant.
+    AnalysisInvariant {
+        /// Failed invariant description.
+        description: &'static str,
+    },
 }
 
 impl core::fmt::Display for ProbabilityError {
@@ -142,6 +157,11 @@ impl core::fmt::Display for ProbabilityError {
             }
             Self::AllocationFailed { collection } => {
                 write!(formatter, "could not allocate probability {collection}")
+            }
+            #[cfg(feature = "expressions")]
+            Self::Expression(error) => write!(formatter, "invalid FDN probability expression: {error}"),
+            Self::AnalysisInvariant { description } => {
+                write!(formatter, "probability analysis invariant failed: {description}")
             }
         }
     }
@@ -331,6 +351,27 @@ impl<T: Ord> FinitePmf<T> {
     where
         I: IntoIterator<Item = (T, ExactProbability)>,
     {
+        let mut rows = rows.into_iter();
+        Self::try_new_generated_with_tracker(
+            move |_| Ok(rows.next()),
+            failure_mass,
+            tracker,
+        )
+    }
+
+    /// Build a PMF from a fallible, tracker-aware row generator without a
+    /// second caller-owned candidate buffer. `None` ends generation; generated
+    /// rows are retained and aggregated by the same budgeted constructor.
+    pub(super) fn try_new_generated_with_tracker<F>(
+        mut next_row: F,
+        failure_mass: ExactProbability,
+        tracker: &mut ProbabilityTracker<'_>,
+    ) -> Result<Self, ProbabilityError>
+    where
+        F: FnMut(
+            &mut ProbabilityTracker<'_>,
+        ) -> Result<Option<(T, ExactProbability)>, ProbabilityError>,
+    {
         tracker.checkpoint()?;
         let failure_mass = normalize_input_mass(failure_mass, "failure_mass", tracker)?;
         if failure_mass.is_negative() {
@@ -346,7 +387,7 @@ impl<T: Ord> FinitePmf<T> {
             rational_storage_estimate(failure_mass.numer().bits(), failure_mass.denom().bits())?;
         tracker.observe_live_memory(failure_memory)?;
 
-        for (outcome, mass) in rows {
+        while let Some((outcome, mass)) = next_row(tracker)? {
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
             let next_count =
@@ -530,6 +571,39 @@ impl<T: Ord> FinitePmf<T> {
     pub const fn usage(&self) -> ProbabilityUsage {
         self.usage
     }
+
+    /// Deterministic estimate for retained row vectors and exact mass payloads.
+    /// Outcome payloads are caller-owned by this generic type; scalar FDN
+    /// outcomes are inline `ExactRational` values and need no extra payload.
+    pub(super) fn estimated_storage_bytes(&self) -> Result<u64, ProbabilityError> {
+        let mut bytes = vector_storage_estimate::<(T, ExactProbability)>(self.rows.capacity())?;
+        let failure = rational_storage_estimate(
+            self.failure_mass.numer().bits(),
+            self.failure_mass.denom().bits(),
+        )?;
+        bytes = bytes
+            .checked_add(failure)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating retained finite PMF storage",
+            })?;
+        for (_, mass) in &self.rows {
+            bytes = bytes
+                .checked_add(rational_storage_estimate(
+                    mass.numer().bits(),
+                    mass.denom().bits(),
+                )?)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating retained finite PMF masses",
+                })?;
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn row_at(&self, index: usize) -> Option<(&T, &ExactProbability)> {
+        self.rows
+            .get(index)
+            .map(|(outcome, mass)| (outcome, mass))
+    }
 }
 
 /// Normalize untrusted public BigRational values before any ratio operation.
@@ -687,7 +761,7 @@ fn fallible_sort_by<T>(
 
 /// Add canonical finite rationals. Callers must validate and canonicalize
 /// externally supplied values before reaching this internal arithmetic path.
-fn checked_add(
+pub(crate) fn checked_add(
     left: &ExactProbability,
     right: &ExactProbability,
     tracker: &mut ProbabilityTracker<'_>,
@@ -773,7 +847,29 @@ fn checked_add(
     }
 }
 
-#[allow(dead_code)] // Reused by the next domain-specific probability solver slices.
+pub(crate) fn checked_sub(
+    left: &ExactProbability,
+    right: &ExactProbability,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<ExactProbability, ProbabilityError> {
+    tracker.checkpoint()?;
+    tracker.check_rational(left)?;
+    tracker.check_rational(right)?;
+    tracker.charge_operations(1)?;
+    let scratch = rational_storage_estimate(
+        left.numer().bits().max(right.numer().bits()),
+        left.denom().bits().max(right.denom().bits()),
+    )?
+    .checked_mul(2)
+    .ok_or(ProbabilityError::ArithmeticOverflow {
+        operation: "estimating rational subtraction scratch",
+    })?;
+    tracker.preflight_working_memory(scratch)?;
+    tracker.checkpoint()?;
+    let negated = -right.clone();
+    checked_add(left, &negated, tracker)
+}
+
 pub(crate) fn checked_mul(
     left: &ExactProbability,
     right: &ExactProbability,
