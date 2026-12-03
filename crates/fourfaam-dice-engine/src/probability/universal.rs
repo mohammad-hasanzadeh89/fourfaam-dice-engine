@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use num_traits::{One, Zero};
+use num_traits::{One, Signed, Zero};
 
 use crate::dice::{NumericFaces, WeightedFaces};
 
@@ -317,8 +317,211 @@ pub(crate) fn uniform_integer_count(
     integer_support_to_pmf(current, tracker)
 }
 
+/// Exact Bernoulli count with an arbitrary exact per-die success probability.
+/// This is used by finite FDN transforms whose physical weights need not fit a
+/// single `u64` denominator. The repeated trials are convolved as integer
+/// weights; no raw histories are enumerated.
+#[cfg(feature = "expressions")]
+pub(crate) fn uniform_integer_count_probability(
+    count: u64,
+    success_probability: &ExactProbability,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<u64>, ProbabilityError> {
+    validate_count(count)?;
+    tracker.check_rational(success_probability)?;
+    if success_probability.is_negative()
+        || success_probability.denom().is_negative()
+        || success_probability.numer() > success_probability.denom()
+    {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "FDN reroll success probability is outside [0, 1]",
+        });
+    }
+    if success_probability.is_zero() || success_probability.is_one() {
+        let outcome = if success_probability.is_zero() {
+            0
+        } else {
+            count
+        };
+        return FinitePmf::try_new_with_tracker(
+            [(outcome, ExactProbability::one())],
+            ExactProbability::zero(),
+            tracker,
+        );
+    }
+
+    let output_states = count
+        .checked_add(1)
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "counting reroll Bernoulli outcomes",
+        })?;
+    let output_states_usize =
+        usize::try_from(output_states).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting reroll Bernoulli outcomes to usize",
+        })?;
+    tracker.check_distribution_entries(output_states_usize)?;
+    tracker.check_intermediate_states(output_states_usize)?;
+    tracker.charge_operations(count - 1)?;
+
+    let numerator = success_probability.numer();
+    let denominator = success_probability.denom();
+    let subtraction_bits = denominator
+        .bits()
+        .max(numerator.bits())
+        .checked_add(1)
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "preflighting reroll Bernoulli complementary weight",
+        })?;
+    tracker.charge_operations(1)?;
+    tracker.preflight_working_memory(
+        bigint_payload_estimate(subtraction_bits)?
+            .checked_mul(2)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating reroll Bernoulli subtraction scratch",
+            })?,
+    )?;
+    let failure_weight = denominator - numerator;
+    tracker.check_bits(failure_weight.bits())?;
+
+    let requested = vector_storage_estimate::<(u64, BigInt)>(2)?
+        .checked_add(bigint_payload_estimate(failure_weight.bits())?)
+        .and_then(|bytes| bytes.checked_add(bigint_payload_estimate(numerator.bits()).ok()?))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "estimating reroll Bernoulli support storage",
+        })?;
+    tracker.preflight_working_memory(requested)?;
+    let mut support = Vec::new();
+    support
+        .try_reserve_exact(2)
+        .map_err(|_| ProbabilityError::AllocationFailed {
+            collection: "FDN reroll Bernoulli support",
+        })?;
+    support.push((0_u64, failure_weight));
+    support.push((1_u64, numerator.clone()));
+    let support_memory = support_storage(&support, support.capacity())?;
+    tracker.observe_live_memory(support_memory)?;
+
+    if count == 1 {
+        return integer_support_to_pmf(support, tracker);
+    }
+    let current = clone_support(&support, support.capacity(), tracker)?;
+    let die = support;
+    let mut current = current;
+    let mut remaining = count - 1;
+    while remaining > 0 {
+        tracker.checkpoint()?;
+        current = convolve(
+            current,
+            &die,
+            die.capacity(),
+            |left, right| {
+                left.checked_add(right)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "convolving reroll Bernoulli counts",
+                    })
+            },
+            tracker,
+        )?;
+        remaining -= 1;
+    }
+    drop(die);
+    integer_support_to_pmf(current, tracker)
+}
+
+/// Aggregate a transformed integer face distribution across independent dice.
+/// Each input coefficient is its exact physical weight under one common
+/// denominator; the denominator cancels during integer-weight convolution.
+/// Checked sum overflow is retained as the `None` outcome for conversion to
+/// explicit FDN failure mass by the caller.
+#[cfg(feature = "expressions")]
+pub(crate) fn uniform_integer_sum_weighted(
+    count: u64,
+    support: Vec<(i128, BigInt)>,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<Option<i128>>, ProbabilityError> {
+    validate_count(count)?;
+    if support.is_empty() {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "transformed FDN die has empty support",
+        });
+    }
+    tracker.check_intermediate_states(support.len())?;
+    tracker.check_distribution_entries(support.len())?;
+    tracker.charge_operations(u64::try_from(support.len()).map_err(|_| {
+        ProbabilityError::ArithmeticOverflow {
+            operation: "converting transformed FDN support size",
+        }
+    })?)?;
+    for (index, (_, weight)) in support.iter().enumerate() {
+        tracker.checkpoint()?;
+        if weight.is_zero() || weight.is_negative() {
+            return Err(ProbabilityError::AnalysisInvariant {
+                description: "transformed FDN face weight is not positive",
+            });
+        }
+        tracker.check_bits(weight.bits())?;
+        if index > 0 && support[index - 1].0 == support[index].0 {
+            return Err(ProbabilityError::AnalysisInvariant {
+                description: "transformed FDN face support is not aggregated",
+            });
+        }
+    }
+
+    let source_memory = support_storage(&support, support.capacity())?;
+    tracker.observe_live_memory(source_memory)?;
+    let requested = vector_storage_estimate::<(Option<i128>, BigInt)>(support.len())?;
+    tracker.preflight_working_memory(requested)?;
+    let mut mapped = Vec::new();
+    mapped
+        .try_reserve_exact(support.len())
+        .map_err(|_| ProbabilityError::AllocationFailed {
+            collection: "weighted FDN sum support",
+        })?;
+    for (value, weight) in support {
+        tracker.checkpoint()?;
+        mapped.push((Some(value), weight));
+    }
+    let support_memory = support_storage(&mapped, mapped.capacity())?;
+    tracker.observe_live_memory(support_memory)?;
+
+    if mapped.len() == 1 {
+        tracker.charge_operations(1)?;
+        mapped[0].0 = mapped[0]
+            .0
+            .and_then(|value| value.checked_mul(i128::from(count)));
+        return integer_support_to_pmf(mapped, tracker);
+    }
+    if count == 1 {
+        return integer_support_to_pmf(mapped, tracker);
+    }
+
+    tracker.charge_operations(count - 1)?;
+    let current = clone_support(&mapped, mapped.capacity(), tracker)?;
+    let die = mapped;
+    let mut current = current;
+    let mut remaining = count - 1;
+    while remaining > 0 {
+        tracker.checkpoint()?;
+        current = convolve(
+            current,
+            &die,
+            die.capacity(),
+            |left, right| {
+                Ok(match (left, right) {
+                    (Some(left), Some(right)) => left.checked_add(right),
+                    _ => None,
+                })
+            },
+            tracker,
+        )?;
+        remaining -= 1;
+    }
+    drop(die);
+    integer_support_to_pmf(current, tracker)
+}
+
 /// Exact sum distribution for `count` independent draws from weighted `i64` faces.
-///
+
 /// Equal numeric values in different slots have their integer weights added
 /// exactly. Zero count is invalid. The weighted face list is already validated
 /// and nonempty. This is mathematical analysis with no RNG or runtime roll

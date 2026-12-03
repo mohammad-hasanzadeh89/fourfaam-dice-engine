@@ -2,17 +2,19 @@
 
 `finite_expression` computes an exact finite probability mass function (PMF) for
 validated scalar FDN expressions with unmodified dice pools, per-face `mi`/`ma`
-bounds, keep/drop selection, and an optional terminal `cs`/`cf` count modifier.
-Rerolls and explosions remain unsupported. This is an ideal mathematical
-analysis, not a roll: it consumes no RNG, does not call the runtime evaluator,
-and does not model whether a runtime draw budget would allow a roll to finish.
-Results are exact or the call returns a structured error; there is no
-approximation, truncation, or Monte Carlo fallback.
+bounds, keep/drop selection, once-only and terminating recursive rerolls, and
+an optional terminal `cs`/`cf` count modifier. Rerolls are supported only in
+fixed-cardinality bound/count pools: reroll combined with selection or explosion
+returns a specific `Unsupported` error. Explosions remain unsupported. This is
+an ideal mathematical analysis, not a roll: it consumes no RNG, does not call
+the runtime evaluator, and does not model whether a runtime draw budget would
+allow a roll to finish. Results are exact or the call returns a structured
+error; there is no approximation, truncation, or Monte Carlo fallback.
 
-This slice extends the unmodified-pool, bounds/count, and scalar-expression
-base. Technical spec v3 §§16.3–16.4 and 16.8 define modifier semantics and the
-broader analysis target; finite keep/drop selection is now supported, while
-rerolls and explosions are not.
+This slice extends the unmodified-pool, bounds/count, scalar-expression, and
+keep/drop base. Technical spec v3 §§16.3–16.4 and 16.8 define modifier
+semantics and the broader analysis target; reroll/selection/explosion
+compositions and order-sensitive reroll sums still require later algorithms.
 
 ## Feature and public API
 
@@ -242,20 +244,38 @@ a supported bound/selection prefix never masks a later unsupported modifier,
 including when that later modifier occurs in another pool of the expression.
 No unsupported operator is silently ignored.
 
-Rerolls and bounded explosions are unsupported in this finite-PMF slice. A pool
-explosion with `max_extra_rolls: None` receives the more specific unsupported
-capability because unbounded explosions can have infinite support, which a
-complete finite PMF cannot represent. That form is rejected even if a trigger
-may be unreachable; the analyzer does not prove trigger unreachability to admit
-it. These limits are narrower than the broader §16.8 analysis target and do not
-claim support for all finite modifier compositions.
+Finite pools support unmodified dice, bounds, keep/drop selection, and
+terminal counts. The reroll slice supports once-only and recursively terminating
+rerolls only when the pool has no selection or explosion. A reroll/selection or
+reroll/explosion composition returns `Unsupported` with the specific capability
+`FDN reroll with selection or explosion`. A pool explosion with
+`max_extra_rolls: None` has its more specific unsupported capability because an
+unbounded explosion may have infinite support. No unsupported operator is
+silently ignored.
 
-Bounds-only pools use the shared checked integer-sum convolution. Face bounds
-transform physical face slots in written order; equal resulting values are
-aggregated with their physical multiplicities intact. A counted pool without
-selection derives the matching fraction from ordered physical slots (after all
-bounds), then convolves the compact weighted Bernoulli support. `cs` and `cf`
-both count slots matching their own `Condition`; only the modifier tag differs.
+Bounds and rerolls are applied to each physical die in written order. Equal
+numeric values are aggregated only after retaining their exact physical slot
+weights. A replacement always samples the pool's original face set, even when
+an earlier bound changed the initial value. Once-only reroll keeps that one
+replacement even if it still matches. Recursive reroll uses the exact
+conditional distribution of original physical slots that do not match; it does
+not truncate reroll histories or renormalize away runtime-domain failures. If a
+trigger is unreachable in the current per-die distribution, it performs no
+replacement. If it is reachable but no original face can terminate the
+recursive reroll, eager validation rejects it as proven nontermination.
+
+A terminal count derives the exact matching probability from the transformed
+single-die support and convolves a weighted Bernoulli distribution; `cs` and
+`cf` both count their own condition, rather than one being the complement of
+the other. Sums use a weighted single-die transform and convolution, not raw
+histories. Runtime reroll replacements are canonically moved to the end of the
+active pool, so the transformed values are not generally iid in creation
+order. The analyzer uses the aggregate sum path only when every possible
+checked prefix is proved safe, or all possible values have one sign (where
+failure is order-independent). Mixed-sign reroll sums that do not pass that
+proof return `Unsupported` with capability `order-sensitive FDN reroll sums`;
+they are never treated as iid in an unsafe order. Checked sum overflow on the
+supported paths remains explicit failure mass.
 
 Selection pools use one of two exact frontiers. When all checked pool-sum
 prefixes are proved safe regardless of draw order—or when the terminal
@@ -358,6 +378,8 @@ Run the targeted integration fixtures from the workspace root with the
 lockfile and cached dependencies:
 
 ```sh
+cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
+  --features probability,expressions --test probability_fdn_reroll
 cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
   --features probability,expressions --test probability_fdn_bounds
 cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
