@@ -301,6 +301,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G2 `537fac9` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `3be4ce28c9413892d8f06d26124266fa730bd9c0`. Four assigned JS/TS files only: `parseExpression`, `validateExpressionAst`, `rollExpressionAst`, native text unchanged, host byte/envelope limits, Node/TS fixtures. Coordinator locked offline release, Node syntax and actual smoke (wide-u64, duplicate ordered faces, exact AST/text/replay, negative/limit cases), strict NodeNext TS 5.9.3 and scoped diff passed (`/tmp/fourfaam-p08g2.Sjjugq`). G2 reviewer `272cd637-30f2-462` and browser/docs worker `1b3228a2-140c-413` dispatched on verified detached `3be4ce2`; G3 Rust-only work remains independent.
 
+- G3 Rust `81b215f` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `8aa81b0656852688b5571fc70be640280624e37b`. Two assigned wrapper Rust files only: `describe_expression_ast` and `expression_vocabulary` project native metadata with strict original-request decoding and structured response limits; no RNG. Coordinator passed locked offline workspace tests (23 wrapper), strict workspace Clippy, fmt and scoped diff, release bare WASM and existing Node regression suite (`/tmp/fourfaam-p08g3.deWdgA`); Node does not yet call the metadata routes. Independent reviewer `a070c7d8-e7d6-449` verified at detached `8aa81b0`.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
