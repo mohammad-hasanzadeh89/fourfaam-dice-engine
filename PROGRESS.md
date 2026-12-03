@@ -401,6 +401,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - R1 reached its turn limit; `dd26d12` is an incomplete source-only draft with unresolved helper signatures, incomplete metering/capacity changes, and no fixture fixes or green gates. It was inspected and not integrated. Last targeted repair split from clean `51b93d1` into disjoint isolated source (`81dffc21-2922-429`) and test (`b4dbb236-882e-417`) lanes. The test lane (`093dc0e`, OpenAI `gpt-6-luna`, Max confirmed) fixes eager `ProvenNonTermination`; the original seven focused tests pass and both independent cap regressions fail on the baseline as intended. Test-only changes integrated for verification, not acceptance.
 
+- R2 source `7c88e6a` (worker `81dffc21-2922-429`, OpenAI `gpt-6-luna`, Max confirmed) integrated with the test lane at candidate `1cc9afe3ce127605f47e9f84925f2c84bf132486`. Distinct-entry checks now follow aggregation initially and after transforms; modifier/support work is metered, reroll clone/candidate/remap capacity and overlap are reconciled, and the borrowed count probability stays in the live-memory floor until dropped. Coordinator gates passed: fmt/diff/protected-file checks, locked/offline workspace tests and strict Clippy, package-isolated probability-only and mixed tests/Clippy (9 reroll, 6 bounds, 12 scalar, 8 selection), default-plus-probability and full tests/Clippy, three bare WASM compile configurations, and strict mixed Rustdoc. Logs: `/tmp/fourfaam-p09e2c1-r2.EhUX4N`. Independent review `8d2b49fe-c64a-4d2` dispatched at the committed candidate; no slice acceptance yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
