@@ -10,6 +10,7 @@
 //! thread and their arbitrary latency cannot be bounded by the engine.
 
 mod budget;
+mod infinite;
 mod universal;
 
 use alloc::vec::Vec;
@@ -22,6 +23,7 @@ pub use num_bigint::BigInt;
 
 use self::budget::{ProbabilityTracker, rational_storage_estimate, vector_storage_estimate};
 
+pub use self::infinite::ExplodingStandardDie;
 pub use self::universal::{
     numeric_faces, standard_dice, weighted_face_positions, weighted_numeric_dice,
 };
