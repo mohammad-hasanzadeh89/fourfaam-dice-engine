@@ -58,10 +58,13 @@ assert.equal(oversized.error.code, 'request_too_large');
 // The public ESM API is independent of Node globals and runs the same artifact.
 const engine = await createFourFaamDiceEngine(bytes);
 assert.equal(engine.abiVersion, 1);
-assert.equal(
-  engine.roundExact({ numerator: 9_007_199_254_740_993n, denominator: 1n }),
-  9_007_199_254_740_993n,
+const exactRounding = engine.roundExact({ numerator: 9_007_199_254_740_993n, denominator: 1n });
+assert.equal(exactRounding, 9_007_199_254_740_993n);
+const tieRounding = engine.roundExact(
+  { numerator: -5n, denominator: 2n },
+  { mode: 'half_down', convention: 'directional' },
 );
+assert.equal(tieRounding, -3n);
 assert.equal(
   engine.roundExact(
     { numerator: 5n, denominator: 2n },
@@ -129,6 +132,118 @@ assert.deepEqual(first.usage, {
 const continuation = engine.rollDice(first.snapshot, 2n, 6n);
 assert.deepEqual(continuation.values, [2n, 6n]);
 assert.equal(continuation.snapshot.word_position, 12n);
+
+// P08-C FDN golden. The source also has a hand-checkable trace: first d6
+// samples [3,2,2,5], rerolls [2,6], then kh3 retains [3,5,6].
+const fdnSource = '4d6ro2kh3+1/3';
+const fdn = engine.rollExpression(initial, fdnSource);
+assert.deepEqual(fdn.value, { numerator: 43n, denominator: 3n });
+assert.deepEqual(fdn.trace.final_value, { numerator: '43', denominator: '3' });
+assert.equal(fdn.snapshot.word_position, 12n);
+assert.deepEqual(fdn.budget_usage, {
+  work_units: 171n,
+  logical_draws: 6n,
+  raw_rng_calls: 6n,
+});
+const fdnSamples = fdn.trace.entries
+  .filter((entry) => 'sample' in entry)
+  .map((entry) => entry.sample.sampled_value);
+assert.deepEqual(fdnSamples, ['3', '2', '2', '5', '2', '6']);
+assert.ok(fdn.trace.entries.some((entry) =>
+  'modifier' in entry && 'keep_highest' in entry.modifier.modifier,
+));
+
+// Continuation starts from the explicit result snapshot, not hidden instance state.
+const fdnContinuation = engine.rollExpression(fdn.snapshot, '2d6');
+assert.deepEqual(fdnContinuation.value, { numerator: 10n, denominator: 1n });
+assert.deepEqual(
+  fdnContinuation.trace.entries
+    .filter((entry) => 'sample' in entry)
+    .map((entry) => entry.sample.sampled_value),
+  ['4', '6'],
+);
+assert.equal(fdnContinuation.snapshot.word_position, 16n);
+
+// FDN's flat trace keeps every integer as a decimal string, including wide
+// standard-die bounds and sample values. The actual typed result remains bigint.
+function assertNoJsonNumbers(value) {
+  if (typeof value === 'number') assert.fail('lossless FDN trace contains a JSON Number');
+  if (Array.isArray(value)) {
+    value.forEach(assertNoJsonNumbers);
+  } else if (value !== null && typeof value === 'object') {
+    Object.values(value).forEach(assertNoJsonNumbers);
+  }
+}
+const maxU64 = '18446744073709551615';
+const wideTraceRoll = engine.rollExpression(initial, `d${maxU64}`);
+assertNoJsonNumbers(wideTraceRoll.trace);
+assert.equal(
+  wideTraceRoll.trace.entries.find((entry) => 'pool' in entry).pool.face_kind.standard.sides,
+  maxU64,
+);
+const wideSample = wideTraceRoll.trace.entries.find((entry) => 'sample' in entry).sample;
+assert.equal(wideSample.sampled_value, '7686257455104398656');
+assert.ok(BigInt(wideSample.sampled_value) > BigInt(Number.MAX_SAFE_INTEGER));
+assert.equal(wideTraceRoll.value.numerator, 7_686_257_455_104_398_656n);
+
+// Match the exact JSON-safe output summary checked by browser-smoke.html.
+const nodeOutput = {
+  ok: true,
+  abiVersion: engine.abiVersion,
+  exactRounding: exactRounding.toString(),
+  tieRounding: tieRounding.toString(),
+  diceValues: first.values.map(String),
+  diceTotal: first.total.toString(),
+  diceWordPosition: first.snapshot.word_position.toString(),
+  continuationValues: continuation.values.map(String),
+  continuationTotal: continuation.total.toString(),
+  continuationWordPosition: continuation.snapshot.word_position.toString(),
+  fdnValue: `${fdn.value.numerator}/${fdn.value.denominator}`,
+  fdnSamples,
+  fdnWordPosition: fdn.snapshot.word_position.toString(),
+  fdnContinuationSamples: fdnContinuation.trace.entries
+    .filter((entry) => 'sample' in entry)
+    .map((entry) => entry.sample.sampled_value),
+  fdnContinuationWordPosition: fdnContinuation.snapshot.word_position.toString(),
+  wideSides: wideTraceRoll.trace.entries.find((entry) => 'pool' in entry)
+    .pool.face_kind.standard.sides,
+  wideSampledValue: wideSample.sampled_value,
+};
+assert.deepEqual(nodeOutput, {
+  ok: true,
+  abiVersion: 1,
+  exactRounding: '9007199254740993',
+  tieRounding: '-3',
+  diceValues: ['3', '2', '2', '5'],
+  diceTotal: '12',
+  diceWordPosition: '8',
+  continuationValues: ['2', '6'],
+  continuationTotal: '8',
+  continuationWordPosition: '12',
+  fdnValue: '43/3',
+  fdnSamples: ['3', '2', '2', '5', '2', '6'],
+  fdnWordPosition: '12',
+  fdnContinuationSamples: ['4', '6'],
+  fdnContinuationWordPosition: '16',
+  wideSides: '18446744073709551615',
+  wideSampledValue: '7686257455104398656',
+});
+
+// A source diagnostic's half-open span is measured in UTF-8 bytes, not UTF-16
+// code units. A failed operation returns no snapshot; retrying the original
+// explicit state deterministically reproduces the golden result.
+assert.throws(
+  () => engine.rollExpression(initial, '1 + 💩'),
+  (error) => {
+    assert.ok(error instanceof FourFaamWasmError);
+    assert.equal(error.code, 'invalid_expression');
+    assert.deepEqual(error.span, { start_byte: 4, end_byte: 8 });
+    assert.ok(!error.message.includes('💩'));
+    return true;
+  },
+);
+assert.equal(initial.word_position, 0n);
+assert.deepEqual(engine.rollExpression(initial, fdnSource), fdn);
 
 // Identical raw seed and operation sequence use distinct numeric streams.
 const highStream = 0xfedcba9876543210n;
@@ -204,4 +319,4 @@ assert.equal(rawInvalidSnapshot.error.code, 'invalid_snapshot');
 // Stateless calls are replayable even after a failing request.
 const repeated = engine.rollDice(initial, 4n, 6n);
 assert.deepEqual(repeated.values, first.values);
-console.log('PASS bare WASM ABI v1, deterministic dice/snapshots, continuation, precision, limits');
+console.log('PASS bare WASM ABI v1, dice/FDN goldens, trace precision, continuation, failures, limits');

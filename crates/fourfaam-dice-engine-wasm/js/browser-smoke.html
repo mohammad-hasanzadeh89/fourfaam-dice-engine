@@ -15,6 +15,23 @@
       body: JSON.stringify(value),
     });
   };
+  const jsonText = (value) => JSON.stringify(
+    value,
+    (_key, item) => typeof item === 'bigint' ? item.toString() : item,
+  );
+  const equalJson = (actual, expected, label) => {
+    if (jsonText(actual) !== jsonText(expected)) {
+      throw new Error(`${label} mismatch: ${jsonText(actual)}`);
+    }
+  };
+  const assertTraceHasNoNumbers = (value) => {
+    if (typeof value === 'number') throw new Error('FDN trace contains a JSON Number');
+    if (Array.isArray(value)) {
+      value.forEach(assertTraceHasNoNumbers);
+    } else if (value !== null && typeof value === 'object') {
+      Object.values(value).forEach(assertTraceHasNoNumbers);
+    }
+  };
 
   try {
     const response = await fetch('/artifact.wasm');
@@ -28,7 +45,92 @@
     if (exact !== 9007199254740993n || tie !== -3n) {
       throw new Error(`unexpected exact results: ${exact}, ${tie}`);
     }
-    await report({ ok: true, abiVersion: engine.abiVersion, exact: exact.toString(), tie: tie.toString() });
+
+    const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
+    const initial = engine.createSnapshot(seed);
+    const dice = engine.rollDice(initial, 4n, 6n);
+    const continuation = engine.rollDice(dice.snapshot, 2n, 6n);
+    equalJson(dice.values.map(String), ['3', '2', '2', '5'], 'Phase 1 d6 vector');
+    equalJson(continuation.values.map(String), ['2', '6'], 'Phase 1 continuation');
+
+    const fdn = engine.rollExpression(initial, '4d6ro2kh3+1/3');
+    const fdnSamples = fdn.trace.entries
+      .filter((entry) => 'sample' in entry)
+      .map((entry) => entry.sample.sampled_value);
+    equalJson(fdnSamples, ['3', '2', '2', '5', '2', '6'], 'FDN ordered samples');
+    equalJson(fdn.value, { numerator: 43n, denominator: 3n }, 'FDN exact result');
+    equalJson(fdn.trace.final_value, { numerator: '43', denominator: '3' }, 'FDN trace result');
+    if (fdn.snapshot.word_position !== 12n || fdn.budget_usage.logical_draws !== 6n) {
+      throw new Error('FDN snapshot or draw count mismatch');
+    }
+    const fdnContinuation = engine.rollExpression(fdn.snapshot, '2d6');
+    equalJson(
+      fdnContinuation.trace.entries
+        .filter((entry) => 'sample' in entry)
+        .map((entry) => entry.sample.sampled_value),
+      ['4', '6'],
+      'FDN continuation',
+    );
+    if (fdnContinuation.snapshot.word_position !== 16n) {
+      throw new Error('FDN continuation snapshot mismatch');
+    }
+
+    // Exercise an integer beyond JavaScript's safe Number range in the trace.
+    const wide = engine.rollExpression(initial, 'd18446744073709551615');
+    assertTraceHasNoNumbers(wide.trace);
+    const pool = wide.trace.entries.find((entry) => 'pool' in entry).pool;
+    const wideSample = wide.trace.entries.find((entry) => 'sample' in entry).sample.sampled_value;
+    if (
+      pool.face_kind.standard.sides !== '18446744073709551615' ||
+      wideSample !== '7686257455104398656' ||
+      wide.value.numerator !== 7_686_257_455_104_398_656n
+    ) {
+      throw new Error('wide FDN values were not preserved as decimal strings/bigint');
+    }
+
+    // This summary has the same expected values as the Node smoke fixture.
+    const output = {
+      ok: true,
+      abiVersion: engine.abiVersion,
+      exactRounding: exact.toString(),
+      tieRounding: tie.toString(),
+      diceValues: dice.values.map(String),
+      diceTotal: dice.total.toString(),
+      diceWordPosition: dice.snapshot.word_position.toString(),
+      continuationValues: continuation.values.map(String),
+      continuationTotal: continuation.total.toString(),
+      continuationWordPosition: continuation.snapshot.word_position.toString(),
+      fdnValue: `${fdn.value.numerator}/${fdn.value.denominator}`,
+      fdnSamples,
+      fdnWordPosition: fdn.snapshot.word_position.toString(),
+      fdnContinuationSamples: fdnContinuation.trace.entries
+        .filter((entry) => 'sample' in entry)
+        .map((entry) => entry.sample.sampled_value),
+      fdnContinuationWordPosition: fdnContinuation.snapshot.word_position.toString(),
+      wideSides: pool.face_kind.standard.sides,
+      wideSampledValue: wideSample,
+    };
+    const expected = {
+      ok: true,
+      abiVersion: 1,
+      exactRounding: '9007199254740993',
+      tieRounding: '-3',
+      diceValues: ['3', '2', '2', '5'],
+      diceTotal: '12',
+      diceWordPosition: '8',
+      continuationValues: ['2', '6'],
+      continuationTotal: '8',
+      continuationWordPosition: '12',
+      fdnValue: '43/3',
+      fdnSamples: ['3', '2', '2', '5', '2', '6'],
+      fdnWordPosition: '12',
+      fdnContinuationSamples: ['4', '6'],
+      fdnContinuationWordPosition: '16',
+      wideSides: '18446744073709551615',
+      wideSampledValue: '7686257455104398656',
+    };
+    equalJson(output, expected, 'Node/browser deterministic output vector');
+    await report(output);
   } catch (error) {
     await report({ ok: false, error: String(error?.stack ?? error) });
   }
