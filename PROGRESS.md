@@ -225,6 +225,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Dispatched isolated P08-B `fa34f21c-e676-432`, pinned Luna 6 Max on `777b413`; detached worktree verified. Scope: deterministic ChaCha8 snapshot creation/import/continuation plus universal dice slice on the frozen transport, typed lossless JS values, bounded response, native/Node golden and strict TypeScript fixtures. No RNG stored globally, core wire changes, entropy, FDN, custom/weighted dice or publication. Subsequent endpoints will consume these state/precision boundaries.
 
+- P08-B initial worker reached its turn limit. Partial `79945b4` integrated at `4fec2f4` for repair, not acceptance. Integrated diff check and strict NodeNext fixture (cached TS 5.9.3) pass; wrapper test compilation fails on incomplete `ErrorBody`/`Response` conversion (`E0308`). Earlier worker test, release WASM, and Node successes predate that incomplete edit. The initial operation dispatch also collapses duplicate JSON fields via `Value`, bypassing strict top-level and nested snapshot validation. Assigned targeted repair 1 (`6de3d3b7-db62-483`, pinned Luna 6 Max, detached worktree verified) for compilation/Clippy and raw-byte typed decoding with duplicate-field regressions. Independent review and fresh candidate verification remain pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
