@@ -2441,6 +2441,9 @@ fn validate_pool_against_expression(
 
 #[cfg(test)]
 mod unit_tests {
+    use alloc::format;
+    use alloc::string::ToString;
+
     use super::{LimitedTraceSeed, MAX_SERDE_TRACE_UNITS, WireRational};
     use crate::exact::ExactRational;
     use serde::de::DeserializeSeed;

@@ -20,6 +20,7 @@ use super::definition::{
 use super::pure::{ProfileEvaluation, ProfileValue};
 use super::sampling::ProfileSampled;
 use crate::budget::BudgetUsage;
+use crate::exact::ExactRational;
 use crate::fdn::eval::serde_trace::snapshot_trace_units;
 use crate::fdn::{
     DieLineage, DieState, EvaluationTrace, PoolReduction, ScalarOperation, TraceUsage,
@@ -1547,6 +1548,11 @@ fn validate_sampled_parts(
     let mut raw_count = 0_usize;
     let mut retained_trace_units = 0_usize;
     for (values, trace) in raw_values.iter().zip(traces) {
+        let raw_sum = values.iter().try_fold(0_i128, |sum, value| {
+            sum.checked_add(*value)
+                .ok_or_else(|| invalid("sampled raw-value sum overflow"))
+        })?;
+        let expected_total = ExactRational::from_integer(raw_sum);
         raw_count = raw_count
             .checked_add(values.len())
             .ok_or_else(|| invalid("sampled raw-value count overflow"))?;
@@ -1608,15 +1614,27 @@ fn validate_sampled_parts(
                 ));
             }
         }
+        if node.value != expected_total
+            || pool.scalar_result != expected_total
+            || trace.final_value != expected_total
+        {
+            return Err(invalid(
+                "sampled raw-value sum disagrees with FDN pool, node, or final total",
+            ));
+        }
     }
-    if budget_usage.logical_draws < u64::try_from(raw_count).unwrap_or(u64::MAX) {
+    let expected_logical_draws = u64::try_from(raw_count)
+        .map_err(|_| invalid("sampled raw-value count is not representable"))?;
+    if budget_usage.logical_draws != expected_logical_draws {
         return Err(invalid(
-            "shared sampling draw counter does not cover retained raw values",
+            "shared logical draw counter differs from retained raw values",
         ));
     }
-    if trace_usage.entries < u64::try_from(retained_trace_units).unwrap_or(u64::MAX) {
+    let expected_trace_entries = u64::try_from(retained_trace_units)
+        .map_err(|_| invalid("sampled FDN trace unit count is not representable"))?;
+    if trace_usage.entries != expected_trace_entries {
         return Err(invalid(
-            "shared trace counter does not cover retained sample traces",
+            "shared trace counter differs from retained sample traces",
         ));
     }
     if units > MAX_SERDE_PROFILE_RESULT_UNITS {
