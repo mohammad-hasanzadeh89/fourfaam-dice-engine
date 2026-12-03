@@ -330,6 +330,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H2 reviewer `3aceb5cb-dff0-4ec` (actual OpenAI `gpt-6-luna`, Max confirmed) independently reproduced P2 in strict TS 5.9.3: `{add:…, negate:…}` is accepted by the declaration's plain union, but rejected by the existing runtime exactly-one-tag check. Scoped diff clean. Targeted repair 1 `4727f9f0-7284-479` verified detached on `e2ab0ad`, declaration and TS negative fixture only; browser/docs worker remains disjoint. H2 not yet closed.
 
+- H2 repair 1 `d12fc15` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `5814cb84d79c05ccd0623f0baab275db948ad041`. Only declaration/TS smoke changed: exclusive mapped union and expected errors for both inline and previously assigned double tags. Runtime still rejects extra `undefined` tags under permissive TS optional-property semantics. Coordinator TS 5.9.3 NodeNext strict in both optional-property modes, actual Node regressions and scoped diff passed (`/tmp/fourfaam-p08h2-r1.MzzNUd`). Independent closure reviewer `e54e3215-6e49-4b0` verified detached on integrated candidate.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
