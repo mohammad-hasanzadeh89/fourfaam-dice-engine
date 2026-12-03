@@ -391,6 +391,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2B-R2 worker reached its turn limit after saving `875abae` (OpenAI `gpt-6-luna`, Max confirmed). Integrated for verification at `a9af0b2`. Shared addition checks exact divisibility and scales only the smaller-denominator numerator, checks actual widths, and preserves conservative nondivisible preflight. The 16-bit selection case passes at failure mass 107/256; cap 8 rejects. Cap 9 remains conservatively rejected by the selection denominator's `16 × 16` 10-bit bound, documented. Coordinator fmt/diff, workspace and package probability-only/mixed/default-plus-probability/full locked/offline tests, strict workspace and probability-only/mixed/full Clippy, bare-WASM probability-only/mixed, strict mixed Rustdoc and integrity passed (`/tmp/fourfaam-p09e2b-r2.E9B7N4`); 8 selection, 6 bounds and 12 scalar tests. Reviewer `bae54812-f71d-487` dispatched at `a9af0b2`; acceptance pending. `task/09-probability.md` records upcoming reroll scope.
 
+- Independent P09-E2B reviewer `bae54812-f71d-487` (OpenAI `gpt-6-luna`, Max confirmed) on detached `a9af0b2` found no blocker. Both repair commits were present. The 26 focused mixed-feature tests, 2 probability-only divisible/nondivisible addition tests, and fmt passed. Inspected metered empty dispatch/ordered copy, actual multiplicity, and preflight/checkpointed exact scaling. Tests directly establish cap 16 succeeds with failure mass 107/256 and cap 8 rejects; cap 9 was verified on the prior coordinator run and not separately rerun by reviewer. P09-E2B closed at `a9af0b2`; see D029. Phase 9 remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
