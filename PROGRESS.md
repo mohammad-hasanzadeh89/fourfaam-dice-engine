@@ -431,7 +431,9 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - C3 R1 source `79835f7` (worker `193d4772-3c3e-47f`, OpenAI `gpt-6-luna`, Max confirmed) integrated at `f53524f7b4227ded0bdac4abbd65f184ec12dd1f`. It accounts for replacement positions and live integer stages before overlapping arithmetic/candidate allocations, meters selection scratch initialization, and corrects the guide; no dedicated early-memory-cap regression was added. Coordinator fmt/diff/protected-file checks, workspace tests and strict Clippy, no-default isolated probability-only and mixed tests/Clippy (16 reroll, 6 bounds, 12 scalar, 8 selection), default-plus-probability/full tests/Clippy, three bare WASM compile configurations and strict mixed Rustdoc all passed (`/tmp/fourfaam-p09e2c3-r1.1Sx1Gu`). Reviewer `2f869cd8-38fd-4df` dispatched for targeted closure.
 
-- Closed P09-E2C3 at verified candidate `f53524f`, D032. Reviewer `2f869cd8-38fd-4df` (OpenAI `gpt-6-luna`, Max confirmed) independently passed all 16 reroll and 8 selection tests, found no reportable defect, confirmed the guide update and inspected the overlapping-memory checks. No independent dedicated early-memory-cap probe. Phase 9 remains open; next slice is bounded explosions.
+- Closed P09-E2C3 at verified candidate `f53524f`, D032. Reviewer `2f869cd8-38fd-4df` (OpenAI `gpt-6-luna`, Max confirmed) independently passed all 16 reroll and 8 selection tests, found no reportable defect, confirmed the guide update and inspected the overlapping-memory checks. No independent dedicated early-memory-cap probe. Phase 9 remains open.
+
+- P09-E2D1 dispatched from committed `9d7fa39`: source worker `c50ae99a-91c0-4fd` owns one bounded explosion with bounds and optional terminal count, and test worker `8ff24080-f2be-4c7` owns independent physical-slot oracles and the stale scalar fixture. Worktrees are isolated and scopes disjoint. Reroll, selection and repeated explosion compositions remain for D2; unbounded FDN linkage remains later.
 
 ## Gate report template
 - Phase / starting and candidate commit:
