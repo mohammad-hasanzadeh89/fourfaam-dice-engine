@@ -375,6 +375,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2A worker `4d362453-fe21-45f` reached its turn limit after saving `25a2381` (OpenAI `gpt-6-luna`, Max confirmed). Integrated at `545cf02` for verification only; four scoped files and no protected changes. Bounds transform physical slots before aggregation; terminal counts use weighted Bernoulli convolution. Coordinator passed locked/offline workspace and package-isolated probability-only/mixed/default-plus-probability/full tests, strict workspace and probability-only/mixed/full Clippy, bare-WASM probability-only/mixed compile, strict mixed Rustdoc, fmt/diff and integrity (`/tmp/fourfaam-p09e2a.fngFTl`); 6 bounds and 12 scalar tests. Independent reviewer `38b88c9f-b347-45e` dispatched at `545cf02`, including review of the deterministic count allocation path. P09-E2A remains open.
 
+- Independent P09-E2A reviewer `38b88c9f-b347-45e` (OpenAI `gpt-6-luna`, Max confirmed) found no concrete behavioral defect by static inspection, but reached the turn limit before running requested tests. Noted a fixed-size one-row allocation before the deterministic count's PMF memory check; not an input-scaled allocation or a budget bypass. Independent focused runtime verification `3a5947b3-dfd7-4e4` dispatched from source-identical `4851e06`; P09-E2A remains open pending results. Clarified the next ordered selection slice in `task/09-probability.md`.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
