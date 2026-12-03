@@ -260,7 +260,11 @@ fn reject_pool_modifiers(expression: &Expression) -> Result<(), ProbabilityError
         };
         for (index, modifier) in pool.modifiers.iter().enumerate() {
             match modifier {
-                PoolModifier::FaceBound(_) => {}
+                PoolModifier::FaceBound(_)
+                | PoolModifier::KeepHighest(_)
+                | PoolModifier::KeepLowest(_)
+                | PoolModifier::DropHighest(_)
+                | PoolModifier::DropLowest(_) => {}
                 PoolModifier::CountSuccess(_) | PoolModifier::CountFailure(_)
                     if index + 1 == pool.modifiers.len() => {}
                 PoolModifier::Explode {
@@ -292,6 +296,22 @@ fn analyze_pool(
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
     if pool.modifiers.is_empty() {
         return analyze_unmodified_pool(pool, slots_memory, retained_pmf_memory, tracker);
+    }
+    if pool.modifiers.iter().any(|modifier| {
+        matches!(
+            modifier,
+            PoolModifier::KeepHighest(_)
+                | PoolModifier::KeepLowest(_)
+                | PoolModifier::DropHighest(_)
+                | PoolModifier::DropLowest(_)
+        )
+    }) {
+        return super::fdn_selection::analyze_pool(
+            pool,
+            slots_memory,
+            retained_pmf_memory,
+            tracker,
+        );
     }
     if let Some(condition) = pool.modifiers.iter().find_map(|modifier| match modifier {
         PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {

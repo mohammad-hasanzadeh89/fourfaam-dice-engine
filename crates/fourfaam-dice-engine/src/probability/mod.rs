@@ -12,6 +12,8 @@
 mod budget;
 #[cfg(feature = "expressions")]
 mod fdn_finite;
+#[cfg(feature = "expressions")]
+mod fdn_selection;
 mod infinite;
 mod universal;
 
