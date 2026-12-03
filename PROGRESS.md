@@ -435,6 +435,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2D1 dispatched from committed `9d7fa39`: source worker `c50ae99a-91c0-4fd` owns one bounded explosion with bounds and optional terminal count, and test worker `8ff24080-f2be-4c7` owns independent physical-slot oracles and the stale scalar fixture. Worktrees are isolated and scopes disjoint. Reroll, selection and repeated explosion compositions remain for D2; unbounded FDN linkage remains later.
 
+- D1 independent tests `85720c6` (worker `8ff24080-f2be-4c7`, OpenAI `gpt-6-luna`, Max confirmed) integrated for verification at `5831186`. The roots-first oracle verifies `38/81` checked-prefix failure mass and differs from chain-interleaving; fixtures cover raw maximum/duplicate slots, explicit all-trigger and zero-cap cases, pre/post bounds, and individual terminal counts. The scalar unsupported boundary now combines selection with a bounded explosion. Worker baseline: 12 scalar pass, 1 explosion budget/cancellation test passes, and 5 exact PMF tests fail as expected with the old `Unsupported`. Coordinator fmt, diff and strict no-default mixed test Clippy pass. Source work remains separate; no D1 closure.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
