@@ -365,6 +365,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E1-R1 worker reached its turn limit after saving `c707482` (OpenAI `gpt-6-luna`, Max confirmed). Integrated for verification at `45cb47f`; six allowed files only, protected files unchanged. Coordinator fmt/diff, locked/offline workspace and native probability-only/mixed/default-plus-probability/full tests, strict workspace and probability-only/mixed/full Clippy, bare-WASM mixed compile, strict mixed Rustdoc and integrity passed (`/tmp/fourfaam-p09e1-r1.tPBUX8`); 10 focused scalar tests. Coordinator inspection identified public `finite_expression` Rustdoc accidentally attached to private `DistributionSlot`; fix is pending. Independent closure reviewer `46f5fb0f-763a-428` dispatched on `45cb47f`; slice remains open.
 
+- Independent P09-E1-R1 reviewer `46f5fb0f-763a-428` (OpenAI `gpt-6-luna`, Max confirmed) reran locked/offline mixed tests and verified both original repairs. Zero-cap one-node allocation probe found no slot allocation (128-byte request rejected; 9 bytes of separate AST validation scratch), and cached retained-memory accounting eliminated the repeated scans. Reviewer found a remaining P2: scalar combination preflight scanned a 20,000-row sibling after the operation cap was reached even when the other child had no successful rows, with no scan checkpoint. R2 worker `308b474d-98fc-49e` dispatched from `8dbf6bd` to bypass empty products after eager child analysis, charge/checkpoint nonempty preflight, add regressions, and restore the public Rustdoc.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
