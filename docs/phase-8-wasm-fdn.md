@@ -175,9 +175,15 @@ FDN parsing/evaluation begins with the core `ExpressionLimits::default()` and
 | die sides | `u64::MAX` (core default) |
 
 Source length is counted in UTF-8 bytes before tokenization, not JavaScript
-string length. Formatting uses the core parser defaults too; FDN source parsing
-therefore observes the source/structure bounds. The transport byte cap is
-independent of these expression limits and can reject a serialized request
+string length. Before JSON serialization, both JavaScript FDN methods require a
+primitive string, check its UTF-16 code-unit length in constant time, then
+measure UTF-8 bytes only after that bounded check. Sources over 4,096 UTF-8
+bytes fail at the host with `FourFaamWasmError` code
+`resource_limit_exceeded` and no span because the parser did not run. The raw
+WASM/core source check is unchanged, and in-range parser errors retain their
+UTF-8 byte spans. Formatting uses the core parser defaults too; FDN source
+parsing therefore observes the source/structure bounds. The transport byte cap
+is independent of these expression limits and can reject a serialized request
 before parsing. `rollDice` separately permits at most 1,024 dice and full-u64
 sides as documented in the Phase 8-B note. The wrapper's response-byte cap
 still applies to its result.
