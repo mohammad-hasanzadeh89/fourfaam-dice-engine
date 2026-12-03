@@ -1,12 +1,13 @@
-# Phase 8 WASM transport foundation
+# Phase 8 WASM transport and verified host boundary
 
-This is the initial Phase 8 wrapper foundation, not the complete rolling API.
-The wrapper package is MIT, `publish = false`, version-synchronized through
-workspace metadata, and builds as both `cdylib` and `rlib`. It depends only on
-the existing core with `std` and `serde`, plus the already-locked Serde/JSON
-crates. The deterministic base has no JS imports, host entropy, global RNG,
-network access, or wrapper-side random state. No npm name or package metadata is
-reserved.
+The Phase 8 wrapper package is MIT, `publish = false`, version-synchronized
+through workspace metadata, and builds as both `cdylib` and `rlib`. Its
+`Cargo.toml` disables core defaults and enables exactly `std`, `serde`,
+`chacha8`, and `expressions`, alongside the locked Serde/JSON dependencies.
+The bare-WASM module has no JavaScript imports or native entropy; deterministic
+operations use explicit snapshots and retain no global RNG state. The separate
+JavaScript host-entropy helper is opt-in; see
+[Phase 8 host entropy](phase-8-wasm-entropy.md).
 
 ## Bare WASM ABI v1
 
@@ -96,14 +97,39 @@ integers through a JS number, mutate core wire contracts, or guess from a lossy
 parsed value. Phase 7 snapshot stream/position fields already use decimal
 strings and are passed through the existing core snapshot decoder/validator.
 
-## Verification boundary
+## Verified portability boundary
 
-`js/node-smoke.mjs` exercises the compiled bare-WASM module in Node, including
-no imports, ABI/version and buffer checks, structured malformed/oversize input
-errors, exact values above `2^53`, positive/negative ties, minimum magnitude,
-portable snapshot round-trip, independent dice golden/continuation vectors,
-stream separation, extreme sides, wide positions/totals/counters, and resource
-limits. `js/index.mjs` is host-neutral ESM for browser and Node, but the P08-B
-state API has not been exercised in a real browser runtime. See
-`docs/phase-8-wasm-dice-state.md` for the focused contract and current
-verification boundary.
+This matrix records observed test configurations only; it is not a general
+compatibility guarantee.
+
+| Environment | Evidence and boundary |
+|---|---|
+| Native Rust | Coordinator checks ran on Linux x86-64. No other native OS or architecture is established here. |
+| Bare WASM and JavaScript | The import-free `wasm32-unknown-unknown` artifact was exercised in Node.js 26.13.0 and actual Firefox 160.0.1. The Node fixture asserts the module has no imports, and the shared loader rejects imported functions. Endpoint fixtures cover deterministic numeric dice and explicit snapshot continuations, FDN text and native-AST rolling, generic profile evaluation/rolling, standard 4Faam6 resolution/rolling, read-only FDN metadata, and exact math. |
+| Optional host entropy | Firefox exercised the default `globalThis.crypto` provider; Node exercised an explicitly supplied `node:crypto.webcrypto` provider. Entropy acquisition is a JavaScript host helper, not a WASM import or part of deterministic rolling. No other browser, Node version, or host provider is established. |
+
+The wrapper's runtime evidence is for the fixed core feature set listed above.
+Core-only `cargo check` results for other `wasm32-unknown-unknown` feature
+combinations in project history are compile-only evidence; they do not describe
+additional wrapper configurations or wrapper runtime support. The core
+`entropy` feature is a native OS entropy capability, is not enabled by this
+wrapper, and is not supported by the bare-WASM target. It is distinct from the
+explicit host Web Crypto helper.
+
+Focused endpoint contracts and vectors: [dice and portable state](phase-8-wasm-dice-state.md), [FDN](phase-8-wasm-fdn.md), [native FDN AST](phase-8-wasm-ast.md), [generic profiles](phase-8-wasm-profile.md), [4Faam6](phase-8-wasm-fourfaam6.md), [FDN metadata](phase-8-wasm-metadata.md), [exact math](phase-8-wasm-math.md), and [host entropy](phase-8-wasm-entropy.md).
+
+From the repository root, the existing offline Node fixture can be run with the
+locked dependencies and WASM target already available:
+
+```sh
+cargo build --offline --locked --release -p fourfaam-dice-engine-wasm --target wasm32-unknown-unknown
+node crates/fourfaam-dice-engine-wasm/js/node-smoke.mjs target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm
+```
+
+The existing declaration fixture can be checked without a package-manager
+command using a TypeScript compiler already supplied by the user (5.9.3 was
+used for the recorded check):
+
+```sh
+tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext crates/fourfaam-dice-engine-wasm/js/type-smoke.mts
+```
