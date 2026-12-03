@@ -223,6 +223,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P08-A repair reviewer `9802a484-6c99-408` (isolated Luna 6 Max metadata confirmed) passed on `3e336b3`: 5/5 focused locked offline tests, release bare WASM and Node smoke. Confirmed exclusive borrow ends before returning pointer to stable allocation and `.d.mts` fixture matches ESM; coordinator's actual NodeNext and Firefox gates above stand. No blocking issue remained. D015 records the settled foundation; this closes P08-A, not Phase 8.
 
+- Dispatched isolated P08-B `fa34f21c-e676-432`, pinned Luna 6 Max on `777b413`; detached worktree verified. Scope: deterministic ChaCha8 snapshot creation/import/continuation plus universal dice slice on the frozen transport, typed lossless JS values, bounded response, native/Node golden and strict TypeScript fixtures. No RNG stored globally, core wire changes, entropy, FDN, custom/weighted dice or publication. Subsequent endpoints will consume these state/precision boundaries.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
