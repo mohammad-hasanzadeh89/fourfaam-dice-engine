@@ -392,16 +392,14 @@ fn analyze_pool(
             _ => {}
         }
     }
-    if has_explosion {
-        if !super::fdn_explosion::is_noop(pool, tracker)? {
-            return super::fdn_explosion::analyze_pool(
-                pool,
-                node,
-                slots_memory,
-                retained_pmf_memory,
-                tracker,
-            );
-        }
+    if has_explosion && !super::fdn_explosion::is_noop(pool, tracker)? {
+        return super::fdn_explosion::analyze_pool(
+            pool,
+            node,
+            slots_memory,
+            retained_pmf_memory,
+            tracker,
+        );
     }
     if has_reroll {
         return super::fdn_reroll::analyze_pool(
