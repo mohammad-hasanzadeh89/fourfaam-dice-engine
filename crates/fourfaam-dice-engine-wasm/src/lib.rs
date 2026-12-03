@@ -17,7 +17,7 @@ use fourfaam_dice_engine::rng::{ChaCha8Rng, RngSnapshot, Seed256};
 use fourfaam_dice_engine::{Budget, BudgetUsage, Error as DiceError, Limits, dice};
 use serde::de::Deserialize;
 use serde::{Deserialize as DeriveDeserialize, Serialize};
-use serde_json::Value;
+use serde_json::value::RawValue;
 
 /// The ABI and JSON envelope version implemented by this crate.
 pub const ABI_VERSION: u32 = 1;
@@ -32,6 +32,11 @@ pub const STATUS_BUSY: u32 = 1;
 
 const FALLBACK_RESPONSE: &[u8] =
     br#"{"abi_version":1,"ok":false,"error":{"code":"internal_error","message":"response encoding failed"}}"#;
+
+#[derive(Debug, DeriveDeserialize)]
+struct OperationRequest {
+    op: String,
+}
 
 #[derive(Debug, DeriveDeserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,18 +62,20 @@ struct CreateSnapshotRequest {
 
 #[derive(Debug, DeriveDeserialize)]
 #[serde(deny_unknown_fields)]
-struct ValidateSnapshotRequest {
+struct ValidateSnapshotRequest<'a> {
     abi_version: u32,
     op: String,
-    snapshot: Value,
+    #[serde(borrow)]
+    snapshot: &'a RawValue,
 }
 
 #[derive(Debug, DeriveDeserialize)]
 #[serde(deny_unknown_fields)]
-struct RollDiceRequest {
+struct RollDiceRequest<'a> {
     abi_version: u32,
     op: String,
-    snapshot: Value,
+    #[serde(borrow)]
+    snapshot: &'a RawValue,
     count: String,
     sides: String,
 }
@@ -235,7 +242,7 @@ fn parse_u64_decimal(value: &str) -> Option<u64> {
 }
 
 fn execute_json(input: &[u8]) -> Response {
-    let request: Value = match serde_json::from_slice(input) {
+    let request: OperationRequest = match serde_json::from_slice(input) {
         Ok(request) => request,
         Err(_) => {
             return Response::failure(
@@ -244,15 +251,12 @@ fn execute_json(input: &[u8]) -> Response {
             );
         }
     };
-    let Some(operation) = request.get("op").and_then(Value::as_str) else {
-        return Response::failure("invalid_request", "request must include a string op field");
-    };
 
-    match operation {
-        "round_exact" => execute_round_exact(request),
-        "create_snapshot" => execute_create_snapshot(request),
-        "validate_snapshot" => execute_validate_snapshot(request),
-        "roll_dice" => execute_roll_dice(request),
+    match request.op.as_str() {
+        "round_exact" => execute_round_exact(input),
+        "create_snapshot" => execute_create_snapshot(input),
+        "validate_snapshot" => execute_validate_snapshot(input),
+        "roll_dice" => execute_roll_dice(input),
         _ => Response::failure(
             "unknown_operation",
             "operation is not supported by ABI version 1",
@@ -260,8 +264,8 @@ fn execute_json(input: &[u8]) -> Response {
     }
 }
 
-fn decode_request<T: for<'de> DeriveDeserialize<'de>>(request: Value) -> Result<T, ErrorBody> {
-    serde_json::from_value(request).map_err(|_| ErrorBody {
+fn decode_request<'de, T: DeriveDeserialize<'de>>(request: &'de [u8]) -> Result<T, ErrorBody> {
+    serde_json::from_slice(request).map_err(|_| ErrorBody {
         code: "invalid_request",
         message: "request does not match its strict operation schema",
     })
@@ -278,8 +282,8 @@ fn check_abi_version(version: u32) -> Result<(), ErrorBody> {
     }
 }
 
-fn execute_round_exact(request: Value) -> Response {
-    let request: RoundExactRequest = match decode_request(request) {
+fn execute_round_exact(input: &[u8]) -> Response {
+    let request: RoundExactRequest = match decode_request(input) {
         Ok(request) => request,
         Err(error) => return Response::failure_body(error),
     };
@@ -287,7 +291,7 @@ fn execute_round_exact(request: Value) -> Response {
         return Response::failure("invalid_request", "op does not match the operation schema");
     }
     if let Err(error) = check_abi_version(request.abi_version) {
-        return error;
+        return Response::failure_body(error);
     }
 
     if !canonical_signed_decimal(&request.numerator)
@@ -362,16 +366,16 @@ fn execute_round_exact(request: Value) -> Response {
     }
 }
 
-fn execute_create_snapshot(request: Value) -> Response {
-    let request: CreateSnapshotRequest = match decode_request(request) {
+fn execute_create_snapshot(input: &[u8]) -> Response {
+    let request: CreateSnapshotRequest = match decode_request(input) {
         Ok(request) => request,
-        Err(error) => return error,
+        Err(error) => return Response::failure_body(error),
     };
     if request.op != "create_snapshot" {
         return Response::failure("invalid_request", "op does not match the operation schema");
     }
     if let Err(error) = check_abi_version(request.abi_version) {
-        return error;
+        return Response::failure_body(error);
     }
     let Some(stream) = parse_u64_decimal(&request.stream) else {
         return Response::failure(
@@ -383,34 +387,34 @@ fn execute_create_snapshot(request: Value) -> Response {
     snapshot_success(rng.snapshot())
 }
 
-fn execute_validate_snapshot(request: Value) -> Response {
-    let request: ValidateSnapshotRequest = match decode_request(request) {
+fn execute_validate_snapshot(input: &[u8]) -> Response {
+    let request: ValidateSnapshotRequest<'_> = match decode_request(input) {
         Ok(request) => request,
-        Err(error) => return error,
+        Err(error) => return Response::failure_body(error),
     };
     if request.op != "validate_snapshot" {
         return Response::failure("invalid_request", "op does not match the operation schema");
     }
     if let Err(error) = check_abi_version(request.abi_version) {
-        return error;
+        return Response::failure_body(error);
     }
     let snapshot = match decode_snapshot(request.snapshot) {
         Ok(snapshot) => snapshot,
-        Err(error) => return error,
+        Err(error) => return Response::failure_body(error),
     };
     snapshot_success(snapshot)
 }
 
-fn execute_roll_dice(request: Value) -> Response {
-    let request: RollDiceRequest = match decode_request(request) {
+fn execute_roll_dice(input: &[u8]) -> Response {
+    let request: RollDiceRequest<'_> = match decode_request(input) {
         Ok(request) => request,
-        Err(error) => return error,
+        Err(error) => return Response::failure_body(error),
     };
     if request.op != "roll_dice" {
         return Response::failure("invalid_request", "op does not match the operation schema");
     }
     if let Err(error) = check_abi_version(request.abi_version) {
-        return error;
+        return Response::failure_body(error);
     }
     let Some(count) = parse_u64_decimal(&request.count) else {
         return Response::failure(
@@ -426,7 +430,7 @@ fn execute_roll_dice(request: Value) -> Response {
     };
     let snapshot = match decode_snapshot(request.snapshot) {
         Ok(snapshot) => snapshot,
-        Err(error) => return error,
+        Err(error) => return Response::failure_body(error),
     };
     let mut rng = match ChaCha8Rng::restore(&snapshot) {
         Ok(rng) => rng,
@@ -455,12 +459,10 @@ fn execute_roll_dice(request: Value) -> Response {
     }
 }
 
-fn decode_snapshot(value: Value) -> Result<RngSnapshot, Response> {
-    serde_json::from_value(value).map_err(|_| {
-        Response::failure(
-            "invalid_snapshot",
-            "RNG snapshot schema or contract is invalid",
-        )
+fn decode_snapshot(value: &RawValue) -> Result<RngSnapshot, ErrorBody> {
+    serde_json::from_str(value.get()).map_err(|_| ErrorBody {
+        code: "invalid_snapshot",
+        message: "RNG snapshot schema or contract is invalid",
     })
 }
 
@@ -663,7 +665,11 @@ mod tests {
 
     fn response(input: Value) -> Value {
         let request = serde_json::to_vec(&input).unwrap();
-        let response = execute_json(&request);
+        response_raw(&request)
+    }
+
+    fn response_raw(input: &[u8]) -> Value {
+        let response = execute_json(input);
         match response {
             Response::RoundSuccess(success) => serde_json::to_value(success).unwrap(),
             Response::SnapshotSuccess(success) => serde_json::to_value(success).unwrap(),
@@ -747,6 +753,19 @@ mod tests {
         ] {
             assert_eq!(response(invalid)["ok"], false);
         }
+    }
+
+    #[test]
+    fn raw_duplicate_request_and_snapshot_fields_are_rejected() {
+        let duplicate_rounding_field = br#"{"abi_version":1,"op":"round_exact","numerator":"1","numerator":"5","denominator":"2","mode":"HalfUp","convention":"Magnitude","minimum_magnitude":null}"#;
+        let rounding = response_raw(duplicate_rounding_field);
+        assert_eq!(rounding["ok"], false);
+        assert_eq!(rounding["error"]["code"], "invalid_request");
+
+        let duplicate_nested_snapshot_field = br#"{"abi_version":1,"op":"validate_snapshot","snapshot":{"schema_version":1,"rng_version":1,"rng_version":1,"sampling_version":1,"seed":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31],"stream":"0","word_position":"0"}}"#;
+        let snapshot = response_raw(duplicate_nested_snapshot_field);
+        assert_eq!(snapshot["ok"], false);
+        assert_eq!(snapshot["error"]["code"], "invalid_snapshot");
     }
 
     #[test]
