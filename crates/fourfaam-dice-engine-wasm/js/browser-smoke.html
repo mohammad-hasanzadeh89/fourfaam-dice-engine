@@ -119,6 +119,33 @@
       throw new Error('FDN continuation snapshot mismatch');
     }
 
+    // The native Phase 7 AST stays opaque text across the JS boundary. Rolling
+    // from the same seeded snapshot must match every text result field.
+    const fdnAstJson = engine.parseExpression('4d6ro2kh3+1/3');
+    engine.validateExpressionAst(fdnAstJson);
+    const fdnAstRoll = engine.rollExpressionAst(initial, fdnAstJson);
+    equalJson(fdnAstRoll, fdn, 'FDN text/AST full semantic parity');
+    const fdnAstContinuation = engine.rollExpressionAst(
+      fdnAstRoll.snapshot,
+      engine.parseExpression('2d6'),
+    );
+    equalJson(fdnAstContinuation, fdnContinuation, 'FDN text/AST continuation parity');
+    const astFailureSnapshotBefore = JSON.stringify(toPortableSnapshot(initial));
+    let astInvalidCode;
+    try {
+      engine.rollExpressionAst(initial, '{}');
+    } catch (error) {
+      if (!(error instanceof FourFaamWasmError) || error.code !== 'invalid_expression') throw error;
+      if (Object.hasOwn(error, 'snapshot')) throw new Error('failed AST call returned state');
+      astInvalidCode = error.code;
+    }
+    if (astInvalidCode !== 'invalid_expression') {
+      throw new Error('invalid AST did not report invalid_expression');
+    }
+    if (JSON.stringify(toPortableSnapshot(initial)) !== astFailureSnapshotBefore) {
+      throw new Error('failed AST call mutated its caller-owned input snapshot');
+    }
+
     // This native Phase 7 JSON text is intentionally passed through unchanged:
     // parsing and re-stringifying in JS could lose wide JSON integers.
     const nativeProfileJson = `{
@@ -233,13 +260,33 @@
       throw new Error('profile calls mutated their caller-owned input snapshot');
     }
 
-    // Exercise an integer beyond JavaScript's safe Number range in the trace.
-    const wide = engine.rollExpression(initial, 'd18446744073709551615');
+    // Exercise an integer beyond JavaScript's safe Number range in the trace,
+    // using direct native-schema JSON text with its full-u64 token unchanged.
+    const maxU64 = '18446744073709551615';
+    const wide = engine.rollExpression(initial, `d${maxU64}`);
     assertTraceHasNoNumbers(wide.trace);
     const pool = wide.trace.entries.find((entry) => 'pool' in entry).pool;
     const wideSample = wide.trace.entries.find((entry) => 'sample' in entry).sample.sampled_value;
+    const wideAstJson = `{
+      "schema_version": 1,
+      "fdn_version": 1,
+      "root": 0,
+      "entries": [{"node": {"id": 0, "kind": {"dice_pool": {
+        "count": 1,
+        "faces": {"standard": {"sides": ${maxU64}}}
+      }}}}]
+    }`;
+    if (!wideAstJson.includes(`"sides": ${maxU64}`) || wideAstJson.includes(`"sides": "${maxU64}"`)) {
+      throw new Error('native AST did not retain sides as an exact JSON integer token');
+    }
+    engine.validateExpressionAst(wideAstJson);
+    const wideAst = engine.rollExpressionAst(initial, wideAstJson);
+    equalJson(wideAst, wide, 'full-u64 native AST parity');
+    assertTraceHasNoNumbers(wideAst.trace);
+    const wideAstPool = wideAst.trace.entries.find((entry) => 'pool' in entry).pool;
     if (
-      pool.face_kind.standard.sides !== '18446744073709551615' ||
+      pool.face_kind.standard.sides !== maxU64 ||
+      wideAstPool.face_kind.standard.sides !== maxU64 ||
       wideSample !== '7686257455104398656' ||
       wide.value.numerator !== 7_686_257_455_104_398_656n
     ) {
@@ -346,6 +393,15 @@
         .filter((entry) => 'sample' in entry)
         .map((entry) => entry.sample.sampled_value),
       fdnContinuationWordPosition: fdnContinuation.snapshot.word_position.toString(),
+      ast: {
+        semanticParity: true,
+        continuationSamples: fdnAstContinuation.trace.entries
+          .filter((entry) => 'sample' in entry)
+          .map((entry) => entry.sample.sampled_value),
+        continuationWordPosition: fdnAstContinuation.snapshot.word_position.toString(),
+        invalidCode: astInvalidCode,
+        wideSides: wideAstPool.face_kind.standard.sides,
+      },
       profileSampleCounts: profileRoll.sampling.raw_values.map((values) => values.length),
       profileSampleTotals: profileRoll.sampling.raw_values.map((values) =>
         values.reduce((total, value) => total + value, 0n).toString()),
@@ -384,6 +440,13 @@
       fdnWordPosition: '12',
       fdnContinuationSamples: ['4', '6'],
       fdnContinuationWordPosition: '16',
+      ast: {
+        semanticParity: true,
+        continuationSamples: ['4', '6'],
+        continuationWordPosition: '16',
+        invalidCode: 'invalid_expression',
+        wideSides: '18446744073709551615',
+      },
       profileSampleCounts: [2, 1],
       profileSampleTotals: ['5', '2'],
       profileDerivedTotal: '5',
