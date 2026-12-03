@@ -280,6 +280,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 - P08-F3 `3c218eb` (actual OpenAI `gpt-6-luna`, Max confirmed) integrated as `6f5e088fc4a26e39199cefb149108a13c4fdd3c2`: browser fixture and `docs/phase-8-wasm-profile.md` only. Coordinator actual Firefox loopback passed with ordered sample totals `5,2`, position `6` then `12`, manual parity and replay, and `invalid_inputs` negative case (`/tmp/fourfaam-p08f3.rRfLA9/report.json`); scoped diff clean.
 - P08-F2 reviewer `e8018811-cf2c-4a6` (actual OpenAI `gpt-6-luna`, Max confirmed) passed Node syntax and diff and reproduced one P2 on `468284b`: a malformed same-ABI module's profile sampling counters can exceed caps or disagree with the batch and still decode. Canonical Rust does not emit that payload. Targeted repair 1 dispatched to `8f5304b6-1f59-4b6` at detached `6f5e088` (verified), scoped to profile sampling response validation and Node regression. P08-F remains open.
 
+- Repair 1 `e8f6217` (actual OpenAI `gpt-6-luna`, Max confirmed) integrated as `82ed5f3e7b1b942d95f0c7b2f615849c4a63bf95`: counts match retained raw values and flat trace entries and obey the web caps; raw provider-call count stays independent. Coordinator passed locked offline release bare WASM, Node syntax and actual smoke (including malformed ABI cases), strict NodeNext TypeScript, actual Firefox and scoped diff (`/tmp/fourfaam-p08f2-r1.MxD5Np`). Detached independent closure reviewer `72c9c9c6-359e-400` verified on `82ed5f3`.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
