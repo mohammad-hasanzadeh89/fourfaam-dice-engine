@@ -15,6 +15,8 @@ mod fdn_finite;
 #[cfg(feature = "expressions")]
 mod fdn_reroll;
 #[cfg(feature = "expressions")]
+mod fdn_reroll_ordered;
+#[cfg(feature = "expressions")]
 mod fdn_selection;
 mod infinite;
 mod universal;
@@ -721,6 +723,70 @@ fn fallible_sort_by<T>(
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
             if compare(&values[root], &values[larger]) != Ordering::Less {
+                break;
+            }
+            values.swap(root, larger);
+            root = larger;
+        }
+        Ok(())
+    }
+
+    let len = values.len();
+    for start in (0..len / 2).rev() {
+        sift_down(values, start, len, &mut compare, tracker)?;
+    }
+    for end in (1..len).rev() {
+        values.swap(0, end);
+        sift_down(values, 0, end, &mut compare, tracker)?;
+    }
+    Ok(())
+}
+
+/// Allocation-free heapsort whose comparisons can perform additional
+/// fallible, tracker-aware work on each compared pair.
+///
+/// This variant is used when comparing a pair itself requires a budgeted scan,
+/// such as lexicographic comparison of ordered die states.
+#[cfg(feature = "expressions")]
+pub(super) fn fallible_sort_by_checked<T>(
+    values: &mut [T],
+    mut compare: impl FnMut(&T, &T, &mut ProbabilityTracker<'_>) -> Result<Ordering, ProbabilityError>,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    fn sift_down<T>(
+        values: &mut [T],
+        mut root: usize,
+        end: usize,
+        compare: &mut impl FnMut(
+            &T,
+            &T,
+            &mut ProbabilityTracker<'_>,
+        ) -> Result<Ordering, ProbabilityError>,
+        tracker: &mut ProbabilityTracker<'_>,
+    ) -> Result<(), ProbabilityError> {
+        while root < end / 2 {
+            let left = root
+                .checked_mul(2)
+                .and_then(|index| index.checked_add(1))
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "indexing checked probability sort",
+                })?;
+            let right = left
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "indexing checked probability sort",
+                })?;
+            let mut larger = left;
+            if right < end {
+                tracker.checkpoint()?;
+                tracker.charge_operations(1)?;
+                if compare(&values[left], &values[right], tracker)? == Ordering::Less {
+                    larger = right;
+                }
+            }
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
+            if compare(&values[root], &values[larger], tracker)? != Ordering::Less {
                 break;
             }
             values.swap(root, larger);
