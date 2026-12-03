@@ -1,8 +1,9 @@
-//! Exact finite scalar FDN analysis over the canonical, unmodified pool leaves.
+//! Exact finite scalar FDN analysis over canonical pools with unmodified leaves,
+//! face bounds, and terminal success/failure counting.
 //!
-//! This slice deliberately rejects all pool modifiers. Scalar operators use
-//! the same checked value helpers as runtime evaluation, and each expression
-//! node retains its actual failure mass rather than renormalizing successes.
+//! Scalar operators use the same checked value helpers as runtime evaluation,
+//! and each expression node retains its actual failure mass rather than
+//! renormalizing successes.
 
 use alloc::vec::Vec;
 use num_traits::{One, Zero};
@@ -10,12 +11,12 @@ use num_traits::{One, Zero};
 use crate::exact::{ExactRational, RoundingConfig};
 use crate::fdn::eval::FunctionValueError;
 use crate::fdn::{
-    BinaryOperator, DicePool, Expression, ExpressionLimits, Function, NodeId, PoolFaces,
-    PoolModifier, ScalarNode, UnaryOperator,
+    BinaryOperator, Condition, DicePool, Expression, ExpressionLimits, FaceBound, Function, NodeId,
+    PoolFaces, PoolModifier, ScalarNode, UnaryOperator,
 };
 
 use super::budget::{ProbabilityTracker, rational_storage_estimate, vector_storage_estimate};
-use super::universal::uniform_integer_sum;
+use super::universal::{uniform_integer_count, uniform_integer_sum, uniform_integer_sum_mapped};
 use super::{
     ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError, ProbabilityLimits,
     checked_add, checked_mul, checked_sub,
@@ -42,12 +43,12 @@ struct DistributionSlot {
 /// roll to finish.
 ///
 /// Finite unmodified standard, percentile, Fate, and custom numeric pools are
-/// supported, together with all scalar FDN arithmetic and fixed functions.
-/// Any pool modifier returns a structured `Unsupported` error in this slice;
-/// in particular unbounded explosions are rejected because a finite PMF cannot
-/// represent their infinite support. Checked pool-sum or scalar-operator
-/// runtime failures are retained as explicit `failure_mass`, without
-/// renormalization. Invalid ASTs, unsupported mechanics, and probability
+/// supported, together with per-face `mi`/`ma` bounds, terminal success/failure
+/// counts, scalar arithmetic, and fixed functions. Other pool modifiers return
+/// a structured `Unsupported` error; unbounded explosions have a specific error
+/// because a finite PMF cannot represent their infinite support. Checked pool
+/// sum or scalar-operator runtime failures remain explicit `failure_mass`,
+/// without renormalization. Invalid ASTs, unsupported mechanics, and probability
 /// resource failures remain distinct errors.
 ///
 /// The function consumes no RNG state. It validates before starting one shared
@@ -97,7 +98,7 @@ pub fn finite_expression(
                     0,
                 ),
                 ScalarNode::DicePool(pool) => (
-                    analyze_unmodified_pool(pool, slots_memory, retained_pmf_memory, &mut tracker)?,
+                    analyze_pool(pool, slots_memory, retained_pmf_memory, &mut tracker)?,
                     0,
                 ),
                 ScalarNode::Unary { operator, operand } => {
@@ -250,32 +251,288 @@ pub fn finite_expression(
 }
 
 /// Keep validation failures, modifier analysis limits, and probability budgets
-/// separate: modifiers are recognized after complete AST validation.
+/// separate: the complete AST is validated before supported modifier shapes are
+/// recognized here.
 fn reject_pool_modifiers(expression: &Expression) -> Result<(), ProbabilityError> {
     for node in expression.nodes() {
         let ScalarNode::DicePool(pool) = node else {
             continue;
         };
-        if let Some(modifier) = pool.modifiers.first() {
-            if matches!(
-                modifier,
+        for (index, modifier) in pool.modifiers.iter().enumerate() {
+            match modifier {
+                PoolModifier::FaceBound(_) => {}
+                PoolModifier::CountSuccess(_) | PoolModifier::CountFailure(_)
+                    if index + 1 == pool.modifiers.len() => {}
                 PoolModifier::Explode {
                     max_extra_rolls: None,
                     ..
+                } => {
+                    return Err(ProbabilityError::Unsupported {
+                        capability: "unbounded exploding FDN pools",
+                        reason: "a finite PMF cannot represent infinite support",
+                    });
                 }
-            ) {
-                return Err(ProbabilityError::Unsupported {
-                    capability: "unbounded exploding FDN pools",
-                    reason: "a finite PMF cannot represent infinite support",
-                });
+                _ => {
+                    return Err(ProbabilityError::Unsupported {
+                        capability: "finite FDN pool modifiers",
+                        reason: "this modifier composition is not implemented in this slice",
+                    });
+                }
             }
-            return Err(ProbabilityError::Unsupported {
-                capability: "finite FDN pool modifiers",
-                reason: "modifier probability analysis is not implemented in this slice",
-            });
         }
     }
     Ok(())
+}
+
+fn analyze_pool(
+    pool: &DicePool,
+    slots_memory: u64,
+    retained_pmf_memory: u64,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
+    if pool.modifiers.is_empty() {
+        return analyze_unmodified_pool(pool, slots_memory, retained_pmf_memory, tracker);
+    }
+    if let Some(condition) = pool.modifiers.iter().find_map(|modifier| match modifier {
+        PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {
+            Some(*condition)
+        }
+        _ => None,
+    }) {
+        return analyze_counted_pool(pool, condition, slots_memory, retained_pmf_memory, tracker);
+    }
+    analyze_bounded_pool_sum(pool, slots_memory, retained_pmf_memory, tracker)
+}
+
+fn analyze_bounded_pool_sum(
+    pool: &DicePool,
+    slots_memory: u64,
+    retained_pmf_memory: u64,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
+    let (face_count, face_count_usize) = physical_face_count(&pool.faces)?;
+    let bound_count = pool
+        .modifiers
+        .iter()
+        .filter(|modifier| matches!(modifier, PoolModifier::FaceBound(_)))
+        .count();
+    let bound_work = u64::try_from(bound_count)
+        .ok()
+        .and_then(|bounds| bounds.checked_mul(face_count))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "precharging FDN face-bound transforms",
+        })?;
+    tracker.charge_operations(bound_work)?;
+    let transform = |value, tracker: &mut ProbabilityTracker<'_>| {
+        apply_face_bounds(value, &pool.modifiers, tracker)
+    };
+    let support = match &pool.faces {
+        PoolFaces::Standard { sides } => uniform_integer_sum_mapped(
+            pool.count,
+            (1..=*sides).map(i128::from),
+            face_count_usize,
+            None,
+            tracker,
+            transform,
+        )?,
+        PoolFaces::Percentile => uniform_integer_sum_mapped(
+            pool.count,
+            1_i128..=100_i128,
+            face_count_usize,
+            None,
+            tracker,
+            transform,
+        )?,
+        PoolFaces::Fate => uniform_integer_sum_mapped(
+            pool.count,
+            [-1_i128, 0, 1],
+            face_count_usize,
+            None,
+            tracker,
+            transform,
+        )?,
+        PoolFaces::Custom(values) => uniform_integer_sum_mapped(
+            pool.count,
+            values.iter().copied(),
+            face_count_usize,
+            None,
+            tracker,
+            transform,
+        )?,
+    };
+    integer_pool_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
+}
+
+fn analyze_counted_pool(
+    pool: &DicePool,
+    condition: Condition,
+    slots_memory: u64,
+    retained_pmf_memory: u64,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
+    let (physical_slots, face_count) = physical_face_count(&pool.faces)?;
+    let matching_slots = match &pool.faces {
+        PoolFaces::Standard { sides } => count_matching_slots(
+            (1..=*sides).map(i128::from),
+            face_count,
+            &pool.modifiers,
+            condition,
+            tracker,
+        )?,
+        PoolFaces::Percentile => count_matching_slots(
+            1_i128..=100_i128,
+            face_count,
+            &pool.modifiers,
+            condition,
+            tracker,
+        )?,
+        PoolFaces::Fate => count_matching_slots(
+            [-1_i128, 0, 1],
+            face_count,
+            &pool.modifiers,
+            condition,
+            tracker,
+        )?,
+        PoolFaces::Custom(values) => count_matching_slots(
+            values.iter().copied(),
+            face_count,
+            &pool.modifiers,
+            condition,
+            tracker,
+        )?,
+    };
+    let support = uniform_integer_count(pool.count, matching_slots, physical_slots, tracker)?;
+    integer_count_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
+}
+
+fn physical_face_count(faces: &PoolFaces) -> Result<(u64, usize), ProbabilityError> {
+    let count = faces
+        .face_count()
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "converting FDN physical face count to u64",
+        })?;
+    let count_usize = usize::try_from(count).map_err(|_| ProbabilityError::ArithmeticOverflow {
+        operation: "converting FDN physical face count to usize",
+    })?;
+    Ok((count, count_usize))
+}
+
+fn count_matching_slots(
+    faces: impl IntoIterator<Item = i128>,
+    face_count: usize,
+    modifiers: &[PoolModifier],
+    condition: Condition,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<u64, ProbabilityError> {
+    tracker.check_intermediate_states(face_count)?;
+    let physical_slots =
+        u64::try_from(face_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting FDN physical slots to u64",
+        })?;
+    let work_per_slot = modifiers
+        .iter()
+        .filter(|modifier| matches!(modifier, PoolModifier::FaceBound(_)))
+        .count()
+        .checked_add(1)
+        .and_then(|count| u64::try_from(count).ok())
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "counting FDN condition scan work",
+        })?;
+    tracker.charge_operations(physical_slots.checked_mul(work_per_slot).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "precharging FDN condition scan",
+        },
+    )?)?;
+
+    let mut matching = 0_u64;
+    for sampled in faces {
+        tracker.checkpoint()?;
+        let value = apply_face_bounds(sampled, modifiers, tracker)?;
+        tracker.checkpoint()?;
+        if condition.comparison.matches(value, condition.value) {
+            matching = matching
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting matching FDN physical slots",
+                })?;
+        }
+    }
+    Ok(matching)
+}
+
+fn apply_face_bounds(
+    mut value: i128,
+    modifiers: &[PoolModifier],
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<i128, ProbabilityError> {
+    for modifier in modifiers {
+        match modifier {
+            PoolModifier::FaceBound(bound) => {
+                tracker.checkpoint()?;
+                value = match bound {
+                    FaceBound::Minimum(minimum) => value.max(*minimum),
+                    FaceBound::Maximum(maximum) => value.min(*maximum),
+                };
+            }
+            PoolModifier::CountSuccess(_) | PoolModifier::CountFailure(_) => {}
+            _ => {
+                return Err(ProbabilityError::AnalysisInvariant {
+                    description: "unsupported modifier reached the FDN face-bound analyzer",
+                });
+            }
+        }
+    }
+    Ok(value)
+}
+
+fn integer_count_support_to_scalar(
+    support: FinitePmf<u64>,
+    slots_memory: u64,
+    retained_pmf_memory: u64,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
+    let support_memory = tracker.last_pmf_retained_memory()?;
+    let live_bytes = slots_memory
+        .checked_add(retained_pmf_memory)
+        .and_then(|bytes| bytes.checked_add(support_memory))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "including FDN count support memory",
+        })?;
+    tracker.replace_live_memory_floor(live_bytes)?;
+    let mut generator = CountValueRows {
+        support: &support,
+        next_index: 0,
+    };
+    let result = FinitePmf::try_new_generated_with_tracker(
+        move |_| generator.next_row(),
+        support.failure_mass().clone(),
+        tracker,
+    )?;
+    drop(support);
+    Ok(result)
+}
+
+struct CountValueRows<'a> {
+    support: &'a FinitePmf<u64>,
+    next_index: usize,
+}
+
+impl CountValueRows<'_> {
+    fn next_row(&mut self) -> Result<Option<(ExactRational, ExactProbability)>, ProbabilityError> {
+        let Some((count, mass)) = self.support.row_at(self.next_index) else {
+            return Ok(None);
+        };
+        self.next_index =
+            self.next_index
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "advancing FDN count support rows",
+                })?;
+        Ok(Some((
+            ExactRational::from_integer(i128::from(*count)),
+            mass.clone(),
+        )))
+    }
 }
 
 fn analyze_unmodified_pool(
@@ -311,6 +568,15 @@ fn analyze_unmodified_pool(
         )?,
     };
 
+    integer_pool_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
+}
+
+fn integer_pool_support_to_scalar(
+    support: FinitePmf<Option<i128>>,
+    slots_memory: u64,
+    retained_pmf_memory: u64,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
     // The integer support PMF remains live while successful i128 outcomes are
     // converted to the shared ExactRational scalar domain. Include both child
     // rows and this source PMF in the enclosing operation's memory floor.

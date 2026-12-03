@@ -155,6 +155,28 @@ pub(crate) fn uniform_integer_sum(
     known_distinct_count: Option<usize>,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<FinitePmf<Option<i128>>, ProbabilityError> {
+    uniform_integer_sum_mapped(
+        count,
+        faces,
+        face_count,
+        known_distinct_count,
+        tracker,
+        |value, _| Ok(value),
+    )
+}
+
+/// Shared checked integer-sum leaf with a tracked per-physical-slot transform.
+/// The transform runs before equal values aggregate, so different physical face
+/// slots that become equal retain their full combined weight.
+#[cfg(feature = "expressions")]
+pub(crate) fn uniform_integer_sum_mapped(
+    count: u64,
+    faces: impl IntoIterator<Item = i128>,
+    face_count: usize,
+    known_distinct_count: Option<usize>,
+    tracker: &mut ProbabilityTracker<'_>,
+    mut transform: impl FnMut(i128, &mut ProbabilityTracker<'_>) -> Result<i128, ProbabilityError>,
+) -> Result<FinitePmf<Option<i128>>, ProbabilityError> {
     validate_count(count)?;
     if face_count == 0 {
         return Err(ProbabilityError::InvalidInput {
@@ -162,11 +184,12 @@ pub(crate) fn uniform_integer_sum(
             reason: ProbabilityInvalidInput::MustNotBeEmpty,
         });
     }
-    let support = initial_support(
+    let support = initial_support_mapped(
         faces.into_iter().map(|value| (Some(value), 1_u64)),
         face_count,
         known_distinct_count,
         tracker,
+        |value, tracker| value.map(|value| transform(value, tracker)).transpose(),
     )?;
     if support.is_empty() {
         return Err(ProbabilityError::InvalidInput {
@@ -206,6 +229,85 @@ pub(crate) fn uniform_integer_sum(
                     (Some(left), Some(right)) => left.checked_add(right),
                     _ => None,
                 })
+            },
+            tracker,
+        )?;
+        remaining -= 1;
+    }
+    drop(die);
+    integer_support_to_pmf(current, tracker)
+}
+
+/// Exact weighted Bernoulli sum for an FDN count reducer. `matching_slots` is
+/// the number of matching physical slots among `physical_slots`; repeated
+/// custom faces are already represented by their separate physical slots.
+#[cfg(feature = "expressions")]
+pub(crate) fn uniform_integer_count(
+    count: u64,
+    matching_slots: u64,
+    physical_slots: u64,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<u64>, ProbabilityError> {
+    validate_count(count)?;
+    if physical_slots == 0 || matching_slots > physical_slots {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "FDN count slot weights are outside the physical face domain",
+        });
+    }
+    if matching_slots == 0 || matching_slots == physical_slots {
+        tracker.charge_operations(1)?;
+        let value = if matching_slots == 0 { 0 } else { count };
+        return integer_support_to_pmf(alloc::vec![(value, BigInt::one())], tracker);
+    }
+
+    let output_states = count
+        .checked_add(1)
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "counting reachable FDN count outcomes",
+        })?;
+    let output_states_usize =
+        usize::try_from(output_states).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting FDN count outcomes to usize",
+        })?;
+    tracker.check_distribution_entries(output_states_usize)?;
+    tracker.check_intermediate_states(output_states_usize)?;
+
+    let nonmatching_slots =
+        physical_slots
+            .checked_sub(matching_slots)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "computing nonmatching FDN physical slots",
+            })?;
+    let support = initial_support(
+        [(0_u64, nonmatching_slots), (1_u64, matching_slots)]
+            .into_iter()
+            .filter(|(_, weight)| *weight > 0),
+        2,
+        Some(2),
+        tracker,
+    )?;
+    if count == 1 {
+        return integer_support_to_pmf(support, tracker);
+    }
+
+    // Each convolution combines the compact 0/1 weighted Bernoulli support
+    // with an aggregated count frontier; no sequence of raw draws is visited.
+    tracker.charge_operations(count - 1)?;
+    let current = clone_support(&support, support.capacity(), tracker)?;
+    let die = support;
+    let mut current = current;
+    let mut remaining = count - 1;
+    while remaining > 0 {
+        tracker.checkpoint()?;
+        current = convolve(
+            current,
+            &die,
+            die.capacity(),
+            |left, right| {
+                left.checked_add(right)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "convolving FDN count outcomes",
+                    })
             },
             tracker,
         )?;
@@ -428,6 +530,28 @@ where
     T: Copy + Ord,
     I: IntoIterator<Item = (T, u64)>,
 {
+    initial_support_mapped(
+        faces,
+        input_count,
+        known_distinct_count,
+        tracker,
+        |outcome, _| Ok(outcome),
+    )
+}
+
+fn initial_support_mapped<T, U, I, F>(
+    faces: I,
+    input_count: usize,
+    known_distinct_count: Option<usize>,
+    tracker: &mut ProbabilityTracker<'_>,
+    mut transform: F,
+) -> Result<Vec<(U, BigInt)>, ProbabilityError>
+where
+    T: Copy,
+    U: Copy + Ord,
+    I: IntoIterator<Item = (T, u64)>,
+    F: FnMut(T, &mut ProbabilityTracker<'_>) -> Result<U, ProbabilityError>,
+{
     if input_count == 0 {
         return Err(ProbabilityError::InvalidInput {
             field: "faces",
@@ -445,7 +569,7 @@ where
     tracker.charge_operations(operation_count)?;
 
     let capacity = input_count;
-    let inline = vector_storage_estimate::<(T, BigInt)>(capacity)?;
+    let inline = vector_storage_estimate::<(U, BigInt)>(capacity)?;
     // Reserve conservatively for a maximum-width u64 weight in every input row.
     // IntegerBits is checked against each borrowed weight's actual width below.
     let payload_per_entry = bigint_payload_estimate(u64::from(u64::BITS))?;
@@ -466,14 +590,14 @@ where
         .map_err(|_| ProbabilityError::AllocationFailed {
             collection: "universal die support",
         })?;
-    let actual_inline = vector_storage_estimate::<(T, BigInt)>(support.capacity())?;
+    let actual_inline = vector_storage_estimate::<(U, BigInt)>(support.capacity())?;
     tracker.observe_live_memory(actual_inline.checked_add(payload).ok_or(
         ProbabilityError::ArithmeticOverflow {
             operation: "estimating reserved initial support",
         },
     )?)?;
 
-    for (outcome, weight) in faces {
+    for (input, weight) in faces {
         tracker.checkpoint()?;
         if weight == 0 {
             return Err(ProbabilityError::InvalidInput {
@@ -481,6 +605,7 @@ where
                 reason: ProbabilityInvalidInput::MustBePositive,
             });
         }
+        let outcome = transform(input, tracker)?;
         let weight_bits = u64::from(u64::BITS - weight.leading_zeros());
         tracker.check_bits(weight_bits)?;
         let weight = BigInt::from(weight);
