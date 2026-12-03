@@ -198,6 +198,302 @@ fn assert_matches_brute_force(pmf: &FinitePmf<ExactRational>, oracle: &BruteForc
     );
 }
 
+#[derive(Clone, Copy)]
+enum BruteSelectionKind {
+    KeepHighest,
+    KeepLowest,
+    DropHighest,
+    DropLowest,
+}
+
+impl BruteSelectionKind {
+    const fn is_keep(self) -> bool {
+        matches!(self, Self::KeepHighest | Self::KeepLowest)
+    }
+
+    const fn highest_first(self) -> bool {
+        matches!(self, Self::KeepHighest | Self::DropHighest)
+    }
+
+    const fn modifier(self, count: u64) -> PoolModifier {
+        match self {
+            Self::KeepHighest => PoolModifier::KeepHighest(count),
+            Self::KeepLowest => PoolModifier::KeepLowest(count),
+            Self::DropHighest => PoolModifier::DropHighest(count),
+            Self::DropLowest => PoolModifier::DropLowest(count),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BruteSelection {
+    kind: BruteSelectionKind,
+    count: usize,
+}
+
+#[derive(Clone, Copy)]
+enum BruteModifierOrder {
+    SelectionBeforeReroll,
+    SelectionAfterReroll,
+}
+
+#[derive(Clone, Copy)]
+enum BruteTieBreak {
+    EarlierCreationFirst,
+    LaterCreationFirst,
+}
+
+#[derive(Clone, Copy)]
+enum BruteTerminal {
+    Sum,
+    CountSuccess(Condition),
+    CountFailure(Condition),
+}
+
+#[derive(Clone, Copy)]
+struct BruteMixedCase<'a> {
+    faces: &'a [i128],
+    pool_count: usize,
+    trigger: Condition,
+    selection: BruteSelection,
+    modifier_order: BruteModifierOrder,
+    reroll_order: BruteRerollOrder,
+    tie_break: BruteTieBreak,
+    terminal: BruteTerminal,
+}
+
+#[derive(Clone, Copy)]
+struct BruteDie {
+    creation_id: usize,
+    value: i128,
+}
+
+struct BruteMixedPmf {
+    successful_weights: BTreeMap<i128, u64>,
+    failure_weight: u64,
+    denominator: u64,
+}
+
+struct BruteMixedEnumerator<'a> {
+    case: BruteMixedCase<'a>,
+    denominator: u64,
+    successful_weights: BTreeMap<i128, u64>,
+    failure_weight: u64,
+}
+
+impl BruteMixedEnumerator<'_> {
+    fn enumerate_initial_slots(&mut self, initial_slots: &mut [usize], index: usize) {
+        if index < initial_slots.len() {
+            for physical_slot in 0..self.case.faces.len() {
+                initial_slots[index] = physical_slot;
+                self.enumerate_initial_slots(initial_slots, index + 1);
+            }
+            return;
+        }
+
+        let mut active = initial_slots
+            .iter()
+            .enumerate()
+            .map(|(creation_id, physical_slot)| BruteDie {
+                creation_id,
+                value: self.case.faces[*physical_slot],
+            })
+            .collect::<Vec<_>>();
+        if matches!(
+            self.case.modifier_order,
+            BruteModifierOrder::SelectionBeforeReroll
+        ) {
+            brute_apply_selection(&mut active, self.case.selection, self.case.tie_break);
+        }
+
+        let targets = active
+            .iter()
+            .enumerate()
+            .filter_map(|(position, die)| {
+                self.case
+                    .trigger
+                    .comparison
+                    .matches(die.value, self.case.trigger.value)
+                    .then_some(position)
+            })
+            .collect::<Vec<_>>();
+        let untouched_exponent = u32::try_from(self.case.pool_count - targets.len()).unwrap();
+        let path_weight = u64::try_from(self.case.faces.len())
+            .unwrap()
+            .pow(untouched_exponent);
+        let mut replacement_slots = vec![0; targets.len()];
+        self.enumerate_replacement_slots(&active, &targets, &mut replacement_slots, 0, path_weight);
+    }
+
+    fn enumerate_replacement_slots(
+        &mut self,
+        active: &[BruteDie],
+        targets: &[usize],
+        replacement_slots: &mut [usize],
+        replacement_index: usize,
+        path_weight: u64,
+    ) {
+        if replacement_index < replacement_slots.len() {
+            for physical_slot in 0..self.case.faces.len() {
+                replacement_slots[replacement_index] = physical_slot;
+                self.enumerate_replacement_slots(
+                    active,
+                    targets,
+                    replacement_slots,
+                    replacement_index + 1,
+                    path_weight,
+                );
+            }
+            return;
+        }
+
+        let mut resolved = active.to_vec();
+        let mut next_creation_id = self.case.pool_count;
+        for (&target, &physical_slot) in targets.iter().zip(replacement_slots.iter()) {
+            let replacement = BruteDie {
+                creation_id: next_creation_id,
+                value: self.case.faces[physical_slot],
+            };
+            next_creation_id = next_creation_id.checked_add(1).unwrap();
+            match self.case.reroll_order {
+                BruteRerollOrder::CreationId => resolved[target] = replacement,
+                BruteRerollOrder::RetainPositions => {
+                    resolved[target].value = replacement.value;
+                }
+            }
+        }
+        if matches!(self.case.reroll_order, BruteRerollOrder::CreationId) {
+            resolved.sort_by_key(|die| die.creation_id);
+        }
+        if matches!(
+            self.case.modifier_order,
+            BruteModifierOrder::SelectionAfterReroll
+        ) {
+            brute_apply_selection(&mut resolved, self.case.selection, self.case.tie_break);
+        }
+
+        let result = match self.case.terminal {
+            BruteTerminal::Sum => {
+                let mut sum = 0_i128;
+                for die in &resolved {
+                    let Some(next_sum) = sum.checked_add(die.value) else {
+                        self.failure_weight = self.failure_weight.checked_add(path_weight).unwrap();
+                        return;
+                    };
+                    sum = next_sum;
+                }
+                Some(sum)
+            }
+            BruteTerminal::CountSuccess(condition) | BruteTerminal::CountFailure(condition) => {
+                Some(
+                    i128::try_from(
+                        resolved
+                            .iter()
+                            .filter(|die| condition.comparison.matches(die.value, condition.value))
+                            .count(),
+                    )
+                    .unwrap(),
+                )
+            }
+        };
+        let result = result.unwrap();
+        let weight = self.successful_weights.entry(result).or_default();
+        *weight = weight.checked_add(path_weight).unwrap();
+    }
+}
+
+fn brute_apply_selection(
+    active: &mut Vec<BruteDie>,
+    selection: BruteSelection,
+    tie_break: BruteTieBreak,
+) {
+    assert!(selection.count <= active.len());
+    let drop_count = if selection.kind.is_keep() {
+        active.len() - selection.count
+    } else {
+        selection.count
+    };
+    let selected_count = if selection.kind.is_keep() {
+        selection.count
+    } else {
+        drop_count
+    };
+    let mut ranked_positions = (0..active.len()).collect::<Vec<_>>();
+    ranked_positions.sort_by(|left, right| {
+        let left_die = active[*left];
+        let right_die = active[*right];
+        let value_order = if selection.kind.highest_first() {
+            right_die.value.cmp(&left_die.value)
+        } else {
+            left_die.value.cmp(&right_die.value)
+        };
+        let creation_order = match tie_break {
+            BruteTieBreak::EarlierCreationFirst => left_die.creation_id.cmp(&right_die.creation_id),
+            BruteTieBreak::LaterCreationFirst => right_die.creation_id.cmp(&left_die.creation_id),
+        };
+        value_order.then(creation_order)
+    });
+
+    let mut dropped = vec![false; active.len()];
+    for (rank, position) in ranked_positions.into_iter().enumerate() {
+        let selected = rank < selected_count;
+        dropped[position] = if selection.kind.is_keep() {
+            !selected
+        } else {
+            selected
+        };
+    }
+    let mut position = 0;
+    active.retain(|_| {
+        let is_dropped = dropped[position];
+        position += 1;
+        !is_dropped
+    });
+}
+
+fn brute_force_mixed_pmf(case: BruteMixedCase<'_>) -> BruteMixedPmf {
+    assert!(!case.faces.is_empty());
+    let face_count = u64::try_from(case.faces.len()).unwrap();
+    let exponent = u32::try_from(case.pool_count.checked_mul(2).unwrap()).unwrap();
+    let denominator = face_count.pow(exponent);
+    let mut enumerator = BruteMixedEnumerator {
+        case,
+        denominator,
+        successful_weights: BTreeMap::new(),
+        failure_weight: 0,
+    };
+    enumerator.enumerate_initial_slots(&mut vec![0; case.pool_count], 0);
+    let BruteMixedEnumerator {
+        denominator,
+        successful_weights,
+        failure_weight,
+        ..
+    } = enumerator;
+    assert_eq!(
+        successful_weights.values().copied().sum::<u64>() + failure_weight,
+        denominator
+    );
+    BruteMixedPmf {
+        successful_weights,
+        failure_weight,
+        denominator,
+    }
+}
+
+fn assert_matches_mixed_brute_force(pmf: &FinitePmf<ExactRational>, oracle: &BruteMixedPmf) {
+    assert_eq!(pmf.rows().count(), oracle.successful_weights.len());
+    for (&value, &weight) in &oracle.successful_weights {
+        assert_eq!(
+            pmf.mass_of(&ExactRational::from_integer(value)),
+            Some(&q(weight, oracle.denominator))
+        );
+    }
+    assert_eq!(
+        pmf.failure_mass(),
+        &q(oracle.failure_weight, oracle.denominator)
+    );
+}
+
 #[test]
 fn normative_recursive_and_once_only_d6_pools_match_range_and_expectation() {
     let recursive = analyze(&pool(
@@ -616,31 +912,275 @@ fn ordered_reroll_final_pmf_memory_cap_includes_live_frontier() {
 }
 
 #[test]
-fn reroll_selection_composition_has_a_specific_unsupported_boundary() {
+fn all_selection_forms_before_and_after_once_rerolls_match_physical_slots() {
+    let faces = [0, 1, 2, 3];
+    let cases = [
+        (
+            BruteSelectionKind::KeepHighest,
+            BruteModifierOrder::SelectionBeforeReroll,
+            BruteTerminal::CountSuccess(Condition::new(Comparison::GreaterOrEqual, 2)),
+            BTreeMap::from([(0, 480), (1, 3_616)]),
+        ),
+        (
+            BruteSelectionKind::KeepLowest,
+            BruteModifierOrder::SelectionBeforeReroll,
+            BruteTerminal::CountFailure(Condition::new(Comparison::LessOrEqual, 1)),
+            BTreeMap::from([(0, 1_696), (1, 2_400)]),
+        ),
+        (
+            BruteSelectionKind::DropHighest,
+            BruteModifierOrder::SelectionBeforeReroll,
+            BruteTerminal::CountSuccess(Condition::new(Comparison::GreaterOrEqual, 2)),
+            BTreeMap::from([(0, 1_088), (1, 1_952), (2, 1_056)]),
+        ),
+        (
+            BruteSelectionKind::DropLowest,
+            BruteModifierOrder::SelectionBeforeReroll,
+            BruteTerminal::CountFailure(Condition::new(Comparison::LessOrEqual, 1)),
+            BTreeMap::from([(0, 2_256), (1, 1_472), (2, 368)]),
+        ),
+        (
+            BruteSelectionKind::KeepHighest,
+            BruteModifierOrder::SelectionAfterReroll,
+            BruteTerminal::CountFailure(Condition::new(Comparison::LessOrEqual, 1)),
+            BTreeMap::from([(0, 3_880), (1, 216)]),
+        ),
+        (
+            BruteSelectionKind::KeepLowest,
+            BruteModifierOrder::SelectionAfterReroll,
+            BruteTerminal::CountSuccess(Condition::new(Comparison::GreaterOrEqual, 2)),
+            BTreeMap::from([(0, 3_096), (1, 1_000)]),
+        ),
+        (
+            BruteSelectionKind::DropHighest,
+            BruteModifierOrder::SelectionAfterReroll,
+            BruteTerminal::CountFailure(Condition::new(Comparison::LessOrEqual, 1)),
+            BTreeMap::from([(0, 1_000), (1, 1_800), (2, 1_296)]),
+        ),
+        (
+            BruteSelectionKind::DropLowest,
+            BruteModifierOrder::SelectionAfterReroll,
+            BruteTerminal::CountSuccess(Condition::new(Comparison::GreaterOrEqual, 2)),
+            BTreeMap::from([(0, 216), (1, 1_080), (2, 2_800)]),
+        ),
+    ];
+
+    let mut verified_cases = Vec::new();
+    for (selection_kind, modifier_order, terminal, expected_weights) in cases {
+        let selection = BruteSelection {
+            kind: selection_kind,
+            count: 1,
+        };
+        let case = BruteMixedCase {
+            faces: &faces,
+            pool_count: 3,
+            trigger: Condition::equal(0),
+            selection,
+            modifier_order,
+            reroll_order: BruteRerollOrder::CreationId,
+            tie_break: BruteTieBreak::EarlierCreationFirst,
+            terminal,
+        };
+        let oracle = brute_force_mixed_pmf(case);
+        assert_eq!(oracle.denominator, 4_096);
+        assert_eq!(oracle.successful_weights, expected_weights);
+        assert_eq!(oracle.failure_weight, 0);
+        verified_cases.push((selection_kind, modifier_order, terminal, oracle));
+    }
+
+    for (selection_kind, modifier_order, terminal, oracle) in verified_cases {
+        let selection_modifier = selection_kind.modifier(1);
+        let reroll_modifier = PoolModifier::Reroll {
+            mode: RerollMode::Once,
+            condition: Condition::equal(0),
+        };
+        let terminal_modifier = match terminal {
+            BruteTerminal::CountSuccess(condition) => PoolModifier::CountSuccess(condition),
+            BruteTerminal::CountFailure(condition) => PoolModifier::CountFailure(condition),
+            BruteTerminal::Sum => unreachable!(),
+        };
+        let modifiers = match modifier_order {
+            BruteModifierOrder::SelectionBeforeReroll => {
+                vec![selection_modifier, reroll_modifier, terminal_modifier]
+            }
+            BruteModifierOrder::SelectionAfterReroll => {
+                vec![reroll_modifier, selection_modifier, terminal_modifier]
+            }
+        };
+        let pmf = analyze(&pool(3, PoolFaces::Custom(faces.to_vec()), modifiers));
+        assert_matches_mixed_brute_force(&pmf, &oracle);
+    }
+}
+
+#[test]
+fn earlier_creation_tie_winner_changes_later_checked_prefix_failures() {
+    let faces = [i128::MAX, 1, -1, i128::MAX, i128::MIN];
+    let case = BruteMixedCase {
+        faces: &faces,
+        pool_count: 4,
+        trigger: Condition::equal(i128::MIN),
+        selection: BruteSelection {
+            kind: BruteSelectionKind::DropHighest,
+            count: 1,
+        },
+        modifier_order: BruteModifierOrder::SelectionBeforeReroll,
+        reroll_order: BruteRerollOrder::CreationId,
+        tie_break: BruteTieBreak::EarlierCreationFirst,
+        terminal: BruteTerminal::Sum,
+    };
+    let oracle = brute_force_mixed_pmf(case);
+    assert_eq!(oracle.denominator, 390_625);
+    assert_eq!(
+        oracle.successful_weights,
+        BTreeMap::from([
+            (i128::MIN, 10_390),
+            (i128::MIN + 2, 5_255),
+            (-3, 14_260),
+            (-2, 9_980),
+            (-1, 34_355),
+            (0, 2_780),
+            (1, 31_305),
+            (3, 9_960),
+            (i128::MAX - 2, 36_310),
+            (i128::MAX - 1, 1_880),
+            (i128::MAX, 50_480),
+        ])
+    );
+    assert_eq!(oracle.failure_weight, 183_670);
+    assert_eq!(
+        q(oracle.failure_weight, oracle.denominator),
+        q(36_734, 78_125)
+    );
+
+    // For the physical tuple [MAX, 1, -1, MAX], dropping the earlier tied MAX
+    // leaves [1, -1, MAX], which has no overflowing checked prefix. Dropping
+    // the later tied MAX would instead overflow at MAX + 1. The complete
+    // mixed reroll slot enumeration distinguishes the normative creation-order
+    // tie break (183670/390625 failure) from the reversed tie break
+    // (188670/390625 failure); other paths also exercise real MIN rerolls.
+    let later_tie_oracle = brute_force_mixed_pmf(BruteMixedCase {
+        tie_break: BruteTieBreak::LaterCreationFirst,
+        ..case
+    });
+    assert_eq!(
+        q(
+            later_tie_oracle.failure_weight,
+            later_tie_oracle.denominator
+        ),
+        q(188_670, 390_625)
+    );
+
+    let expression = pool(
+        4,
+        PoolFaces::Custom(faces.to_vec()),
+        vec![
+            PoolModifier::DropHighest(1),
+            PoolModifier::Reroll {
+                mode: RerollMode::Once,
+                condition: Condition::equal(i128::MIN),
+            },
+        ],
+    );
+    let pmf = analyze(&expression);
+    assert_matches_mixed_brute_force(&pmf, &oracle);
+}
+
+#[test]
+fn reroll_replacements_append_after_retained_slots_before_checked_sum() {
+    let faces = [i128::MAX, i128::MIN, 0];
+    let case = BruteMixedCase {
+        faces: &faces,
+        pool_count: 4,
+        trigger: Condition::equal(i128::MAX),
+        selection: BruteSelection {
+            kind: BruteSelectionKind::DropHighest,
+            count: 1,
+        },
+        modifier_order: BruteModifierOrder::SelectionBeforeReroll,
+        reroll_order: BruteRerollOrder::CreationId,
+        tie_break: BruteTieBreak::EarlierCreationFirst,
+        terminal: BruteTerminal::Sum,
+    };
+    let oracle = brute_force_mixed_pmf(case);
+    assert_eq!(oracle.denominator, 6_561);
+    assert_eq!(
+        oracle.successful_weights,
+        BTreeMap::from([
+            (-1, 486),
+            (0, 606),
+            (i128::MIN, 1_899),
+            (i128::MAX - 1, 42),
+            (i128::MAX, 243),
+        ])
+    );
+    assert_eq!(oracle.failure_weight, 3_285);
+
+    let retained_positions = brute_force_mixed_pmf(BruteMixedCase {
+        reroll_order: BruteRerollOrder::RetainPositions,
+        ..case
+    });
+    assert_eq!(retained_positions.failure_weight, 3_294);
+    assert_ne!(
+        retained_positions.successful_weights,
+        oracle.successful_weights
+    );
+
+    let expression = pool(
+        4,
+        PoolFaces::Custom(faces.to_vec()),
+        vec![
+            PoolModifier::DropHighest(1),
+            PoolModifier::Reroll {
+                mode: RerollMode::Once,
+                condition: Condition::equal(i128::MAX),
+            },
+        ],
+    );
+    let pmf = analyze(&expression);
+    assert_matches_mixed_brute_force(&pmf, &oracle);
+}
+
+#[test]
+fn empty_pool_may_be_rerolled_and_sums_to_zero() {
     let expression = pool(
         2,
-        PoolFaces::Standard { sides: 6 },
+        PoolFaces::Custom(vec![1, 2]),
         vec![
+            PoolModifier::KeepHighest(0),
             PoolModifier::Reroll {
                 mode: RerollMode::Once,
                 condition: Condition::equal(1),
             },
-            PoolModifier::KeepHighest(1),
         ],
     );
-    assert!(matches!(
-        finite_expression(
-            &expression,
-            ExpressionLimits::default(),
-            RoundingConfig::default(),
-            ProbabilityLimits::default(),
-            ProbabilityControl::new(),
-        ),
-        Err(ProbabilityError::Unsupported {
-            capability: "FDN reroll with selection or explosion",
-            ..
-        })
-    ));
+    let pmf = analyze(&expression);
+    assert_eq!(pmf.mass_of(&ExactRational::from_integer(0)), Some(&q(1, 1)));
+    assert_eq!(pmf.failure_mass(), &q(0, 1));
+}
+
+#[test]
+fn recursive_reroll_conditions_on_nonmatching_physical_slots_with_duplicates() {
+    let expression = pool(
+        2,
+        PoolFaces::Custom(vec![0, 0, 1, 1, 2]),
+        vec![
+            PoolModifier::Reroll {
+                mode: RerollMode::Recursive,
+                condition: Condition::equal(0),
+            },
+            PoolModifier::CountSuccess(Condition::equal(2)),
+        ],
+    );
+
+    // Recursive rerolls eventually select uniformly among the three physical
+    // nonmatching slots [1, 1, 2], so one die succeeds on 2 with probability
+    // 1/3. Two independent dice therefore have the exact Binomial(2, 1/3)
+    // terminal count, retaining duplicate-slot multiplicity.
+    let pmf = analyze(&expression);
+    assert_eq!(pmf.mass_of(&ExactRational::from_integer(0)), Some(&q(4, 9)));
+    assert_eq!(pmf.mass_of(&ExactRational::from_integer(1)), Some(&q(4, 9)));
+    assert_eq!(pmf.mass_of(&ExactRational::from_integer(2)), Some(&q(1, 9)));
+    assert_eq!(pmf.failure_mass(), &q(0, 1));
 }
 
 #[test]
