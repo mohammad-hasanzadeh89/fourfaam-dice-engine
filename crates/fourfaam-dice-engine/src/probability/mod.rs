@@ -25,7 +25,9 @@ use num_traits::{One, Signed, Zero};
 
 pub use num_bigint::BigInt;
 
-use self::budget::{ProbabilityTracker, rational_storage_estimate, vector_storage_estimate};
+use self::budget::{
+    ProbabilityTracker, bigint_payload_estimate, rational_storage_estimate, vector_storage_estimate,
+};
 
 #[cfg(feature = "expressions")]
 use crate::fdn::FdnError;
@@ -755,6 +757,96 @@ pub(crate) fn checked_add(
         return Ok(result.clone());
     }
     let same_denominator = left.denom() == right.denom();
+    if !same_denominator {
+        let (smaller, larger, scale_left) = if left_d < right_d {
+            (left.denom(), right.denom(), true)
+        } else if right_d < left_d {
+            (right.denom(), left.denom(), false)
+        } else {
+            (left.denom(), right.denom(), false)
+        };
+        let (smaller_bits, larger_bits) = if left_d < right_d {
+            (left_d, right_d)
+        } else {
+            (right_d, left_d)
+        };
+
+        // Distinct denominators with the same bit width cannot divide one
+        // another. Otherwise, check the exact multiple before falling back to
+        // cross-products. The existing checked-add work charge is paid above;
+        // preflight transient storage and checkpoint before big-integer
+        // remainder/division work.
+        if smaller_bits < larger_bits {
+            let division_scratch = bigint_payload_estimate(larger_bits)?.checked_mul(3).ok_or(
+                ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating divisible-denominator check scratch",
+                },
+            )?;
+            tracker.preflight_working_memory(division_scratch)?;
+            tracker.checkpoint()?;
+            let remainder = larger % smaller;
+            tracker.check_bits(remainder.bits())?;
+            let is_divisible = remainder.is_zero();
+            drop(remainder);
+            if is_divisible {
+                tracker.preflight_working_memory(division_scratch)?;
+                tracker.checkpoint()?;
+                let scale = larger / smaller;
+                tracker.check_bits(scale.bits())?;
+                let (scaled, unscaled, common_denominator) = if scale_left {
+                    (left, right, right.denom())
+                } else {
+                    (right, left, left.denom())
+                };
+                let scaled_numerator_upper_bits =
+                    scaled.numer().bits().checked_add(scale.bits()).ok_or(
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "preflighting divisible-denominator numerator scaling",
+                        },
+                    )?;
+                let sum_upper_bits = scaled_numerator_upper_bits
+                    .max(unscaled.numer().bits())
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "preflighting divisible-denominator numerator sum",
+                    })?;
+                let scaled_memory = bigint_payload_estimate(scale.bits())?
+                    .checked_add(
+                        bigint_payload_estimate(scaled_numerator_upper_bits)?
+                            .checked_mul(2)
+                            .ok_or(ProbabilityError::ArithmeticOverflow {
+                                operation: "estimating divisible-denominator scaled numerator",
+                            })?,
+                    )
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "estimating divisible-denominator numerator storage",
+                    })?;
+                let result_memory =
+                    rational_storage_estimate(sum_upper_bits, common_denominator.bits())?
+                        .checked_mul(4)
+                        .ok_or(ProbabilityError::ArithmeticOverflow {
+                            operation: "estimating divisible-denominator addition temporaries",
+                        })?;
+                tracker.preflight_working_memory(
+                    scaled_memory.checked_add(result_memory).ok_or(
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "estimating divisible-denominator addition storage",
+                        },
+                    )?,
+                )?;
+                tracker.checkpoint()?;
+                let scaled_numerator = scaled.numer() * &scale;
+                tracker.check_bits(scaled_numerator.bits())?;
+                tracker.checkpoint()?;
+                let numerator = scaled_numerator + unscaled.numer();
+                tracker.check_bits(numerator.bits())?;
+                tracker.checkpoint()?;
+                let result = ExactProbability::new(numerator, common_denominator.clone());
+                tracker.check_rational(&result)?;
+                return Ok(result);
+            }
+        }
+    }
     let (numerator_bits, denominator_bits) = if same_denominator {
         // Equal denominators need only the true numerator sum; avoid charging
         // for cross-products that this path does not form. This carry bound is
@@ -1227,6 +1319,44 @@ mod tests {
         assert_eq!(distribution.mass_of(&0), Some(&first));
         assert_eq!(distribution.mass_of(&1), Some(&second));
         assert!(distribution.mass_of(&0).unwrap().denom().bits() > 128);
+    }
+
+    #[test]
+    fn divisible_denominator_addition_uses_actual_intermediate_widths() {
+        let mut limits = ProbabilityLimits::unlimited();
+        limits.max_numerator_denominator_bits = Some(9);
+        let mut tracker = ProbabilityTracker::new(limits, ProbabilityControl::new()).unwrap();
+        assert_eq!(
+            checked_add(&q(1, 128), &q(1, 256), &mut tracker),
+            Ok(q(3, 256))
+        );
+
+        let mut limits = ProbabilityLimits::unlimited();
+        limits.max_numerator_denominator_bits = Some(11);
+        let mut tracker = ProbabilityTracker::new(limits, ProbabilityControl::new()).unwrap();
+        assert!(matches!(
+            checked_add(&q(1_023, 512), &q(1_023, 1_024), &mut tracker),
+            Err(ProbabilityError::BudgetExceeded {
+                resource: ProbabilityResource::IntegerBits,
+                limit: 11,
+                attempted: 12,
+            })
+        ));
+    }
+
+    #[test]
+    fn nondivisible_denominator_addition_keeps_conservative_preflight() {
+        let mut limits = ProbabilityLimits::unlimited();
+        limits.max_numerator_denominator_bits = Some(4);
+        let mut tracker = ProbabilityTracker::new(limits, ProbabilityControl::new()).unwrap();
+        assert!(matches!(
+            checked_add(&q(1, 3), &q(1, 5), &mut tracker),
+            Err(ProbabilityError::BudgetExceeded {
+                resource: ProbabilityResource::IntegerBits,
+                limit: 4,
+                attempted: 5,
+            })
+        ));
     }
 
     #[test]
