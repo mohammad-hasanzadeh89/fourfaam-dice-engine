@@ -22,6 +22,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D012 (Phase 6 roll request dispatch): sealed static `RollRequest` preserves each operation's result/error types. Explicit and stateful entry points use the same path and reuse borrowed definitions. For each shared dice cap, `None` is unbounded and the strictest present bound wins across request/config/engine without replacing expression, trace, or rounding options. Generic profile sampling remains an explicit first stage before the pure borrowed binding evaluator; manual resolution and table selection remain RNG-free. See technical §10, `docs/phase-6-unified-api.md`, and accepted `01a1c77`.
 
+- D013 (Phase 7 wire-version baseline, Phase 7 still open): Version 1 of each new Serde wire contract begins with its first accepted Phase 7 definition, not an earlier in-progress shape on `dev`. The internally tagged AST draft was never an accepted or published contract; `main` has no AST Serde implementation, and this repository has no release tags or configured remote branches. Its payloads are intentionally not migrated or recognized as another supported version. The externally tagged AST is the intended first version, including when nested in a profile. After the baseline is accepted, incompatible wire changes require an applicable version change and documented compatibility behavior (technical §§5, 11); an accepted baseline must not be revised under the same version. This decision does not change existing RNG, sampling, or FDN notation contracts.
+
 ## Entry template
 
 - ID / date / phase / status:
