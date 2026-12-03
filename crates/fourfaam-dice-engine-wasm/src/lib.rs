@@ -10,14 +10,15 @@
 use std::cell::RefCell;
 use std::io::{self, Write};
 
+mod expression_ast;
 mod profile;
 
 use fourfaam_dice_engine::exact::{
     ExactRational, RoundingConfig, RoundingConvention, RoundingMode,
 };
 use fourfaam_dice_engine::fdn::{
-    self, EvaluationConfig, EvaluationErrorKind, ExpressionLimits, FdnError, FormatErrorKind,
-    ParseError, ParseErrorKind,
+    self, EvaluationConfig, EvaluationErrorKind, Expression, ExpressionLimits, FdnError,
+    FormatErrorKind, ParseError, ParseErrorKind,
 };
 use fourfaam_dice_engine::fourfaam6::{
     FourFaam6Configuration, FourFaam6Error, FourFaam6ResultSnapshot, OutcomePercentages,
@@ -110,6 +111,34 @@ struct RollExpressionRequest<'a> {
     #[serde(borrow)]
     snapshot: &'a RawValue,
     source: String,
+}
+
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct ParseExpressionAstRequest {
+    abi_version: u32,
+    op: String,
+    source: String,
+}
+
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct ValidateExpressionAstRequest<'a> {
+    abi_version: u32,
+    op: String,
+    #[serde(borrow)]
+    ast_json: expression_ast::AstJsonText<'a>,
+}
+
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct RollExpressionAstRequest<'a> {
+    abi_version: u32,
+    op: String,
+    #[serde(borrow)]
+    ast_json: expression_ast::AstJsonText<'a>,
+    #[serde(borrow)]
+    snapshot: &'a RawValue,
 }
 
 #[derive(Debug, DeriveDeserialize)]
@@ -229,6 +258,8 @@ enum Response {
     SnapshotSuccess(SnapshotSuccessResponse),
     DiceSuccess(DiceSuccessResponse),
     FormatExpressionSuccess(FormatExpressionSuccessResponse),
+    ParseExpressionAstSuccess(ParseExpressionAstSuccessResponse),
+    ValidateExpressionAstSuccess(ValidateExpressionAstSuccessResponse),
     ExpressionSuccess(ExpressionSuccessResponse),
     FourFaam6ResolveSuccess(FourFaam6ResolveSuccessResponse),
     FourFaam6RollSuccess(FourFaam6RollSuccessResponse),
@@ -293,6 +324,28 @@ struct FormatExpressionSuccessResponse {
 struct CanonicalExpressionResult {
     canonical: String,
 }
+
+#[derive(Serialize)]
+struct ParseExpressionAstSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: ExpressionAstResult,
+}
+
+#[derive(Serialize)]
+struct ExpressionAstResult {
+    ast_json: String,
+}
+
+#[derive(Serialize)]
+struct ValidateExpressionAstSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: EmptyResult,
+}
+
+#[derive(Serialize)]
+struct EmptyResult {}
 
 #[derive(Serialize)]
 struct ExpressionSuccessResponse {
@@ -467,7 +520,10 @@ fn execute_json(input: &[u8]) -> Response {
         "validate_snapshot" => execute_validate_snapshot(input),
         "roll_dice" => execute_roll_dice(input),
         "format_expression" => execute_format_expression(input),
+        "parse_expression" => execute_parse_expression_ast(input),
+        "validate_expression_ast" => execute_validate_expression_ast(input),
         "roll_expression" => execute_roll_expression(input),
+        "roll_expression_ast" => execute_roll_expression_ast(input),
         "resolve_fourfaam6" => execute_resolve_fourfaam6(input),
         "roll_fourfaam6" => execute_roll_fourfaam6(input),
         "evaluate_profile" => execute_profile(input, false),
@@ -753,6 +809,66 @@ fn execute_format_expression(input: &[u8]) -> Response {
     }
 }
 
+fn execute_parse_expression_ast(input: &[u8]) -> Response {
+    let request: ParseExpressionAstRequest = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "parse_expression" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+    let expression = match fdn::parse(&request.source) {
+        Ok(expression) => expression,
+        Err(error) => return parse_error(error),
+    };
+    let ast_json = match expression_ast::serialize_expression_ast(&expression) {
+        Ok(ast_json) => ast_json,
+        Err(expression_ast::AstSerializationError::TooLarge)
+        | Err(expression_ast::AstSerializationError::AllocationFailed) => {
+            return Response::failure(
+                "resource_limit_exceeded",
+                "native FDN AST JSON exceeds the 32768-byte transport limit",
+            );
+        }
+        Err(expression_ast::AstSerializationError::InvalidEncoding) => {
+            return Response::failure("internal_error", "native FDN AST JSON encoding failed");
+        }
+    };
+    Response::ParseExpressionAstSuccess(ParseExpressionAstSuccessResponse {
+        abi_version: ABI_VERSION,
+        ok: true,
+        result: ExpressionAstResult { ast_json },
+    })
+}
+
+fn execute_validate_expression_ast(input: &[u8]) -> Response {
+    let request: ValidateExpressionAstRequest<'_> = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "validate_expression_ast" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+    let expression = match decode_expression_ast(request.ast_json) {
+        Ok(expression) => expression,
+        Err(response) => return response,
+    };
+    if let Err(error) = expression.validate(ExpressionLimits::default()) {
+        return expression_ast_validation_error(error);
+    }
+    Response::ValidateExpressionAstSuccess(ValidateExpressionAstSuccessResponse {
+        abi_version: ABI_VERSION,
+        ok: true,
+        result: EmptyResult {},
+    })
+}
+
 fn execute_roll_expression(input: &[u8]) -> Response {
     let request: RollExpressionRequest<'_> = match decode_request(input) {
         Ok(request) => request,
@@ -773,6 +889,69 @@ fn execute_roll_expression(input: &[u8]) -> Response {
         Ok(snapshot) => snapshot,
         Err(error) => return Response::failure_body(error),
     };
+    evaluate_expression(&expression, snapshot)
+}
+
+fn execute_roll_expression_ast(input: &[u8]) -> Response {
+    let request: RollExpressionAstRequest<'_> = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "roll_expression_ast" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+    let expression = match decode_expression_ast(request.ast_json) {
+        Ok(expression) => expression,
+        Err(response) => return response,
+    };
+    let snapshot = match decode_snapshot(request.snapshot) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Response::failure_body(error),
+    };
+    evaluate_expression(&expression, snapshot)
+}
+
+fn decode_expression_ast(
+    ast_json: expression_ast::AstJsonText<'_>,
+) -> Result<Expression, Response> {
+    let ast_json = match ast_json {
+        expression_ast::AstJsonText::Text(ast_json) => ast_json,
+        expression_ast::AstJsonText::TooLarge => {
+            return Err(Response::failure(
+                "resource_limit_exceeded",
+                "native FDN AST JSON exceeds the 32768-byte transport limit",
+            ));
+        }
+    };
+    serde_json::from_str::<Expression>(&ast_json).map_err(|_| {
+        Response::failure(
+            "invalid_expression",
+            "ast_json is not a valid native Phase 7 FDN expression",
+        )
+    })
+}
+
+fn expression_ast_validation_error(error: FdnError) -> Response {
+    match error {
+        FdnError::ExpressionLimitExceeded { .. }
+        | FdnError::RepresentationLimit { .. }
+        | FdnError::Core(DiceError::LimitExceeded { .. } | DiceError::AllocationFailed { .. }) => {
+            Response::failure(
+                "resource_limit_exceeded",
+                "native FDN expression exceeds the default validation limits",
+            )
+        }
+        _ => Response::failure(
+            "invalid_expression",
+            "native FDN expression is invalid under the default validation limits",
+        ),
+    }
+}
+
+fn evaluate_expression(expression: &Expression, snapshot: RngSnapshot) -> Response {
     let mut rng = match ChaCha8Rng::restore(&snapshot) {
         Ok(rng) => rng,
         Err(_) => return Response::failure("invalid_snapshot", "RNG snapshot cannot be restored"),
@@ -782,7 +961,7 @@ fn execute_roll_expression(input: &[u8]) -> Response {
     expression_limits.dice.max_logical_draws = Some(MAX_FDN_LOGICAL_DRAWS);
     let mut config = EvaluationConfig::with_limits(expression_limits);
     config.max_trace_entries = Some(MAX_FDN_TRACE_ENTRIES);
-    let evaluation = match fdn::evaluate(&expression, &mut rng, config) {
+    let evaluation = match fdn::evaluate(expression, &mut rng, config) {
         Ok(evaluation) => evaluation,
         Err(error) => return evaluation_error(error.kind),
     };
@@ -1148,6 +1327,16 @@ impl Buffers {
     fn write_response(&mut self, response: &Response) {
         match self.encode_response(response) {
             Ok(encoded_len) => self.output_len = encoded_len,
+            Err(_) if matches!(response, Response::ParseExpressionAstSuccess(_)) => {
+                let resource_limit = Response::failure(
+                    "resource_limit_exceeded",
+                    "FDN AST response exceeds the fixed ABI response-byte limit",
+                );
+                match self.encode_response(&resource_limit) {
+                    Ok(encoded_len) => self.output_len = encoded_len,
+                    Err(_) => self.write_fallback(),
+                }
+            }
             Err(_) if matches!(response, Response::ExpressionSuccess(_)) => {
                 let resource_limit = Response::failure(
                     "resource_limit_exceeded",
@@ -1343,6 +1532,31 @@ mod tests {
             "op": "roll_expression",
             "snapshot": snapshot,
             "source": source,
+        })
+    }
+
+    fn parse_expression_ast_request(source: &str) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "parse_expression",
+            "source": source,
+        })
+    }
+
+    fn validate_expression_ast_request(ast_json: &str) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "validate_expression_ast",
+            "ast_json": ast_json,
+        })
+    }
+
+    fn roll_expression_ast_request(snapshot: Value, ast_json: &str) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "roll_expression_ast",
+            "ast_json": ast_json,
+            "snapshot": snapshot,
         })
     }
 
@@ -1777,6 +1991,88 @@ mod tests {
             modified["result"]["trace"]["final_value"]["numerator"],
             "43"
         );
+    }
+
+    #[test]
+    fn fdn_ast_abi_round_trips_native_schema_and_reuses_the_shared_evaluator() {
+        let parsed = response(parse_expression_ast_request("4d6+1/3"));
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["abi_version"], ABI_VERSION);
+        let ast_json = parsed["result"]["ast_json"].as_str().unwrap();
+        let native: Value = serde_json::from_str(ast_json).unwrap();
+        assert_eq!(native["schema_version"], 1);
+        assert_eq!(native["fdn_version"], 1);
+        assert!(native["entries"].is_array());
+
+        let validated = response(validate_expression_ast_request(ast_json));
+        assert_eq!(validated["ok"], true);
+        assert_eq!(validated["result"], json!({}));
+
+        let initial = snapshot(raw_seed(), "0", "0");
+        let text_result = response(roll_expression_request(initial.clone(), "4d6+1/3"));
+        let ast_result = response(roll_expression_ast_request(initial, ast_json));
+        assert_eq!(ast_result["ok"], true);
+        assert_eq!(ast_result["result"], text_result["result"]);
+
+        let text_continuation = response(roll_expression_request(
+            text_result["result"]["snapshot"].clone(),
+            "2d6",
+        ));
+        let ast_continuation = response(roll_expression_ast_request(
+            ast_result["result"]["snapshot"].clone(),
+            response(parse_expression_ast_request("2d6"))["result"]["ast_json"]
+                .as_str()
+                .unwrap(),
+        ));
+        assert_eq!(ast_continuation["result"], text_continuation["result"]);
+    }
+
+    #[test]
+    fn fdn_ast_abi_preserves_full_u64_and_enforces_strict_bounded_inputs() {
+        let parsed = response(parse_expression_ast_request("d18446744073709551615"));
+        assert_eq!(parsed["ok"], true);
+        let ast_json = parsed["result"]["ast_json"].as_str().unwrap();
+        assert!(ast_json.contains("\"sides\":18446744073709551615"));
+        assert_eq!(
+            response(validate_expression_ast_request(ast_json))["ok"],
+            true
+        );
+
+        let invalid_ast = response(validate_expression_ast_request("{}"));
+        assert_eq!(invalid_ast["ok"], false);
+        assert_eq!(invalid_ast["error"]["code"], "invalid_expression");
+
+        let duplicate = response_raw(
+            br#"{"abi_version":1,"op":"validate_expression_ast","ast_json":"{}","ast_json":"{}"}"#,
+        );
+        assert_eq!(duplicate["error"]["code"], "invalid_request");
+        let unknown = response(json!({
+            "abi_version": 1,
+            "op": "parse_expression",
+            "source": "1",
+            "extra": true,
+        }));
+        assert_eq!(unknown["error"]["code"], "invalid_request");
+
+        let small_ast = response(parse_expression_ast_request("1"))["result"]["ast_json"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let padding = " ".repeat(super::expression_ast::MAX_AST_JSON_BYTES - small_ast.len());
+        let at_limit = format!("{small_ast}{padding}");
+        assert_eq!(
+            response(validate_expression_ast_request(&at_limit))["ok"],
+            true
+        );
+
+        let over_limit = format!("{small_ast}{}", "é".repeat(16_384));
+        let too_large = response(validate_expression_ast_request(&over_limit));
+        assert_eq!(too_large["error"]["code"], "resource_limit_exceeded");
+
+        let too_large_source = "1+".repeat(511) + "1";
+        let too_large_ast = response(parse_expression_ast_request(&too_large_source));
+        assert_eq!(too_large_ast["ok"], false);
+        assert_eq!(too_large_ast["error"]["code"], "resource_limit_exceeded");
     }
 
     #[test]
