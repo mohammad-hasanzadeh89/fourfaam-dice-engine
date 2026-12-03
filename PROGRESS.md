@@ -303,6 +303,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G3 Rust `81b215f` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `8aa81b0656852688b5571fc70be640280624e37b`. Two assigned wrapper Rust files only: `describe_expression_ast` and `expression_vocabulary` project native metadata with strict original-request decoding and structured response limits; no RNG. Coordinator passed locked offline workspace tests (23 wrapper), strict workspace Clippy, fmt and scoped diff, release bare WASM and existing Node regression suite (`/tmp/fourfaam-p08g3.deWdgA`); Node does not yet call the metadata routes. Independent reviewer `a070c7d8-e7d6-449` verified at detached `8aa81b0`.
 
+- G2 reviewer `272cd637-30f2-462` (actual OpenAI `gpt-6-luna`, Max confirmed) independently passed scoped diff and found no actionable issue on `3be4ce2`, verifying exact native text, byte/envelope limits, seed/snapshot decoder reuse, TS and regression coverage. No independent runtime rerun. G2 browser/docs follow-on remains active; final G2 closure waits for actual Firefox evidence.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
