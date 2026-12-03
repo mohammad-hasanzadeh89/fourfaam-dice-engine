@@ -1,24 +1,27 @@
-# Phase 9 — Finite scalar FDN probability slice (P09-E2C3)
+# Phase 9 — Finite scalar FDN probability slice (P09-E2D1)
 
 `finite_expression` computes an exact finite probability mass function (PMF) for
 validated scalar FDN expressions with unmodified dice pools, per-face `mi`/`ma`
-bounds, keep/drop selection, once-only and terminating recursive rerolls, and
-an optional terminal `cs`/`cf` count modifier. Rerolls compose with all four
-selection operators in written order. Those mixed compositions use a budgeted
-ordered-state frontier so selection ties and reroll replacement order remain
-exact while the active cardinality changes. Explosions remain unsupported,
-and mixed reroll-plus-explosion remains a specific structured `Unsupported`
-error. This is an ideal mathematical analysis, not a roll: it consumes no RNG,
+bounds, keep/drop selection, once-only and terminating recursive rerolls, a
+single bounded explosion, and an optional terminal `cs`/`cf` count modifier.
+Rerolls compose with all four selection operators in written order. Those mixed
+compositions use a budgeted ordered-state frontier so selection ties and
+reroll replacement order remain exact while the active cardinality changes.
+One bounded explosion composes with written-order face bounds and terminal
+counts, but not with rerolls, selection, or another explosion. Unbounded
+explosions and unsupported compositions return structured `Unsupported`
+errors. This is an ideal mathematical analysis, not a roll: it consumes no RNG,
 does not call the runtime evaluator, and does not model whether a runtime draw
 budget would allow a roll to finish. Results are exact or the call returns a
 structured error; there is no approximation, truncation, or Monte Carlo
 fallback.
 
 This slice extends the unmodified-pool, bounds/count, scalar-expression,
-keep/drop, and fixed-cardinality reroll base through the verified ordered
-frontier. Technical spec v3 §§16.3–16.4 and 16.8 define modifier semantics and
-the broader analysis target; explosion analysis and reroll/explosion
-compositions remain outside this slice.
+keep/drop, fixed-cardinality reroll, and verified ordered-reroll bases with a
+bounded-explosion ordered frontier. Technical spec v3 §§16.3–16.4 and 16.8
+define modifier semantics and the broader analysis target; reroll/explosion,
+selection/explosion, and repeated-explosion compositions remain outside this
+slice.
 
 ## Feature and public API
 
@@ -82,13 +85,15 @@ Pool leaves supported by this slice are:
 
 A pool count must be positive. Face-bound modifiers `mi`/`ma`, once-only or
 terminating recursive rerolls, and the four selection modifiers `kh`, `kl`,
-`dh`, and `dl` may be composed in any valid written order. Any pool containing
-both reroll and selection uses an ordered-state frontier, including when a
-particular reroll condition is unreachable; pure reroll pools retain their
-fixed-cardinality single-die fast path, and pure selection pools retain their
-histogram/ordered selection paths. Explosions are unsupported. Each modifier
-acts on the current active pool: a face bound changes current numeric values,
-and keep/drop chooses by those current values.
+`dh`, and `dl` may be composed in any valid written order when no explosion is
+present. Any pool containing both reroll and selection uses an ordered-state
+frontier, including when a particular reroll condition is unreachable; pure
+reroll pools retain their fixed-cardinality single-die fast path, and pure
+selection pools retain their histogram/ordered selection paths. A single
+bounded explosion may instead be combined with face bounds and a terminal count;
+it cannot be combined with rerolls, selection, or another explosion. Each
+modifier acts on the current active pool: a face bound changes current numeric
+values, and keep/drop chooses by those current values.
 Keep-highest/lowest retain the requested number of values; drop-highest/lowest
 remove that number. The runtime validates selection counts against the known active pool; zero is
 legal where valid. When values tie, original creation order ranks earlier dice
@@ -97,11 +102,12 @@ later modifiers. Thus a bound before selection can change which dice rank as
 highest or lowest, while a later bound changes values only after the earlier
 selection.
 
-An optional `CountSuccess(C)` or `CountFailure(C)` may follow the bound and
-selection sequence as its final pool modifier. The result is the nonnegative
-number of active faces matching condition `C`. In particular `cf` counts
-matches to its own condition; it does not count the complement of `cs`. A count
-modifier is terminal. Repeated custom-list slots remain separate
+An optional `CountSuccess(C)` or `CountFailure(C)` may follow the supported
+bound/selection sequence, or the supported single bounded-explosion/bounds
+sequence, as the final pool modifier. The result is the nonnegative number of
+active faces matching condition `C`. In particular `cf` counts matches to its
+own condition; it does not count the complement of `cs`. A count modifier is
+terminal. Repeated custom-list slots remain separate
 equal-probability physical faces throughout, including after bounds collapse
 slots to equal values. For example, `[-1, -1, 2]` gives probability `2/3` to
 `-1` on one draw, not `1/2`.
@@ -122,7 +128,10 @@ physical slots to produce sum `-2`. Those are four ordered histories out of
 nine, so the exact probability is `4/9`. The bounds fixtures verify the
 binomial count distribution for `8d10>=7` (support `0..=8`, expectation
 `16/5`), direct `cf` matching, written-order bounds, bounds before counting,
-duplicate physical slots, and bound-result overflow failure mass. The selection
+duplicate physical slots, and bound-result overflow failure mass. The bounded
+explosion fixtures verify original-max triggers, duplicate physical face
+weights, pre/post-bound order, terminal counts, cap-zero behavior, and
+roots-first checked-sum order against an independent physical-slot oracle. The selection
 fixtures additionally compare keep/drop, bounds, and terminal counts against
 ordered runtime-reference histories, including ties and checked-sum failures;
 they cover histogram efficiency, both selection directions, and cancellation
@@ -204,18 +213,18 @@ The returned `failure_mass` represents mathematical checked-domain failures
 for otherwise valid successful draw histories. It is not generic solver or
 resource failure. Examples include:
 
-- an `i128` overflow while summing an unmodified, face-bounded, or
-  keep/drop-selected pool;
+- an `i128` overflow while summing an unmodified, face-bounded,
+  keep/drop-selected, or bounded-explosion pool;
 - division, remainder, or a checked exact arithmetic operation failing on a
   reachable scalar combination;
 - a checked function failure, such as a `clamp` with reversed bounds.
 
 Unmodified and bounds-only pool sums are convolved with checked `i128`
 addition. The selection histogram path is used only when checked prefix sums
-are proved safe, while the ordered path checks each post-modifier addition in
-runtime order. In either case, reachable overflow is retained and converted
-into explicit PMF failure mass, rather than wrapped, omitted, or used to
-renormalize successful outcomes. For each scalar operator/function, the solver
+are proved safe, while ordered reroll and explosion paths check each
+post-modifier addition in runtime order. In each case, reachable overflow is
+retained and converted into explicit PMF failure mass, rather than wrapped,
+omitted, or used to renormalize successful outcomes. For each scalar operator/function, the solver
 calls the shared FDN checked value helper on each combination of successful
 child values; a checked helper error marks that combination as failure. The
 expression shape has already been validated, so an inconsistent internal
@@ -256,14 +265,45 @@ No unsupported operator is silently ignored.
 Finite pools support unmodified dice, bounds, keep/drop selection, and
 terminal counts. The reroll slice supports once-only and recursively terminating
 rerolls both with and without selection, retaining the written modifier order
-in an ordered-state frontier when selection is present. Explosions remain
-unsupported. A pool containing both a reroll and an explosion returns
-`Unsupported` with the currently emitted capability string
+in an ordered-state frontier when selection is present. The explosion slice
+supports one bounded explosion composed only with face bounds and an optional
+terminal count. A pool containing both a reroll and an explosion returns
+`Unsupported` with the existing capability string
 `FDN reroll with selection or explosion`; the string is retained as emitted
-even though reroll/selection composition is supported. A pool explosion with
-`max_extra_rolls: None` and no reroll has its more specific unsupported
-capability, `unbounded exploding FDN pools`, because an unbounded explosion may
-have infinite support. No unsupported operator is silently ignored.
+even though reroll/selection composition is supported. A bounded explosion
+combined with selection or another explosion returns `Unsupported` with
+capability `finite FDN pool modifiers`. A pool explosion with
+`max_extra_rolls: None` and no reroll or other unsupported composition has its
+more specific unsupported capability, `unbounded exploding FDN pools`, because
+an unbounded explosion may have infinite support. No unsupported operator is
+silently ignored.
+
+For the supported explosion shape, a cap of zero is a no-op. A positive cap is
+also treated as a no-op when no original root can satisfy the trigger after
+bounds written before the explosion. Default `!` tests against the maximum of
+the original die definition, even if an earlier bound changed the root value.
+When an explosion is active, initial roots retain pool order. Each root's chain
+is then resolved in creation order, with every extra sampled from the original
+physical face slots (including duplicate custom entries) and appended after all
+initial roots and after earlier chains' extras. Pre-explosion bounds affect
+initial roots but not sampled extras; post-explosion bounds apply to every root
+and extra. The cap is per chain and includes the final extra even if that extra
+still satisfies the trigger. Terminal `cs`/`cf` tests each individual active
+value after all bounds; otherwise values are summed left-to-right with checked
+`i128` prefix arithmetic. Any checked-prefix overflow contributes its complete
+history mass to explicit failure mass.
+
+The finite-explosion solver maintains a weighted ordered frontier of complete
+pool histories plus the pending-chain state. It expands one extra-roll level
+for the chains that still match, aggregates only identical ordered histories,
+and scores histories using their actual draw counts. It does not enumerate
+nonexistent draws for chains that stop early, approximate long chains, or
+truncate at a probability budget. A known no-op is recognized before building
+face tables, powers, or frontiers, so an unreachable trigger with a large cap
+does not induce a loop proportional to that cap. Reachable large explosions
+can still have a large ordered frontier; state, distribution-entry, operation,
+integer-width, estimated-memory, cancellation, deadline, and allocation
+controls may reject them with `Err`.
 
 Bounds and rerolls are applied to each physical die in written order. Equal
 numeric values are aggregated only after retaining their exact physical slot
@@ -305,11 +345,12 @@ root. If no trigger is reachable, the modifier is a no-op and a recursive
 conditional denominator is not needed. A reachable recursive trigger with no
 accepted slot returns the existing typed proven-nontermination error.
 
-After modifiers, each ordered sequence is summed left-to-right with checked
-i128 addition, exactly matching runtime prefix order. Any prefix overflow puts
-that complete history weight into explicit failure mass; successful histories
-remain present and are not renormalized. The ordered frontier aggregates only
-identical ordered sequences, never unordered histograms. Its initial frontier
+After reroll modifiers, each ordered sequence is summed left-to-right with
+checked i128 addition, exactly matching runtime prefix order. Any prefix
+overflow puts that complete history weight into explicit failure mass;
+successful histories remain present and are not renormalized. The ordered
+reroll frontier aggregates only identical ordered sequences, never unordered
+histograms. Its initial frontier
 can contain up to `distinct_face_values^pool_count` states. A reroll transition
 with `t` triggering roots and `m` accepted raw numeric values can emit up to
 `m^t` candidates per input state; sorting and coalescing cost up to
@@ -381,17 +422,19 @@ not a count of CPU instructions:
 | Resource | Current accounting in the FDN finite path |
 |---|---|
 | `DistributionEntries` | Peak distinct support/result rows after equal outcomes are aggregated, including the final PMF builder's distinct positive rows. The internal pool-sum support can also contain a checked-overflow sentinel row before it is transferred to public failure mass. |
-| `IntermediateStates` | Peak admitted raw face/support rows, convolution Cartesian candidates before aggregation, selection histogram or ordered-state candidates, ordered reroll initial products and transition candidates before aggregation, scalar Cartesian child-distribution combinations, or raw PMF-builder rows. This is a peak, not cumulative total history count. |
-| `ElementaryOperations` | Cumulative charges for expression-node visits; face-row and bound/count scans; selection category transforms, histogram/ordered-state transitions, selection and aggregation comparisons; ordered reroll product construction, trigger/slot scans, candidate traversal, ordered-state comparisons and coalescing; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged scalar Cartesian passes and child-row rational-width preflight scans; child-row inspections during scalar passes; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
+| `IntermediateStates` | Peak admitted raw face/support rows, convolution Cartesian candidates before aggregation, selection histogram or ordered-state candidates, ordered reroll initial products and transition candidates, bounded-explosion initial products and per-chain expansion candidates before aggregation, scalar Cartesian child-distribution combinations, or raw PMF-builder rows. This is a peak, not cumulative total history count. |
+| `ElementaryOperations` | Cumulative charges for expression-node visits; face-row and bound/count scans; selection category transforms, histogram/ordered-state transitions, selection and aggregation comparisons; ordered reroll product construction, trigger/slot scans, candidate traversal, ordered-state comparisons and coalescing; bounded-explosion root/chain scans, frontier candidate traversal, ordering comparisons, coalescing, and score traversal; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged scalar Cartesian passes and child-row rational-width preflight scans; child-row inspections during scalar passes; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
 | `IntegerBits` | Supplied, retained, and prospective exact probability-mass numerator/denominator widths and conservative intermediate bounds. It is not a limit on scalar outcome width; scalar outcomes are independently checked in FDN's bounded `ExactRational` domain. Conservative preflight widths can reject before an exact intermediate is formed. Rational addition uses the actual intermediate widths when denominators are equal or one exactly divides the other; nondivisible denominators retain conservative cross-product bounds. Ordered-selection integer products still use conservative sum-of-input-bit-width bounds. |
-| `EstimatedMemoryBytes` | Estimates of simultaneously live engine-owned storage: node-distribution slots, retained child PMFs, pool support and convolution candidates, selection category/histogram or ordered-state frontiers, ordered reroll value-vector frontiers and per-transition scratch, PMF rows, rational/BigInt payloads, and known arithmetic scratch. It is based on vector capacities and conservative payload allowances, not measured process memory. |
+| `EstimatedMemoryBytes` | Estimates of simultaneously live engine-owned storage: node-distribution slots, retained child PMFs, pool support and convolution candidates, selection category/histogram or ordered-state frontiers, ordered reroll and bounded-explosion value-vector frontiers, overlapping candidate buffers, aggregation-weight scratch, raw/initial explosion face supports, PMF rows, rational/BigInt payloads, and known arithmetic scratch. It is based on vector capacities and conservative payload allowances, not measured process memory. |
 
 These §8 defaults and counters are policy, not benchmark-derived performance
-guarantees. Selection state has different resource costs by path: histogram
-analysis retains category counts and compact frequency allocations, while the
-ordered path retains value sequences, exact weights, candidate states, and
-selection scratch. The ordered path can use much more memory and work when many ordered sequences
-remain distinct. The memory limit is an engine estimate, **not** a hard process
+guarantees. Selection and explosion state have different resource costs by
+path: histogram analysis retains category counts and compact frequency
+allocations, while the ordered paths retain value sequences, exact weights,
+candidate states, and per-stage scratch. Bounded explosion also retains the raw
+and pre-bounded face supports while expanding roots and chains. These ordered
+paths can use much more memory and work when many ordered sequences remain
+distinct. The memory limit is an engine estimate, **not** a hard process
 or allocator cap: it cannot account for allocator metadata/over-allocation or
 all internal allocations in `num-bigint` / `num-rational`; caller-owned
 expression and face data are not engine-owned working buffers. BigInt internals
@@ -418,20 +461,25 @@ appropriate mechanism such as a worker.
 
 ## Reproducible verification
 
-Run the targeted integration fixtures from the workspace root with the
-lockfile and cached dependencies:
+Run the focused integration fixtures from the workspace root with the lockfile
+and cached dependencies:
 
 ```sh
 cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
-  --features probability,expressions --test probability_fdn_reroll
+  --features probability,expressions --test probability_fdn_explosion
 cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
   --features probability,expressions --test probability_fdn_bounds
+cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
+  --features probability,expressions --test probability_fdn_scalar
+cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
+  --features probability,expressions --test probability_fdn_reroll
 cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
   --features probability,expressions --test probability_fdn_selection
 ```
 
-These targeted no-default-feature commands verify the P09-E2A bounds/count and
-P09-E2B keep/drop integration suites. They are not claims of strict Clippy or
+These targeted no-default-feature commands enable the probability APIs and
+FDN expressions while verifying bounded explosions, bounds/counts, scalar
+composition, rerolls, and selection integration. They are not claims of strict Clippy or
 formatting cleanliness, benchmarking, browser/WASM runtime support, web
 bindings, or full release-gate coverage. The §8 defaults remain provisional
 until benchmarked on supported targets.

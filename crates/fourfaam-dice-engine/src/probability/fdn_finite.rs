@@ -278,7 +278,9 @@ fn reject_pool_modifiers(
             continue;
         };
         let mut has_reroll = false;
-        let mut has_explosion = false;
+        let mut has_selection = false;
+        let mut explosion_count = 0_u64;
+        let mut has_unbounded_explosion = false;
         for modifier in &pool.modifiers {
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
@@ -287,15 +289,47 @@ fn reject_pool_modifiers(
                 PoolModifier::KeepHighest(_)
                 | PoolModifier::KeepLowest(_)
                 | PoolModifier::DropHighest(_)
-                | PoolModifier::DropLowest(_) => {}
-                PoolModifier::Explode { .. } => has_explosion = true,
+                | PoolModifier::DropLowest(_) => has_selection = true,
+                PoolModifier::Explode {
+                    max_extra_rolls: Some(_),
+                    ..
+                } => {
+                    explosion_count = explosion_count.checked_add(1).ok_or(
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "counting finite FDN explosions",
+                        },
+                    )?;
+                }
+                PoolModifier::Explode {
+                    max_extra_rolls: None,
+                    ..
+                } => {
+                    explosion_count = explosion_count.checked_add(1).ok_or(
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "counting finite FDN explosions",
+                        },
+                    )?;
+                    has_unbounded_explosion = true;
+                }
                 _ => {}
             }
         }
-        if has_reroll && has_explosion {
+        if has_reroll && explosion_count > 0 {
             return Err(ProbabilityError::Unsupported {
                 capability: "FDN reroll with selection or explosion",
                 reason: "finite reroll analysis composes with selection but not explosions",
+            });
+        }
+        if explosion_count > 1 || (has_selection && explosion_count > 0) {
+            return Err(ProbabilityError::Unsupported {
+                capability: "finite FDN pool modifiers",
+                reason: "bounded explosions do not compose with selection or repeated explosions",
+            });
+        }
+        if has_unbounded_explosion {
+            return Err(ProbabilityError::Unsupported {
+                capability: "unbounded exploding FDN pools",
+                reason: "a finite PMF cannot represent infinite support",
             });
         }
         for (index, modifier) in pool.modifiers.iter().enumerate() {
@@ -307,19 +341,19 @@ fn reject_pool_modifiers(
                 | PoolModifier::KeepHighest(_)
                 | PoolModifier::KeepLowest(_)
                 | PoolModifier::DropHighest(_)
-                | PoolModifier::DropLowest(_) => {}
+                | PoolModifier::DropLowest(_)
+                | PoolModifier::Explode {
+                    max_extra_rolls: Some(_),
+                    ..
+                } => {}
                 PoolModifier::CountSuccess(_) | PoolModifier::CountFailure(_)
                     if index + 1 == pool.modifiers.len() => {}
                 PoolModifier::Explode {
                     max_extra_rolls: None,
                     ..
-                } => {
-                    return Err(ProbabilityError::Unsupported {
-                        capability: "unbounded exploding FDN pools",
-                        reason: "a finite PMF cannot represent infinite support",
-                    });
                 }
-                _ => {
+                | PoolModifier::CountSuccess(_)
+                | PoolModifier::CountFailure(_) => {
                     return Err(ProbabilityError::Unsupported {
                         capability: "finite FDN pool modifiers",
                         reason: "this modifier composition is not implemented in this slice",
@@ -340,12 +374,14 @@ fn analyze_pool(
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
     let mut has_reroll = false;
     let mut has_selection = false;
+    let mut has_explosion = false;
     let mut count_condition = None;
     for modifier in &pool.modifiers {
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
         match modifier {
             PoolModifier::Reroll { .. } => has_reroll = true,
+            PoolModifier::Explode { .. } => has_explosion = true,
             PoolModifier::KeepHighest(_)
             | PoolModifier::KeepLowest(_)
             | PoolModifier::DropHighest(_)
@@ -354,6 +390,17 @@ fn analyze_pool(
                 count_condition = Some(*condition);
             }
             _ => {}
+        }
+    }
+    if has_explosion {
+        if !super::fdn_explosion::is_noop(pool, tracker)? {
+            return super::fdn_explosion::analyze_pool(
+                pool,
+                node,
+                slots_memory,
+                retained_pmf_memory,
+                tracker,
+            );
         }
     }
     if has_reroll {
@@ -567,6 +614,10 @@ fn apply_face_bounds(
                 };
             }
             PoolModifier::CountSuccess(_) | PoolModifier::CountFailure(_) => {}
+            PoolModifier::Explode {
+                max_extra_rolls: Some(_),
+                ..
+            } => {}
             _ => {
                 return Err(ProbabilityError::AnalysisInvariant {
                     description: "unsupported modifier reached the FDN face-bound analyzer",
