@@ -41,6 +41,101 @@ function rawRequest(text) {
   assert.ok(length > 0 && length <= outputCapacity);
   return JSON.parse(decoder.decode(new Uint8Array(raw.memory.buffer, outputPointer, length)));
 }
+
+// A tiny import-free ABI stub returns one deterministic response fixture so
+// the public JS decoder can be tested against counters native Serde rejects.
+function wasmUnsignedLeb(value) {
+  const bytes = [];
+  let remaining = value;
+  do {
+    let byte = remaining % 128;
+    remaining = Math.floor(remaining / 128);
+    if (remaining !== 0) byte |= 0x80;
+    bytes.push(byte);
+  } while (remaining !== 0);
+  return bytes;
+}
+
+function wasmSignedLeb(value) {
+  const bytes = [];
+  let remaining = value;
+  while (true) {
+    let byte = remaining & 0x7f;
+    remaining >>= 7;
+    const done = (remaining === 0 && (byte & 0x40) === 0) ||
+      (remaining === -1 && (byte & 0x40) !== 0);
+    if (!done) byte |= 0x80;
+    bytes.push(byte);
+    if (done) return bytes;
+  }
+}
+
+function wasmVector(values) {
+  return [...wasmUnsignedLeb(values.length), ...values.flat()];
+}
+
+function wasmSection(id, payload) {
+  return [id, ...wasmUnsignedLeb(payload.length), ...payload];
+}
+
+function wasmName(value) {
+  const bytes = encoder.encode(value);
+  return [...wasmUnsignedLeb(bytes.length), ...bytes];
+}
+
+async function engineWithProfileResponse(result) {
+  const response = encoder.encode(JSON.stringify({ abi_version: 1, ok: true, result }));
+  assert.ok(response.length <= 65_536);
+  const functionExports = [
+    ['fourfaam_wasm_abi_version', 0],
+    ['fourfaam_wasm_input_ptr', 1],
+    ['fourfaam_wasm_input_capacity', 2],
+    ['fourfaam_wasm_output_ptr', 3],
+    ['fourfaam_wasm_output_capacity', 4],
+    ['fourfaam_wasm_response_len', 5],
+    ['fourfaam_wasm_execute', 6],
+  ];
+  const types = wasmVector([
+    [0x60, 0x00, 0x01, 0x7f],
+    [0x60, 0x01, 0x7f, 0x01, 0x7f],
+  ]);
+  const functions = wasmVector([[0], [0], [0], [0], [0], [0], [1]]);
+  const memory = wasmVector([[0x00, ...wasmUnsignedLeb(2)]]);
+  const exports = wasmVector([
+    ...functionExports.map(([name, index]) => [...wasmName(name), 0x00, ...wasmUnsignedLeb(index)]),
+    [...wasmName('memory'), 0x02, 0x00],
+  ]);
+  const functionBody = (value) => {
+    const body = [0x00, 0x41, ...wasmSignedLeb(value), 0x0b];
+    return [...wasmUnsignedLeb(body.length), ...body];
+  };
+  const code = wasmVector([
+    functionBody(1),
+    functionBody(0),
+    functionBody(65_536),
+    functionBody(65_536),
+    functionBody(65_536),
+    functionBody(response.length),
+    functionBody(0),
+  ]);
+  const data = wasmVector([[
+    0x00, 0x41, ...wasmSignedLeb(65_536), 0x0b,
+    ...wasmUnsignedLeb(response.length), ...response,
+  ]]);
+  const bytes = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...wasmSection(1, types),
+    ...wasmSection(3, functions),
+    ...wasmSection(5, memory),
+    ...wasmSection(7, exports),
+    ...wasmSection(10, code),
+    ...wasmSection(11, data),
+  ]);
+  const module = await WebAssembly.compile(bytes);
+  assert.deepEqual(WebAssembly.Module.imports(module), []);
+  return createFourFaamDiceEngine(module);
+}
+
 const invalidRational = rawRequest(
   '{"abi_version":1,"op":"round_exact","numerator":"1","denominator":"0","mode":"HalfUp","convention":"Magnitude","minimum_magnitude":null}',
 );
@@ -317,6 +412,127 @@ assert.equal(typeof profileRoll.sampling.budget_usage.raw_rng_calls, 'bigint');
 assert.equal(typeof profileRoll.sampling.trace_usage.entries, 'bigint');
 assertNoJsonNumbers(profileRoll.sampling.traces);
 assert.equal(profileRoll.snapshot.word_position, 6n);
+
+const profileCounterIdentity = {
+  namespace: 'transport.tests', identifier: 'profile-counter-validation', version: '7',
+};
+function profileCounterTrace(values, sides = '6') {
+  const total = values.reduce((sum, value) => sum + BigInt(value), 0n).toString();
+  const rational = { numerator: total, denominator: '1' };
+  return {
+    schema_version: '1',
+    fdn_version: '1',
+    root: '0',
+    final_value: rational,
+    entries: [
+      { node: { node: '0', operation: 'dice_pool', value: rational, reference_count: '0' } },
+      { pool: {
+        owner_node: '0', face_kind: { standard: { sides } }, reduction: 'sum',
+        scalar_result: rational, sample_count: String(values.length), modifier_count: '0',
+        final_active_count: String(values.length),
+      } },
+      ...values.map((value, index) => ({ sample: {
+        owner_node: '0', position: String(index), id: String(index), root_id: String(index),
+        parent_id: null, lineage: 'initial', is_initial: true,
+        face_index: String(Number(value) - 1),
+        sampled_value: value, value, state: 'active',
+      } })),
+      ...values.map((value, index) => ({ final_snapshot: {
+        owner_node: '0', position: String(index), id: String(index), value,
+      } })),
+    ],
+  };
+}
+function profileCounterResult(sampling) {
+  return {
+    evaluation: {
+      schema_version: '1', profile_identity: profileCounterIdentity,
+      derived_values: [], outputs: [], work_units: '0',
+    },
+    sampling: {
+      schema_version: '1', profile_identity: profileCounterIdentity, ...sampling,
+    },
+    snapshot: {
+      schema_version: 1, rng_version: 1, sampling_version: 1,
+      seed: Array(32).fill(0), stream: '0', word_position: '0',
+    },
+  };
+}
+function emptyProfileSampling(logicalDraws = '0', rawRngCalls = '0', traceEntries = '2') {
+  return {
+    raw_values: [[]], traces: [profileCounterTrace([])],
+    budget_usage: { work_units: '0', logical_draws: logicalDraws, raw_rng_calls: rawRngCalls },
+    trace_usage: { entries: traceEntries },
+  };
+}
+function emptyTraceProfileSampling(logicalDraws = '0', traceEntries = '0') {
+  return {
+    ...emptyProfileSampling(logicalDraws, '0', traceEntries),
+    traces: [{ ...profileCounterTrace([]), entries: [] }],
+  };
+}
+const emptyPoolResult = await (await engineWithProfileResponse(
+  profileCounterResult(emptyProfileSampling()),
+)).rollProfile(initial, '{}', []);
+assert.deepEqual(emptyPoolResult.sampling.raw_values, [[]]);
+assert.deepEqual(emptyPoolResult.sampling.budget_usage, {
+  work_units: 0n, logical_draws: 0n, raw_rng_calls: 0n,
+});
+assert.equal(emptyPoolResult.sampling.trace_usage.entries, 2n);
+const emptyBatchResult = await (await engineWithProfileResponse(profileCounterResult({
+  raw_values: [], traces: [],
+  budget_usage: { work_units: '0', logical_draws: '0', raw_rng_calls: '0' },
+  trace_usage: { entries: '0' },
+}))).rollProfile(initial, '{}', []);
+assert.deepEqual(emptyBatchResult.sampling.raw_values, []);
+assert.deepEqual(emptyBatchResult.sampling.traces, []);
+assert.equal(emptyBatchResult.sampling.trace_usage.entries, 0n);
+const oneSidedDieSampling = {
+  raw_values: [['1']], traces: [profileCounterTrace(['1'], '1')],
+  budget_usage: { work_units: '0', logical_draws: '1', raw_rng_calls: '0' },
+  trace_usage: { entries: '4' },
+};
+const oneSidedDieResult = await (await engineWithProfileResponse(
+  profileCounterResult(oneSidedDieSampling),
+)).rollProfile(initial, '{}', []);
+assert.deepEqual(oneSidedDieResult.sampling.raw_values, [[1n]]);
+assert.equal(oneSidedDieResult.sampling.budget_usage.logical_draws, 1n);
+assert.equal(oneSidedDieResult.sampling.budget_usage.raw_rng_calls, 0n);
+assert.equal(oneSidedDieResult.sampling.trace_usage.entries, 4n);
+const assertProfileFixtureRejected = async (sampling, message) => {
+  const fixtureEngine = await engineWithProfileResponse(profileCounterResult(sampling));
+  assert.throws(() => fixtureEngine.rollProfile(initial, '{}', []), message);
+};
+await assertProfileFixtureRejected(
+  emptyTraceProfileSampling('257', '4097'),
+  /profile logical draw usage exceeds the web draw limit/,
+);
+await assertProfileFixtureRejected(
+  emptyTraceProfileSampling('0', '4097'),
+  /profile sampling\.trace_usage\.entries exceeds its supported range/,
+);
+await assertProfileFixtureRejected(
+  emptyTraceProfileSampling('1'),
+  /profile logical draw usage differs from retained raw values/,
+);
+await assertProfileFixtureRejected(
+  emptyTraceProfileSampling('0', '1'),
+  /profile trace usage differs from retained trace entries/,
+);
+const cumulativeProfileSampling = {
+  raw_values: [[], ['3']],
+  traces: [profileCounterTrace([]), profileCounterTrace(['3'])],
+  budget_usage: { work_units: '0', logical_draws: '1', raw_rng_calls: '2' },
+  trace_usage: { entries: '6' },
+};
+const cumulativeProfileResult = await (await engineWithProfileResponse(
+  profileCounterResult(cumulativeProfileSampling),
+)).rollProfile(initial, '{}', []);
+assert.deepEqual(cumulativeProfileResult.sampling.raw_values, [[], [3n]]);
+assert.equal(cumulativeProfileResult.sampling.budget_usage.logical_draws, 1n);
+assert.equal(cumulativeProfileResult.sampling.budget_usage.raw_rng_calls, 2n);
+assert.equal(cumulativeProfileResult.sampling.trace_usage.entries, 6n);
+assert.deepEqual(cumulativeProfileResult.sampling.traces.map((trace) => trace.entries.length), [2, 4]);
 const manualProfile = engine.evaluateProfile(
   nativeProfileJson,
   profileInput,
