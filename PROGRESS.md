@@ -381,6 +381,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2B isolated worker `85ff90f7-052c-4fa` dispatched from clean `11e4f09` for exact keep/drop compositions with bounds and counting, including creation-order-sensitive checked sums. Rerolls and explosions remain out of scope for this slice.
 
+- P09-E2B worker `85ff90f7-052c-4fa` reached its turn limit after saving draft `3b1e7f3` (OpenAI `gpt-6-luna`, Max confirmed). Integrated at `5547fc9` for verification only: private histogram and ordered-state paths plus six focused selection tests. Coordinator workspace and package-isolated probability-only tests/lint, bare-WASM mixed compile, strict mixed Rustdoc and diff/protected checks passed. Mixed native tests failed the stale bounds fixture that expects keep/drop unsupported; fmt failed and strict mixed Clippy reported two extreme comparisons, one redundant conversion and one manual saturating arithmetic diagnostic (`/tmp/fourfaam-p09e2b.nNJfiP`). Coordinator also noted the histogram denominator clone precedes its preflight. Independent reviewer `b4502fa2-3354-4be` and disjoint guide/fixture worker `23d4cef2-c49b-4ff` dispatched on `5547fc9`. P09-E2B is not accepted.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
