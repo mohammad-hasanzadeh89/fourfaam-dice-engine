@@ -18,15 +18,15 @@ pub(super) enum AstJsonText<'a> {
     TooLarge,
 }
 
-impl<'de> serde::Deserialize<'de> for AstJsonText<'de> {
+impl<'de: 'a, 'a> serde::Deserialize<'de> for AstJsonText<'a> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        struct AstJsonTextVisitor;
+        struct AstJsonTextVisitor<'a>(std::marker::PhantomData<&'a ()>);
 
-        impl<'de> Visitor<'de> for AstJsonTextVisitor {
-            type Value = AstJsonText<'de>;
+        impl<'de: 'a, 'a> Visitor<'de> for AstJsonTextVisitor<'a> {
+            type Value = AstJsonText<'a>;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 formatter.write_str("native FDN AST JSON text no longer than 32768 UTF-8 bytes")
@@ -70,7 +70,7 @@ impl<'de> serde::Deserialize<'de> for AstJsonText<'de> {
             }
         }
 
-        deserializer.deserialize_str(AstJsonTextVisitor)
+        deserializer.deserialize_str(AstJsonTextVisitor(std::marker::PhantomData))
     }
 }
 
