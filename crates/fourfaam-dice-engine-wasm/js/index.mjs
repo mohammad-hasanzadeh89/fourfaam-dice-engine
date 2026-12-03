@@ -106,6 +106,57 @@ function requireBigInt(value, label, min, max) {
   return value.toString(10);
 }
 
+function entropyUnavailable() {
+  return new FourFaamWasmError(
+    'entropy_unavailable',
+    'Web Crypto-compatible entropy is unavailable',
+  );
+}
+
+function entropyAcquisitionFailed() {
+  return new FourFaamWasmError(
+    'entropy_acquisition_failed',
+    'Web Crypto entropy acquisition failed',
+  );
+}
+
+function acquireEntropySeed(cryptoOption) {
+  let provider = cryptoOption;
+  if (provider === undefined) {
+    try {
+      provider = globalThis.crypto;
+    } catch {
+      throw entropyAcquisitionFailed();
+    }
+  }
+  if (
+    provider === null ||
+    (typeof provider !== 'object' && typeof provider !== 'function')
+  ) {
+    throw entropyUnavailable();
+  }
+
+  let getRandomValues;
+  try {
+    getRandomValues = provider.getRandomValues;
+  } catch {
+    throw entropyAcquisitionFailed();
+  }
+  if (typeof getRandomValues !== 'function') throw entropyUnavailable();
+
+  // Do not expose a buffer the provider might retain or continue mutating.
+  const providerSeed = new Uint8Array(32);
+  try {
+    const returned = Reflect.apply(getRandomValues, provider, [providerSeed]);
+    if (returned !== providerSeed) {
+      throw new TypeError('getRandomValues must return the supplied byte array');
+    }
+  } catch {
+    throw entropyAcquisitionFailed();
+  }
+  return Uint8Array.from(providerSeed);
+}
+
 function parseCanonicalUnsigned(value, label, max) {
   if (typeof value !== 'string' || !/^(?:0|[1-9][0-9]*)$/.test(value)) {
     throw new Error(`${label} is not a canonical unsigned decimal string`);
@@ -759,6 +810,40 @@ export async function createFourFaamDiceEngine(source) {
     return requireSuccess(decoded);
   }
 
+  function createSnapshot(seed, stream = 0n) {
+    if (!(seed instanceof Uint8Array)) {
+      throw new TypeError('seed must be a Uint8Array');
+    }
+    if (seed.byteLength !== 32) throw new RangeError('seed must contain exactly 32 bytes');
+    const streamText = requireBigInt(stream, 'stream', 0n, U64_MAX);
+    const result = request({
+      abi_version: ABI_VERSION,
+      op: 'create_snapshot',
+      seed: Array.from(seed),
+      stream: streamText,
+    });
+    return portableSnapshotResponse(result);
+  }
+
+  function createEntropySnapshot(options = {}) {
+    const config = requireObject(options, 'options');
+    rejectUnknownKeys(config, ['crypto', 'stream'], 'options');
+    const streamOption = config.stream;
+    const stream = streamOption === undefined ? 0n : streamOption;
+    // Reject invalid stream values before inspecting a crypto getter or provider.
+    requireBigInt(stream, 'stream', 0n, U64_MAX);
+
+    let cryptoOption;
+    try {
+      cryptoOption = config.crypto;
+    } catch {
+      throw entropyAcquisitionFailed();
+    }
+    const seed = acquireEntropySeed(cryptoOption);
+    const snapshot = createSnapshot(seed, stream);
+    return Object.freeze({ seed, snapshot });
+  }
+
   return Object.freeze({
     abiVersion: ABI_VERSION,
     roundExact(value, config = {}) {
@@ -812,20 +897,8 @@ export async function createFourFaamDiceEngine(source) {
       }
       return rounded;
     },
-    createSnapshot(seed, stream = 0n) {
-      if (!(seed instanceof Uint8Array)) {
-        throw new TypeError('seed must be a Uint8Array');
-      }
-      if (seed.byteLength !== 32) throw new RangeError('seed must contain exactly 32 bytes');
-      const streamText = requireBigInt(stream, 'stream', 0n, U64_MAX);
-      const result = request({
-        abi_version: ABI_VERSION,
-        op: 'create_snapshot',
-        seed: Array.from(seed),
-        stream: streamText,
-      });
-      return portableSnapshotResponse(result);
-    },
+    createSnapshot,
+    createEntropySnapshot,
     validateSnapshot(snapshot) {
       const wireSnapshot = snapshotInputToWire(snapshot);
       const result = request({

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   createFourFaamDiceEngine,
@@ -114,6 +115,103 @@ const initial = engine.createSnapshot(seed);
 assert.deepEqual(Array.from(initial.seed), Array.from(seed));
 assert.equal(initial.stream, 0n);
 assert.equal(initial.word_position, 0n);
+
+// Entropy is explicit and uses the caller-supplied official Node Web Crypto API.
+const nodeEntropy = engine.createEntropySnapshot({ crypto: webcrypto, stream: 23n });
+assert.equal(nodeEntropy.seed.byteLength, 32);
+assert.equal(nodeEntropy.snapshot.stream, 23n);
+assert.equal(nodeEntropy.snapshot.word_position, 0n);
+assert.notStrictEqual(nodeEntropy.seed, nodeEntropy.snapshot.seed);
+const entropyRoll = engine.rollDice(nodeEntropy.snapshot, 4n, 6n);
+const entropyReplay = engine.rollDice(
+  engine.createSnapshot(nodeEntropy.seed, nodeEntropy.snapshot.stream),
+  4n,
+  6n,
+);
+const nodeEntropyReplayOkay = entropyRoll.values.every(
+  (value, index) => value === entropyReplay.values[index],
+) && entropyRoll.snapshot.word_position === entropyReplay.snapshot.word_position;
+assert.equal(nodeEntropyReplayOkay, true);
+
+const fakeSeed = Uint8Array.from({ length: 32 }, (_, index) => 255 - index);
+let fakeCalls = 0;
+let fakeMethodReads = 0;
+let providerBuffer;
+const fakeProvider = {
+  get getRandomValues() {
+    fakeMethodReads += 1;
+    return function (array) {
+      fakeCalls += 1;
+      assert.strictEqual(this, fakeProvider, 'provider receiver must be preserved');
+      assert.ok(array instanceof Uint8Array);
+      assert.equal(array.byteLength, 32);
+      providerBuffer = array;
+      array.set(fakeSeed);
+      return array;
+    };
+  },
+};
+let fakeCryptoOptionReads = 0;
+const fakeOptions = {
+  stream: 42n,
+  get crypto() {
+    fakeCryptoOptionReads += 1;
+    return fakeProvider;
+  },
+};
+const fakeEntropy = engine.createEntropySnapshot(fakeOptions);
+assert.equal(fakeCalls, 1);
+assert.equal(fakeMethodReads, 1);
+assert.equal(fakeCryptoOptionReads, 1);
+assert.deepEqual(Array.from(fakeEntropy.seed), Array.from(fakeSeed));
+assert.deepEqual(Array.from(fakeEntropy.snapshot.seed), Array.from(fakeSeed));
+assert.notStrictEqual(fakeEntropy.seed, fakeEntropy.snapshot.seed);
+assert.equal(fakeEntropy.snapshot.stream, 42n);
+providerBuffer.fill(0);
+assert.deepEqual(Array.from(fakeEntropy.seed), Array.from(fakeSeed));
+fakeEntropy.snapshot.seed[0] ^= 0xff;
+assert.equal(fakeEntropy.seed[0], fakeSeed[0]);
+
+let invalidStreamCryptoReads = 0;
+let invalidStreamReads = 0;
+const invalidStreamOptions = {
+  get stream() {
+    invalidStreamReads += 1;
+    return -1n;
+  },
+  get crypto() {
+    invalidStreamCryptoReads += 1;
+    return fakeProvider;
+  },
+};
+assert.throws(() => engine.createEntropySnapshot(invalidStreamOptions), RangeError);
+assert.equal(invalidStreamReads, 1, 'stream option getters must be read once');
+assert.equal(invalidStreamCryptoReads, 0, 'invalid streams must not inspect entropy providers');
+assert.equal(fakeCalls, 1);
+const assertEntropyError = (operation, code) => {
+  assert.throws(operation, (error) =>
+    error instanceof FourFaamWasmError &&
+    error.code === code &&
+    !Object.hasOwn(error, 'seed') &&
+    !Object.hasOwn(error, 'snapshot'));
+};
+assertEntropyError(() => engine.createEntropySnapshot({ crypto: null }), 'entropy_unavailable');
+assertEntropyError(() => engine.createEntropySnapshot({ crypto: {} }), 'entropy_unavailable');
+assertEntropyError(() => engine.createEntropySnapshot({
+  get crypto() { throw new Error('test crypto getter'); },
+}), 'entropy_acquisition_failed');
+assertEntropyError(() => engine.createEntropySnapshot({
+  crypto: {
+    get getRandomValues() { throw new Error('test method getter'); },
+  },
+}), 'entropy_acquisition_failed');
+assertEntropyError(() => engine.createEntropySnapshot({
+  crypto: {
+    getRandomValues() { throw new Error('test provider failure'); },
+  },
+}), 'entropy_acquisition_failed');
+// Deterministic entry points remain fully usable independently of host entropy.
+assert.deepEqual(engine.rollDice(initial, 4n, 6n).values, [3n, 2n, 2n, 5n]);
 
 // Independent raw ChaCha8 vectors in docs/phase-1-rng-vectors.md, combined
 // with the separately specified sampling-v1 multiply-high mapping, give these
