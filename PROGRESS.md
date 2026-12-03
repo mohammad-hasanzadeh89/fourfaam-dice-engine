@@ -427,6 +427,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - C3 independent retry `4b1d14ee-9816-436` (OpenAI `gpt-6-luna`, Max confirmed) submitted a scoped report at the turn limit: 15 reroll and 8 selection tests passed, with no numerical defect found. Blocking P2 by inspection: early mixed-reroll BigInt operations do not include the allocated replacement-position vector in the current live estimate, and later candidate preflights omit still-live scale/stage-scale payloads. Reachable mixed-pool path identified, no numeric cap reproduction. The reviewer found no separate bypass in the immediately corrected bound observation and did not independently verify recursion combined with selection. Targeted R1 dispatched from `29f3959`: source lane `193d4772-3c3e-47f` for overlapping memory, scratch and stale guide; disjoint test lane `17045714-e920-4ba` for a recursive mixed exact-mass regression. C3 remains open.
 
+- C3 R1 test `1d28052` (worker `17045714-e920-4ba`, OpenAI `gpt-6-luna`, Max confirmed) integrated at `c24c903`. An independent 25-tuple calculation for `KeepLowest(1)` then recursive reroll on duplicate physical zeros verifies terminal masses `56/75` and `19/75` with zero failure. Existing nonmixed recursive coverage is unchanged. Coordinator fmt, strict no-default mixed test Clippy and all 16 reroll tests passed; the memory repair remains in the source lane.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
