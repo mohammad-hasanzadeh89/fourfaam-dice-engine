@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 
 mod expression_ast;
+mod expression_metadata;
 mod profile;
 
 use fourfaam_dice_engine::exact::{
@@ -128,6 +129,22 @@ struct ValidateExpressionAstRequest<'a> {
     op: String,
     #[serde(borrow)]
     ast_json: expression_ast::AstJsonText<'a>,
+}
+
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct DescribeExpressionAstRequest<'a> {
+    abi_version: u32,
+    op: String,
+    #[serde(borrow)]
+    ast_json: expression_ast::AstJsonText<'a>,
+}
+
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpressionVocabularyRequest {
+    abi_version: u32,
+    op: String,
 }
 
 #[derive(Debug, DeriveDeserialize)]
@@ -260,6 +277,8 @@ enum Response {
     FormatExpressionSuccess(FormatExpressionSuccessResponse),
     ParseExpressionAstSuccess(ParseExpressionAstSuccessResponse),
     ValidateExpressionAstSuccess(ValidateExpressionAstSuccessResponse),
+    ExpressionDescriptionSuccess(ExpressionDescriptionSuccessResponse),
+    ExpressionVocabularySuccess(ExpressionVocabularySuccessResponse),
     ExpressionSuccess(ExpressionSuccessResponse),
     FourFaam6ResolveSuccess(FourFaam6ResolveSuccessResponse),
     FourFaam6RollSuccess(FourFaam6RollSuccessResponse),
@@ -342,6 +361,20 @@ struct ValidateExpressionAstSuccessResponse {
     abi_version: u32,
     ok: bool,
     result: EmptyResult,
+}
+
+#[derive(Serialize)]
+struct ExpressionDescriptionSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: expression_metadata::DescriptionResult,
+}
+
+#[derive(Serialize)]
+struct ExpressionVocabularySuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: expression_metadata::VocabularyResult,
 }
 
 #[derive(Serialize)]
@@ -522,6 +555,8 @@ fn execute_json(input: &[u8]) -> Response {
         "format_expression" => execute_format_expression(input),
         "parse_expression" => execute_parse_expression_ast(input),
         "validate_expression_ast" => execute_validate_expression_ast(input),
+        "describe_expression_ast" => execute_describe_expression_ast(input),
+        "expression_vocabulary" => execute_expression_vocabulary(input),
         "roll_expression" => execute_roll_expression(input),
         "roll_expression_ast" => execute_roll_expression_ast(input),
         "resolve_fourfaam6" => execute_resolve_fourfaam6(input),
@@ -866,6 +901,49 @@ fn execute_validate_expression_ast(input: &[u8]) -> Response {
         abi_version: ABI_VERSION,
         ok: true,
         result: EmptyResult {},
+    })
+}
+
+fn execute_describe_expression_ast(input: &[u8]) -> Response {
+    let request: DescribeExpressionAstRequest<'_> = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "describe_expression_ast" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+    let expression = match decode_expression_ast(request.ast_json) {
+        Ok(expression) => expression,
+        Err(error) => return expression_ast_decode_error(error),
+    };
+    if let Err(error) = expression.validate(ExpressionLimits::default()) {
+        return expression_ast_validation_error(error);
+    }
+    Response::ExpressionDescriptionSuccess(ExpressionDescriptionSuccessResponse {
+        abi_version: ABI_VERSION,
+        ok: true,
+        result: expression_metadata::describe(&expression),
+    })
+}
+
+fn execute_expression_vocabulary(input: &[u8]) -> Response {
+    let request: ExpressionVocabularyRequest = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "expression_vocabulary" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+    Response::ExpressionVocabularySuccess(ExpressionVocabularySuccessResponse {
+        abi_version: ABI_VERSION,
+        ok: true,
+        result: expression_metadata::vocabulary(),
     })
 }
 
@@ -1346,6 +1424,22 @@ impl Buffers {
                     Err(_) => self.write_fallback(),
                 }
             }
+            Err(_)
+                if matches!(
+                    response,
+                    Response::ExpressionDescriptionSuccess(_)
+                        | Response::ExpressionVocabularySuccess(_)
+                ) =>
+            {
+                let resource_limit = Response::failure(
+                    "resource_limit_exceeded",
+                    "FDN metadata response exceeds the fixed ABI response-byte limit",
+                );
+                match self.encode_response(&resource_limit) {
+                    Ok(encoded_len) => self.output_len = encoded_len,
+                    Err(_) => self.write_fallback(),
+                }
+            }
             Err(_) if matches!(response, Response::ExpressionSuccess(_)) => {
                 let resource_limit = Response::failure(
                     "resource_limit_exceeded",
@@ -1477,6 +1571,7 @@ pub extern "C" fn fourfaam_wasm_execute(input_len: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use fourfaam_dice_engine::fdn;
     use serde_json::{Value, json};
 
     use super::{ABI_VERSION, BUFFER_CAPACITY, Buffers, STATUS_READY, execute_json};
@@ -1557,6 +1652,21 @@ mod tests {
             "abi_version": 1,
             "op": "validate_expression_ast",
             "ast_json": ast_json,
+        })
+    }
+
+    fn describe_expression_ast_request(ast_json: &str) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "describe_expression_ast",
+            "ast_json": ast_json,
+        })
+    }
+
+    fn expression_vocabulary_request() -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "expression_vocabulary",
         })
     }
 
@@ -2082,6 +2192,256 @@ mod tests {
         let too_large_ast = response(parse_expression_ast_request(&too_large_source));
         assert_eq!(too_large_ast["ok"], false);
         assert_eq!(too_large_ast["error"]["code"], "resource_limit_exceeded");
+    }
+
+    #[test]
+    fn expression_description_projects_native_nodes_children_and_nullable_measurements() {
+        let source = "min(3, clamp(2, 1, 4))";
+        let parsed = response(parse_expression_ast_request(source));
+        assert_eq!(parsed["ok"], true);
+        let ast_json = parsed["result"]["ast_json"].as_str().unwrap();
+        let described = response(describe_expression_ast_request(ast_json));
+        assert_eq!(described["ok"], true);
+
+        let expression = fdn::parse(source).unwrap();
+        let native = fdn::describe(&expression);
+        let result = &described["result"];
+        assert_eq!(result["fdn_version"], native.version());
+        assert_eq!(result["root"], native.root().as_u32());
+        let measurements = native.measurements();
+        assert_eq!(
+            result["measurements"],
+            json!({
+                "structural_nodes": measurements.structural_nodes().to_string(),
+                "scalar_depth": measurements.scalar_depth().to_string(),
+                "minimum_logical_draws": measurements.minimum_logical_draws().to_string(),
+                "minimum_raw_rng_calls": measurements.minimum_raw_rng_calls().to_string(),
+                "maximum_logical_draws": measurements.maximum_logical_draws().map(|value| value.to_string()),
+            })
+        );
+
+        let output_nodes = result["nodes"].as_array().unwrap();
+        let native_nodes = native.nodes().collect::<Vec<_>>();
+        assert_eq!(output_nodes.len(), native_nodes.len());
+        for (output, described_node) in output_nodes.iter().zip(native_nodes) {
+            assert_eq!(output["id"], described_node.id().as_u32());
+            assert_eq!(
+                output["kind"],
+                match described_node.node() {
+                    fdn::ScalarNode::Integer(_) => "integer",
+                    fdn::ScalarNode::DicePool(_) => "dice_pool",
+                    fdn::ScalarNode::Unary { .. } => "unary",
+                    fdn::ScalarNode::Binary { .. } => "binary",
+                    fdn::ScalarNode::FunctionCall { .. } => "function_call",
+                }
+            );
+            let output_children = output["children"].as_array().unwrap();
+            let native_children = described_node.children().collect::<Vec<_>>();
+            assert_eq!(output_children.len(), native_children.len());
+            for (output_child, native_child) in output_children.iter().zip(native_children) {
+                let (role, argument_index) = match native_child.role() {
+                    fdn::ChildRole::UnaryOperand => ("unary_operand", None),
+                    fdn::ChildRole::BinaryLeft => ("binary_left", None),
+                    fdn::ChildRole::BinaryRight => ("binary_right", None),
+                    fdn::ChildRole::FunctionArgument(index) => ("function_argument", Some(index)),
+                };
+                assert_eq!(output_child["node"], native_child.node().as_u32());
+                assert_eq!(output_child["role"], role);
+                assert_eq!(output_child["argument_index"], json!(argument_index));
+            }
+        }
+        let root = &result["nodes"][native.root().as_u32() as usize];
+        assert_eq!(root["kind"], "function_call");
+        assert_eq!(root["children"][0]["argument_index"], 0);
+        assert_eq!(root["children"][0]["node"], 0);
+        assert_eq!(root["children"][1]["argument_index"], 1);
+        assert_eq!(root["children"][1]["node"], 4);
+        let nested = &result["nodes"][4];
+        assert_eq!(nested["children"][0]["node"], 1);
+        assert_eq!(nested["children"][1]["node"], 2);
+        assert_eq!(nested["children"][2]["node"], 3);
+
+        let binary_ast = response(parse_expression_ast_request("10-3"));
+        let binary = response(describe_expression_ast_request(
+            binary_ast["result"]["ast_json"].as_str().unwrap(),
+        ));
+        assert_eq!(binary["ok"], true);
+        assert_eq!(binary["result"]["nodes"][2]["kind"], "binary");
+        assert_eq!(
+            binary["result"]["nodes"][2]["children"][0]["role"],
+            "binary_left"
+        );
+        assert_eq!(binary["result"]["nodes"][2]["children"][0]["node"], 0);
+        assert_eq!(
+            binary["result"]["nodes"][2]["children"][0]["argument_index"],
+            Value::Null
+        );
+        assert_eq!(
+            binary["result"]["nodes"][2]["children"][1]["role"],
+            "binary_right"
+        );
+        assert_eq!(binary["result"]["nodes"][2]["children"][1]["node"], 1);
+        assert_eq!(
+            binary["result"]["nodes"][2]["children"][1]["argument_index"],
+            Value::Null
+        );
+
+        let unbounded_source = "1d6!";
+        let unbounded_ast = response(parse_expression_ast_request(unbounded_source));
+        let unbounded = response(describe_expression_ast_request(
+            unbounded_ast["result"]["ast_json"].as_str().unwrap(),
+        ));
+        let unbounded_expression = fdn::parse(unbounded_source).unwrap();
+        assert_eq!(
+            fdn::describe(&unbounded_expression)
+                .measurements()
+                .maximum_logical_draws(),
+            None
+        );
+        assert_eq!(
+            unbounded["result"]["measurements"]["maximum_logical_draws"],
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn expression_vocabulary_matches_native_metadata_and_uses_stable_enum_names() {
+        fn category_name(category: fdn::VocabularyCategory) -> &'static str {
+            match category {
+                fdn::VocabularyCategory::Literal => "literal",
+                fdn::VocabularyCategory::DicePool => "dice_pool",
+                fdn::VocabularyCategory::FaceDefinition => "face_definition",
+                fdn::VocabularyCategory::Selection => "selection",
+                fdn::VocabularyCategory::Reroll => "reroll",
+                fdn::VocabularyCategory::Explosion => "explosion",
+                fdn::VocabularyCategory::FaceBound => "face_bound",
+                fdn::VocabularyCategory::Counting => "counting",
+                fdn::VocabularyCategory::Comparison => "comparison",
+                fdn::VocabularyCategory::CountShorthand => "count_shorthand",
+                fdn::VocabularyCategory::Arithmetic => "arithmetic",
+                fdn::VocabularyCategory::Function => "function",
+                fdn::VocabularyCategory::Delimiter => "delimiter",
+                fdn::VocabularyCategory::Whitespace => "whitespace",
+            }
+        }
+        fn operand_name(operand: fdn::OperandType) -> &'static str {
+            match operand {
+                fdn::OperandType::UnsignedInteger => "unsigned_integer",
+                fdn::OperandType::SignedInteger => "signed_integer",
+                fdn::OperandType::Condition => "condition",
+                fdn::OperandType::NumericExpression => "numeric_expression",
+                fdn::OperandType::FaceDefinition => "face_definition",
+                fdn::OperandType::FaceList => "face_list",
+            }
+        }
+        fn cardinality_name(cardinality: fdn::OperandCardinality) -> &'static str {
+            match cardinality {
+                fdn::OperandCardinality::Required => "required",
+                fdn::OperandCardinality::Optional => "optional",
+                fdn::OperandCardinality::OneOrMore => "one_or_more",
+                fdn::OperandCardinality::ZeroOrMore => "zero_or_more",
+            }
+        }
+
+        let output = response(expression_vocabulary_request());
+        assert_eq!(output["ok"], true);
+        let native = fdn::vocabulary();
+        assert_eq!(output["result"]["fdn_version"], native.version());
+        let entries = output["result"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), native.entries().len());
+        for (output, native) in entries.iter().zip(native.iter()) {
+            assert_eq!(output.as_object().unwrap().len(), 10);
+            assert_eq!(output["token"], native.token());
+            assert_eq!(output["category"], category_name(native.category()));
+            assert_eq!(
+                output["operands"],
+                json!(
+                    native
+                        .operands()
+                        .iter()
+                        .copied()
+                        .map(operand_name)
+                        .collect::<Vec<_>>()
+                )
+            );
+            assert_eq!(
+                output["operand_cardinalities"],
+                json!(
+                    native
+                        .operand_cardinalities()
+                        .iter()
+                        .copied()
+                        .map(cardinality_name)
+                        .collect::<Vec<_>>()
+                )
+            );
+            assert_eq!(output["min_arity"], native.min_arity());
+            assert_eq!(output["max_arity"], json!(native.max_arity()));
+            assert_eq!(output["precedence"], json!(native.precedence()));
+            assert_eq!(output["aliases"], json!(native.aliases()));
+            assert_eq!(output["contextual"], native.is_contextual());
+            assert_eq!(output["description"], native.description());
+        }
+        let custom_face_list = entries.iter().find(|entry| entry["token"] == "[").unwrap();
+        assert_eq!(
+            custom_face_list["operand_cardinalities"],
+            json!(["one_or_more"])
+        );
+        assert_eq!(custom_face_list["min_arity"], 1);
+        assert_eq!(custom_face_list["max_arity"], Value::Null);
+        let unsigned_literal = entries
+            .iter()
+            .find(|entry| entry["token"] == "uint")
+            .unwrap();
+        assert_eq!(unsigned_literal["precedence"], Value::Null);
+    }
+
+    #[test]
+    fn expression_metadata_requests_are_strict_versioned_and_bounded() {
+        let invalid_ast = response(describe_expression_ast_request("{}"));
+        assert_eq!(invalid_ast["ok"], false);
+        assert_eq!(invalid_ast["error"]["code"], "invalid_expression");
+
+        let mut wrong_version = expression_vocabulary_request();
+        wrong_version["abi_version"] = json!(2);
+        assert_eq!(
+            response(wrong_version)["error"]["code"],
+            "unsupported_version"
+        );
+
+        let mut unknown_vocabulary_field = expression_vocabulary_request();
+        unknown_vocabulary_field["extra"] = json!(true);
+        assert_eq!(
+            response(unknown_vocabulary_field)["error"]["code"],
+            "invalid_request"
+        );
+        assert_eq!(
+            response(json!({"op":"expression_vocabulary"}))["error"]["code"],
+            "invalid_request"
+        );
+
+        let duplicate = response_raw(
+            br#"{"abi_version":1,"op":"describe_expression_ast","ast_json":"{}","ast_json":"{}"}"#,
+        );
+        assert_eq!(duplicate["error"]["code"], "invalid_request");
+        let unknown = response(json!({
+            "abi_version": 1,
+            "op": "describe_expression_ast",
+            "ast_json": "{}",
+            "extra": true,
+        }));
+        assert_eq!(unknown["error"]["code"], "invalid_request");
+
+        let parsed = response(parse_expression_ast_request("1"));
+        let ast_json = parsed["result"]["ast_json"].as_str().unwrap();
+        let oversized = format!(
+            "{ast_json}{}",
+            " ".repeat(super::expression_ast::MAX_AST_JSON_BYTES - ast_json.len() + 1)
+        );
+        assert_eq!(
+            response(describe_expression_ast_request(&oversized))["error"]["code"],
+            "resource_limit_exceeded"
+        );
     }
 
     #[test]
