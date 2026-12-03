@@ -19,6 +19,10 @@ use fourfaam_dice_engine::fdn::{
 };
 use fourfaam_dice_engine::rng::{ChaCha8Rng, RngSnapshot, Seed256};
 use fourfaam_dice_engine::{Budget, BudgetUsage, Error as DiceError, Limits, dice};
+use fourfaam_dice_engine::fourfaam6::{
+    FourFaam6Configuration, FourFaam6Error, FourFaam6ResultSnapshot, OutcomePercentages,
+    standard_profile,
+};
 use serde::de::Deserialize;
 use serde::{Deserialize as DeriveDeserialize, Serialize};
 use serde_json::value::RawValue;
@@ -106,6 +110,73 @@ struct RollExpressionRequest<'a> {
     source: String,
 }
 
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct ResolveFourFaam6Request<'a> {
+    abi_version: u32,
+    op: String,
+    faces: [u8; 4],
+    #[serde(borrow)]
+    configuration: &'a RawValue,
+    #[serde(default)]
+    percentages: OptionalRawValue,
+}
+
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct RollFourFaam6Request<'a> {
+    abi_version: u32,
+    op: String,
+    #[serde(borrow)]
+    snapshot: &'a RawValue,
+    #[serde(borrow)]
+    configuration: &'a RawValue,
+    #[serde(default)]
+    percentages: OptionalRawValue,
+}
+
+#[derive(Debug, Default)]
+enum OptionalRawValue {
+    #[default]
+    Missing,
+    Null,
+    Value(Box<RawValue>),
+}
+
+impl<'de> Deserialize<'de> for OptionalRawValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct OptionalRawValueVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for OptionalRawValueVisitor {
+            type Value = OptionalRawValue;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a typed value or an omitted field")
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(OptionalRawValue::Null)
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(OptionalRawValue::Null)
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                Box::<RawValue>::deserialize(deserializer).map(OptionalRawValue::Value)
+            }
+        }
+
+        deserializer.deserialize_option(OptionalRawValueVisitor)
+    }
+}
+
 /// An Option field wrapper which does not make an omitted field default to None.
 #[derive(Debug, Default)]
 enum RequiredNullableString {
@@ -157,6 +228,8 @@ enum Response {
     DiceSuccess(DiceSuccessResponse),
     FormatExpressionSuccess(FormatExpressionSuccessResponse),
     ExpressionSuccess(ExpressionSuccessResponse),
+    FourFaam6ResolveSuccess(FourFaam6ResolveSuccessResponse),
+    FourFaam6RollSuccess(FourFaam6RollSuccessResponse),
     Failure(FailureResponse),
 }
 
@@ -234,6 +307,39 @@ struct ExpressionResult {
     budget_usage: UsageResult,
     trace_usage: TraceUsageResult,
     trace: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct FourFaam6ResolveSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: FourFaam6ResolveResult,
+}
+
+#[derive(Serialize)]
+struct FourFaam6RollSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: FourFaam6RollResult,
+}
+
+#[derive(Serialize)]
+struct FourFaam6ResolveResult {
+    tier_number: u8,
+    tier_index: u8,
+    direct_percentage: String,
+    saving_throw_percentage: String,
+    details: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct FourFaam6RollResult {
+    tier_number: u8,
+    tier_index: u8,
+    direct_percentage: String,
+    saving_throw_percentage: String,
+    details: serde_json::Value,
+    snapshot: RngSnapshot,
 }
 
 #[derive(Serialize)]
@@ -352,6 +458,8 @@ fn execute_json(input: &[u8]) -> Response {
         "roll_dice" => execute_roll_dice(input),
         "format_expression" => execute_format_expression(input),
         "roll_expression" => execute_roll_expression(input),
+        "resolve_fourfaam6" => execute_resolve_fourfaam6(input),
+        "roll_fourfaam6" => execute_roll_fourfaam6(input),
         _ => Response::failure(
             "unknown_operation",
             "operation is not supported by ABI version 1",
@@ -700,6 +808,185 @@ fn execute_roll_expression(input: &[u8]) -> Response {
             trace,
         },
     })
+}
+
+fn execute_resolve_fourfaam6(input: &[u8]) -> Response {
+    let request: ResolveFourFaam6Request<'_> = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "resolve_fourfaam6" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+    if !request.faces.iter().all(|face| (1..=6).contains(face)) {
+        return Response::failure("invalid_faces", "4Faam6 faces must be legal d6 values in 1..=6");
+    }
+    let configuration = match decode_fourfaam6_configuration(request.configuration) {
+        Ok(configuration) => configuration,
+        Err(error) => return Response::failure_body(error),
+    };
+    let percentages = match decode_fourfaam6_percentages(request.percentages) {
+        Ok(percentages) => percentages,
+        Err(error) => return Response::failure_body(error),
+    };
+    let profile = match standard_profile() {
+        Ok(profile) => profile,
+        Err(_) => {
+            return Response::failure(
+                "profile_unavailable",
+                "canonical standard 4Faam6 profile could not be constructed",
+            );
+        }
+    };
+    let result = match profile.resolve(request.faces, configuration.as_options()) {
+        Ok(result) => result,
+        Err(error) => return fourfaam6_error(error),
+    };
+    let details = match capture_fourfaam6_details(&result) {
+        Ok(details) => details,
+        Err(response) => return response,
+    };
+    Response::FourFaam6ResolveSuccess(FourFaam6ResolveSuccessResponse {
+        abi_version: ABI_VERSION,
+        ok: true,
+        result: FourFaam6ResolveResult {
+            tier_number: result.final_roller_tier.number(),
+            tier_index: result.tier_index.as_u8(),
+            direct_percentage: result.direct_percentage(&percentages).to_string(),
+            saving_throw_percentage: result.saving_throw_percentage(&percentages).to_string(),
+            details,
+        },
+    })
+}
+
+fn execute_roll_fourfaam6(input: &[u8]) -> Response {
+    let request: RollFourFaam6Request<'_> = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "roll_fourfaam6" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+    let snapshot = match decode_snapshot(request.snapshot) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Response::failure_body(error),
+    };
+    let mut rng = match ChaCha8Rng::restore(&snapshot) {
+        Ok(rng) => rng,
+        Err(_) => return Response::failure("invalid_snapshot", "RNG snapshot cannot be restored"),
+    };
+    let configuration = match decode_fourfaam6_configuration(request.configuration) {
+        Ok(configuration) => configuration,
+        Err(error) => return Response::failure_body(error),
+    };
+    let percentages = match decode_fourfaam6_percentages(request.percentages) {
+        Ok(percentages) => percentages,
+        Err(error) => return Response::failure_body(error),
+    };
+    let profile = match standard_profile() {
+        Ok(profile) => profile,
+        Err(_) => {
+            return Response::failure(
+                "profile_unavailable",
+                "canonical standard 4Faam6 profile could not be constructed",
+            );
+        }
+    };
+    let result = match profile.roll(configuration.as_options(), &mut rng) {
+        Ok(result) => result,
+        Err(error) => return fourfaam6_error(error),
+    };
+    let details = match capture_fourfaam6_details(&result) {
+        Ok(details) => details,
+        Err(response) => return response,
+    };
+    Response::FourFaam6RollSuccess(FourFaam6RollSuccessResponse {
+        abi_version: ABI_VERSION,
+        ok: true,
+        result: FourFaam6RollResult {
+            tier_number: result.final_roller_tier.number(),
+            tier_index: result.tier_index.as_u8(),
+            direct_percentage: result.direct_percentage(&percentages).to_string(),
+            saving_throw_percentage: result.saving_throw_percentage(&percentages).to_string(),
+            details,
+            snapshot: rng.snapshot(),
+        },
+    })
+}
+
+fn decode_fourfaam6_configuration(
+    value: &RawValue,
+) -> Result<FourFaam6Configuration, ErrorBody> {
+    serde_json::from_str(value.get()).map_err(|_| ErrorBody {
+        code: "invalid_configuration",
+        message: "configuration does not match the strict native 4Faam6 schema",
+        span: None,
+    })
+}
+
+fn decode_fourfaam6_percentages(
+    value: OptionalRawValue,
+) -> Result<OutcomePercentages, ErrorBody> {
+    match value {
+        OptionalRawValue::Missing => Ok(OutcomePercentages::default()),
+        OptionalRawValue::Null => Err(ErrorBody {
+            code: "invalid_percentages",
+            message: "percentages must be omitted or a strict native 4Faam6 percentage object",
+            span: None,
+        }),
+        OptionalRawValue::Value(value) => serde_json::from_str(value.get()).map_err(|_| ErrorBody {
+            code: "invalid_percentages",
+            message: "percentages do not match the strict native 4Faam6 schema",
+            span: None,
+        }),
+    }
+}
+
+fn fourfaam6_error(error: FourFaam6Error) -> Response {
+    match error {
+        FourFaam6Error::Options(_) => Response::failure(
+            "invalid_configuration",
+            "configuration is not valid for the standard 4Faam6 profile",
+        ),
+        FourFaam6Error::Profile(_) | FourFaam6Error::Sampling(_) => Response::failure(
+            "fourfaam6_evaluation_failed",
+            "canonical 4Faam6 profile evaluation failed",
+        ),
+        FourFaam6Error::OutputInvariant { .. } => Response::failure(
+            "internal_error",
+            "canonical 4Faam6 result did not match its typed output schema",
+        ),
+    }
+}
+
+fn capture_fourfaam6_details(
+    result: &fourfaam_dice_engine::fourfaam6::FourFaam6Result<'_, '_>,
+) -> Result<serde_json::Value, Response> {
+    let snapshot = FourFaam6ResultSnapshot::try_capture(result).map_err(|_| {
+        Response::failure(
+            "internal_error",
+            "canonical 4Faam6 diagnostic snapshot validation failed",
+        )
+    })?;
+    let encoded = serde_json::to_vec(&snapshot).map_err(|_| {
+        Response::failure("internal_error", "4Faam6 diagnostic snapshot encoding failed")
+    })?;
+    let checked: FourFaam6ResultSnapshot = serde_json::from_slice(&encoded).map_err(|_| {
+        Response::failure("internal_error", "4Faam6 diagnostic snapshot checked decode failed")
+    })?;
+    let mut details = serde_json::to_value(checked).map_err(|_| {
+        Response::failure("internal_error", "4Faam6 diagnostic snapshot conversion failed")
+    })?;
+    decimalize_trace_numbers(&mut details).map_err(|_| {
+        Response::failure("internal_error", "4Faam6 diagnostic integer conversion failed")
+    })?;
+    Ok(details)
 }
 
 fn parse_error(error: ParseError) -> Response {
