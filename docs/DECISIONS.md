@@ -50,6 +50,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D026 (Phase 9 analytical unbounded die, reviewed candidate `dd1392f`): a single standard die with more than one side exploding on its maximum offers exact integer-point mass, inclusive CDF, expected value and range `[1, unbounded]`, not a finite PMF. Exponentiation is bounded and checkpointed without truncating the tail, using documented conservative exponent/bit preflight. Support holes and CDF at zero still pay canonical `0/1` result accounting. This standalone API adds no FDN integration or unsupported symbolic query capability. See [the exploding-die probability guide](phase-9-probability-infinite.md).
 
+- D027 (Phase 9 finite FDN scalar foundation, reviewed candidate `4fdf9d0`): `finite_expression` revalidates the shared AST and uses the canonical checked scalar operators, caller-supplied rounding, and a single probability tracker. Independent ideal draws from unmodified standard, percentile, Fate and custom pools retain physical-slot multiplicity. Reachable checked pool or scalar arithmetic failures contribute explicit probability mass; validation, unsupported mechanics and analysis resource errors stay structured errors. Both operands are analyzed before failure-only composition is resolved; an empty product does not scan sibling support. Retained PMF storage is accounted incrementally; nonempty product scans are charged and checkpointed. No RNG, sampling-cap model, modifiers, native interchange or web transport at this checkpoint. See [the finite scalar guide](phase-9-probability-fdn-scalar.md).
+
 ## Entry template
 
 - ID / date / phase / status:

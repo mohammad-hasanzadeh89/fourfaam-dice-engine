@@ -369,6 +369,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E1-R2 `8f244b0` (OpenAI `gpt-6-luna`, Max confirmed) integrated for verification at `4fdf9d0`. Only scalar analyzer, tests, and guide changed. Eager child analysis still propagates structured errors; empty successful support now publishes failure mass 1 through the tracked builder, without a sibling scan. Nonempty preflight charges candidate passes and row scanning before inspection and checkpoints individual accesses. Coordinator locked/offline workspace and native probability-only/mixed/default-plus-probability/full tests, strict workspace and probability-only/mixed/full Clippy, bare-WASM probability-only/mixed compile, strict mixed Rustdoc with rendered public contract check, fmt/diff, and integrity passed (`/tmp/fourfaam-p09e1-r2.hNcsDF`); 12 focused scalar tests. Protected specs, lockfile, and license template unchanged. Independent closure reviewer `2e40a01c-8125-491` dispatched at `4fdf9d0`; slice remains open.
 
+- Independent P09-E1 closure `2e40a01c-8125-491` reported no blocker at `4fdf9d0` (OpenAI `gpt-6-luna`, Max confirmed). It passed 12 focused tests, mixed native suite, strict Rustdoc and fmt/diff. Independent `[i128::MAX]` failure-only plus `1d20000` probe preserved `DistributionEntries` cap 19,999/attempt 20,000 in both operand orders; with `1d2`, output was empty with failure mass 1. Empty-product early return verified by inspection; usage-only regression cannot independently detect deliberate uncharged scans, a nonblocking coverage caveat. P09-E1 closed at `4fdf9d0`; see D027. This is not Phase 9 acceptance.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
