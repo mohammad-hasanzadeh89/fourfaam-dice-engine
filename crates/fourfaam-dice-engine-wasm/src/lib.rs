@@ -922,10 +922,19 @@ fn execute_describe_expression_ast(input: &[u8]) -> Response {
     if let Err(error) = expression.validate(ExpressionLimits::default()) {
         return expression_ast_validation_error(error);
     }
+    let result = match expression_metadata::describe(&expression) {
+        Ok(result) => result,
+        Err(()) => {
+            return Response::failure(
+                "internal_error",
+                "FDN description violated a validated native invariant",
+            );
+        }
+    };
     Response::ExpressionDescriptionSuccess(ExpressionDescriptionSuccessResponse {
         abi_version: ABI_VERSION,
         ok: true,
-        result: expression_metadata::describe(&expression),
+        result,
     })
 }
 
@@ -2301,6 +2310,107 @@ mod tests {
         assert_eq!(
             unbounded["result"]["measurements"]["maximum_logical_draws"],
             Value::Null
+        );
+    }
+
+    #[test]
+    fn expression_description_includes_typed_data_and_ordered_native_details() {
+        fn describe_source(source: &str) -> Value {
+            let parsed = response(parse_expression_ast_request(source));
+            assert_eq!(parsed["ok"], true);
+            let ast_json = parsed["result"]["ast_json"].as_str().unwrap();
+            response(describe_expression_ast_request(ast_json))
+        }
+
+        let one = describe_source("1");
+        let two = describe_source("2");
+        assert_eq!(
+            one["result"]["nodes"][0]["data"],
+            json!({"integer": {"value": "1"}})
+        );
+        assert_eq!(
+            two["result"]["nodes"][0]["data"],
+            json!({"integer": {"value": "2"}})
+        );
+        assert_eq!(one["result"]["nodes"][0]["details"], json!([]));
+
+        let unary = describe_source("-(1)");
+        let unary_root = &unary["result"]["nodes"][1];
+        assert_eq!(unary_root["kind"], "unary");
+        assert_eq!(
+            unary_root["data"],
+            json!({"unary": {"operator": "minus", "operand": "0"}})
+        );
+        let binary = describe_source("10-3");
+        assert_eq!(
+            binary["result"]["nodes"][2]["data"],
+            json!({"binary": {"operator": "subtract", "left": "0", "right": "1"}})
+        );
+
+        let functions = describe_source("min(3, clamp(2, 1, 4))");
+        assert_eq!(
+            functions["result"]["nodes"][4]["data"],
+            json!({"function_call": {"function": "clamp"}})
+        );
+        assert_eq!(
+            functions["result"]["nodes"][5]["data"],
+            json!({"function_call": {"function": "min"}})
+        );
+        assert_eq!(
+            functions["result"]["nodes"][5]["details"],
+            json!([
+                {"argument": {"owner": "5", "position": "0", "child": "0"}},
+                {"argument": {"owner": "5", "position": "1", "child": "4"}},
+            ])
+        );
+
+        let pool = describe_source("2d[3,3,-1]ro=3ro=3kh1kh1");
+        let pool_node = &pool["result"]["nodes"][0];
+        assert_eq!(
+            pool_node["data"],
+            json!({"dice_pool": {"count": "2", "faces": "custom"}})
+        );
+        let details = pool_node["details"].as_array().unwrap();
+        assert_eq!(details.len(), 7);
+        assert_eq!(details[0]["custom_face"]["position"], "0");
+        assert_eq!(details[0]["custom_face"]["value"], "3");
+        assert_eq!(details[1]["custom_face"]["position"], "1");
+        assert_eq!(details[1]["custom_face"]["value"], "3");
+        assert_eq!(details[2]["custom_face"]["position"], "2");
+        assert_eq!(details[2]["custom_face"]["value"], "-1");
+        assert_eq!(
+            details[3]["modifier"]["modifier"],
+            json!({"reroll": {
+                "mode": "once",
+                "condition": {"comparison": "equal", "value": "3"},
+            }})
+        );
+        assert_eq!(
+            details[4]["modifier"]["modifier"],
+            json!({"reroll": {
+                "mode": "once",
+                "condition": {"comparison": "equal", "value": "3"},
+            }})
+        );
+        assert_eq!(
+            details[5]["modifier"]["modifier"],
+            json!({"keep_highest": {"count": "1"}})
+        );
+        assert_eq!(
+            details[6]["modifier"]["modifier"],
+            json!({"keep_highest": {"count": "1"}})
+        );
+        for (detail, position) in details[3..].iter().zip(["0", "1", "2", "3"]) {
+            assert_eq!(detail["modifier"]["position"], position);
+        }
+
+        let maximum_sides = describe_source("1d18446744073709551615");
+        assert_eq!(
+            maximum_sides["result"]["nodes"][0]["data"],
+            json!({"dice_pool": {
+                "count": "1",
+                "faces": {"standard": {"sides": "18446744073709551615"}},
+            }})
         );
     }
 
