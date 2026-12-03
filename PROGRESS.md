@@ -229,6 +229,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P08-B targeted repair 1 `851ea53` (actual OpenAI `gpt-6-luna`, Max confirmed in transcript metadata) integrated at `a4928c352dd1e06d346c3a5027f6d6b0543e99ed`. Two-file repair only: typed parsing from original bytes, borrowed snapshot JSON with the existing Serde JSON crate's `raw_value` feature, and duplicate-field regression tests. No lockfile or native core change. Coordinator passed fmt, diff, locked offline workspace tests (including 9 wrapper tests) and strict Clippy, release bare WASM/Node v26.13.0 smoke, and strict NodeNext TypeScript 5.9.3 (`/tmp/fourfaam-p08b-r1.Dhu2UR`). The existing Firefox loopback rounding fixture also passed on this candidate; it does not exercise web dice/state. Dispatched independent reviewer `011a8239-8e44-48f` on `a4928c3`; detached worktree verified. Broader browser parity and further endpoints remain open.
 
+- Independent reviewer `011a8239-8e44-48f` (actual OpenAI `gpt-6-luna`, Max confirmed) found no actionable defects in `a4928c3`. Passed 9 wrapper tests, 23 focused core RNG/golden/Serde tests, release bare WASM and Node continuation smoke, strict wrapper Clippy and fmt; checkout remained clean. D016 closes P08-B, not Phase 8. Next slice extends the settled explicit-state boundary to FDN formatting/evaluation; general profile/4Faam6, host entropy and full browser coverage remain required.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:

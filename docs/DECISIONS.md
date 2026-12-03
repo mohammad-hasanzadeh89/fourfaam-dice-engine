@@ -28,6 +28,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D015 (Phase 8 wrapper transport foundation, reviewed at `3e336b3`): Use a private, version-synchronized `fourfaam-dice-engine-wasm` wrapper and one deterministic bare WASM artifact with no JS imports. Use bounded instance-owned input/response buffers and a versioned JSON transport independent of native Serde; no mutable global RNG or foreign allocator. The host writes only the Rust-writable input region between calls and reads the response synchronously. Common ESM loads bytes or a compiled module in Node and browsers, with matching `.d.mts` declarations and `bigint` for wide integers (canonical decimal strings on the transport). Review evidence covers the rounding slice, not Phase 8 acceptance. Endpoint, entropy and parity work remain required; no npm name selected.
 
+- D016 (Phase 8 deterministic dice/state slice, reviewed at `a4928c3`): The host passes explicit snapshot state on every roll, receiving a new snapshot only on success. Typed JS state uses `Uint8Array` and `bigint`; the portable snapshot matches the native Phase 7 JSON schema exactly. Core ChaCha8 restore, sampler and default work/raw caps remain canonical, with a web-only ceiling of 1,024 logical draws for this endpoint. Parse strict operation bodies and embedded snapshots from original JSON bytes, not a map that collapses duplicate keys. See `docs/phase-8-wasm-dice-state.md` and `PROGRESS.md` for limits and review evidence. Node/native golden continuation and strict TS passed; broader browser endpoint parity remains a Phase 8 gate.
+
 ## Entry template
 
 - ID / date / phase / status:
