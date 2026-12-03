@@ -4,6 +4,9 @@ const MAX_LOGICAL_DRAWS = 1_024n;
 const MAX_FDN_SOURCE_BYTES = 4_096;
 const MAX_FDN_LOGICAL_DRAWS = 256n;
 const MAX_FDN_TRACE_ENTRIES = 4_096n;
+const MAX_FOURFAAM6_SOURCE_VALUES = 256;
+const I64_MIN = -(1n << 63n);
+const I64_MAX = (1n << 63n) - 1n;
 const I128_MIN = -(1n << 127n);
 const I128_MAX = (1n << 127n) - 1n;
 const U64_MAX = (1n << 64n) - 1n;
@@ -27,6 +30,21 @@ const SNAPSHOT_KEYS = [
   'stream',
   'word_position',
 ];
+const FOURFAAM6_TIERS = Object.freeze([
+  'critical_failure',
+  'negative_failure',
+  'neutral_failure',
+  'positive_failure',
+  'negative_success',
+  'neutral_success',
+  'positive_success',
+  'critical_success',
+]);
+const FOURFAAM6_ROLES = new Set(['gold', 'white', 'black', 'red']);
+const FOURFAAM6_ADVANTAGE_STATES = new Set([
+  'double_disadvantage', 'disadvantage', 'normal', 'advantage', 'double_advantage',
+]);
+const FOURFAAM6_NATURAL_CRITICAL_EVENTS = new Set(['none', 'failure', 'success']);
 
 /** An error returned by the versioned WASM transport. */
 export class FourFaamWasmError extends Error {
@@ -320,6 +338,241 @@ function parseCanonicalSigned(value, label, min, max) {
   const parsed = BigInt(value);
   if (parsed < min || parsed > max) throw new Error(`${label} exceeds its supported range`);
   return parsed;
+}
+
+function fourfaam6FacesToWire(value) {
+  if (!Array.isArray(value) || value.length !== 4) {
+    throw new TypeError('faces must be an ordered four-element [Gold, White, Black, Red] tuple');
+  }
+  for (const [index, face] of value.entries()) {
+    if (!Number.isInteger(face) || face < 1 || face > 6) {
+      throw new RangeError(`faces[${index}] must be a legal d6 face in 1..=6`);
+    }
+  }
+  return value.slice();
+}
+
+function fourfaam6ConfigurationToWire(value) {
+  const configuration = requireObject(value, 'configuration');
+  const keys = [
+    'target_difficulty',
+    'modifiers',
+    'advantage_sources',
+    'independent_shifts',
+    'natural_criticals_enabled',
+    'combined_shift_limit',
+  ];
+  assertExactKeys(configuration, keys, 'configuration');
+  const listToWire = (field) => {
+    const values = configuration[field];
+    if (!Array.isArray(values)) throw new TypeError(`configuration.${field} must be an array`);
+    if (values.length > MAX_FOURFAAM6_SOURCE_VALUES) {
+      throw new FourFaamWasmError(
+        'resource_limit_exceeded',
+        `configuration.${field} exceeds the ${MAX_FOURFAAM6_SOURCE_VALUES}-value limit`,
+      );
+    }
+    return values.map((entry, index) =>
+      requireBigInt(entry, `configuration.${field}[${index}]`, I64_MIN, I64_MAX),
+    );
+  };
+  if (typeof configuration.natural_criticals_enabled !== 'boolean') {
+    throw new TypeError('configuration.natural_criticals_enabled must be a boolean');
+  }
+
+  let combinedShiftLimit;
+  if (configuration.combined_shift_limit === null) {
+    combinedShiftLimit = null;
+  } else {
+    const limit = requireObject(configuration.combined_shift_limit, 'configuration.combined_shift_limit');
+    if (limit.kind === 'symmetric') {
+      assertExactKeys(limit, ['kind', 'maximum'], 'symmetric combined shift limit');
+      const maximum = requireBigInt(limit.maximum, 'combined_shift_limit.maximum', 0n, I64_MAX);
+      combinedShiftLimit = { kind: 'symmetric', maximum };
+    } else if (limit.kind === 'asymmetric') {
+      assertExactKeys(limit, ['kind', 'lower', 'upper'], 'asymmetric combined shift limit');
+      const lower = requireBigInt(limit.lower, 'combined_shift_limit.lower', I64_MIN, 0n);
+      const upper = requireBigInt(limit.upper, 'combined_shift_limit.upper', 0n, I64_MAX);
+      combinedShiftLimit = { kind: 'asymmetric', lower, upper };
+    } else {
+      throw new TypeError('combined_shift_limit.kind must be symmetric or asymmetric');
+    }
+  }
+
+  return {
+    target_difficulty: requireBigInt(
+      configuration.target_difficulty,
+      'configuration.target_difficulty',
+      I64_MIN,
+      I64_MAX,
+    ),
+    modifiers: listToWire('modifiers'),
+    advantage_sources: listToWire('advantage_sources'),
+    independent_shifts: listToWire('independent_shifts'),
+    natural_criticals_enabled: configuration.natural_criticals_enabled,
+    combined_shift_limit: combinedShiftLimit,
+  };
+}
+
+function fourfaam6PercentagesToWire(value) {
+  const percentages = requireObject(value, 'percentages');
+  assertExactKeys(percentages, ['direct', 'saving_throw'], 'percentages');
+  const tableToWire = (field) => {
+    const entries = percentages[field];
+    if (!Array.isArray(entries) || entries.length !== 8) {
+      throw new RangeError(`percentages.${field} must contain exactly eight tier entries`);
+    }
+    return entries.map((entry, index) =>
+      requireBigInt(entry, `percentages.${field}[${index}]`, I128_MIN, I128_MAX),
+    );
+  };
+  return { direct: tableToWire('direct'), saving_throw: tableToWire('saving_throw') };
+}
+
+function fourfaam6DetailsFromWire(value) {
+  const details = requireObject(value, '4Faam6 details');
+  assertExactKeys(details, [
+    'schema_version', 'fdn_version', 'faces', 'configuration', 'profile_identity',
+    'raw_total', 'net_modifier', 'raw_advantage', 'advantage_state',
+    'advantage_modifier', 'advantage_shift', 'total_modifier', 'modified_total',
+    'matching_face', 'natural_critical_event', 'orientation', 'initial_tier',
+    'independent_shift', 'combined_shift', 'limited_shift', 'applied_shift',
+    'final_roller_tier', 'tier_index', 'effective_critical_tier', 'final_success',
+    'compatibility_effect_tier', 'compatibility_effect_index', 'sampling',
+  ], '4Faam6 details');
+  const unsigned = (entry, label, max) => parseCanonicalUnsigned(entry, label, max);
+  const signed = (entry, label, min = I128_MIN, max = I128_MAX) =>
+    parseCanonicalSigned(entry, label, min, max);
+  if (unsigned(details.schema_version, 'details.schema_version', 0xffffn) !== 1n ||
+      unsigned(details.fdn_version, 'details.fdn_version', 0xffffn) !== 1n) {
+    throw new Error('WASM returned an unsupported 4Faam6 result snapshot version');
+  }
+
+  const faces = requireObject(details.faces, '4Faam6 detail faces');
+  assertExactKeys(faces, ['gold', 'white', 'black', 'red'], '4Faam6 detail faces');
+  for (const role of ['gold', 'white', 'black', 'red']) {
+    const face = unsigned(faces[role], `details.faces.${role}`, 6n);
+    if (face < 1n) throw new Error(`WASM returned an invalid ${role} face`);
+  }
+
+  const configuration = requireObject(details.configuration, '4Faam6 detail configuration');
+  assertExactKeys(configuration, [
+    'target_difficulty', 'modifiers', 'advantage_sources', 'independent_shifts',
+    'natural_criticals_enabled', 'combined_shift_limit',
+  ], '4Faam6 detail configuration');
+  signed(configuration.target_difficulty, 'details.configuration.target_difficulty', I64_MIN, I64_MAX);
+  for (const field of ['modifiers', 'advantage_sources', 'independent_shifts']) {
+    if (!Array.isArray(configuration[field]) || configuration[field].length > MAX_FOURFAAM6_SOURCE_VALUES) {
+      throw new Error(`WASM returned an invalid details.configuration.${field} list`);
+    }
+    configuration[field].forEach((entry, index) =>
+      signed(entry, `details.configuration.${field}[${index}]`, I64_MIN, I64_MAX));
+  }
+  if (typeof configuration.natural_criticals_enabled !== 'boolean') {
+    throw new Error('WASM returned an invalid natural-critical policy');
+  }
+  if (configuration.combined_shift_limit !== null) {
+    const limit = requireObject(configuration.combined_shift_limit, 'detail combined shift limit');
+    if (limit.kind === 'symmetric') {
+      assertExactKeys(limit, ['kind', 'maximum'], 'detail symmetric shift limit');
+      signed(limit.maximum, 'details.configuration.combined_shift_limit.maximum', 0n, I64_MAX);
+    } else if (limit.kind === 'asymmetric') {
+      assertExactKeys(limit, ['kind', 'lower', 'upper'], 'detail asymmetric shift limit');
+      const lower = signed(limit.lower, 'details.configuration.combined_shift_limit.lower', I64_MIN, 0n);
+      const upper = signed(limit.upper, 'details.configuration.combined_shift_limit.upper', 0n, I64_MAX);
+      if (lower > upper) throw new Error('WASM returned an inverted asymmetric shift limit');
+    } else {
+      throw new Error('WASM returned an unknown combined shift limit kind');
+    }
+  }
+
+  const identity = requireObject(details.profile_identity, '4Faam6 profile identity');
+  assertExactKeys(identity, ['namespace', 'identifier', 'version'], '4Faam6 profile identity');
+  if (typeof identity.namespace !== 'string' || typeof identity.identifier !== 'string' ||
+      unsigned(identity.version, 'details.profile_identity.version', 0xffff_ffffn) === 0n) {
+    throw new Error('WASM returned an invalid 4Faam6 profile identity');
+  }
+
+  for (const field of [
+    'raw_total', 'net_modifier', 'raw_advantage', 'advantage_modifier', 'advantage_shift',
+    'total_modifier', 'modified_total', 'independent_shift', 'combined_shift', 'limited_shift',
+    'applied_shift',
+  ]) signed(details[field], `details.${field}`);
+  for (const field of ['matching_face']) {
+    if (details[field] !== null) {
+      const face = unsigned(details[field], `details.${field}`, 6n);
+      if (face < 1n) throw new Error(`WASM returned invalid details.${field}`);
+    }
+  }
+  if (!FOURFAAM6_NATURAL_CRITICAL_EVENTS.has(details.natural_critical_event) ||
+      (details.orientation !== null && !FOURFAAM6_ROLES.has(details.orientation)) ||
+      !FOURFAAM6_TIERS.includes(details.initial_tier) ||
+      !FOURFAAM6_TIERS.includes(details.final_roller_tier) ||
+      !FOURFAAM6_TIERS.includes(details.compatibility_effect_tier) ||
+      !FOURFAAM6_ADVANTAGE_STATES.has(details.advantage_state)) {
+    throw new Error('WASM returned an invalid typed 4Faam6 result enum');
+  }
+  for (const field of ['tier_index', 'compatibility_effect_index']) {
+    if (unsigned(details[field], `details.${field}`, 7n) > 7n) {
+      throw new Error(`WASM returned invalid details.${field}`);
+    }
+  }
+  if (typeof details.effective_critical_tier !== 'boolean' || typeof details.final_success !== 'boolean') {
+    throw new Error('WASM returned invalid 4Faam6 result flags');
+  }
+
+  if (details.sampling !== null) {
+    const sampling = requireObject(details.sampling, '4Faam6 sampling diagnostics');
+    assertExactKeys(sampling, ['raw_values', 'trace', 'budget_usage', 'trace_usage'], '4Faam6 sampling diagnostics');
+    if (!Array.isArray(sampling.raw_values) || sampling.raw_values.length !== 4) {
+      throw new Error('WASM returned invalid sampled 4Faam6 raw values');
+    }
+    sampling.raw_values.forEach((entry, index) => signed(entry, `details.sampling.raw_values[${index}]`));
+    const budget = requireObject(sampling.budget_usage, '4Faam6 sampling budget usage');
+    assertExactKeys(budget, ['work_units', 'logical_draws', 'raw_rng_calls'], '4Faam6 sampling budget usage');
+    for (const field of ['work_units', 'logical_draws', 'raw_rng_calls']) {
+      unsigned(budget[field], `details.sampling.budget_usage.${field}`, U64_MAX);
+    }
+    const traceUsage = requireObject(sampling.trace_usage, '4Faam6 sampling trace usage');
+    assertExactKeys(traceUsage, ['entries'], '4Faam6 sampling trace usage');
+    unsigned(traceUsage.entries, 'details.sampling.trace_usage.entries', U64_MAX);
+    sampling.trace = fdnTraceFromWire(sampling.trace).trace;
+  }
+  assertLosslessTraceJson(details, '4Faam6 details');
+  freezeTraceJson(details);
+  return details;
+}
+
+function fourfaam6Response(result, isRoll) {
+  const body = requireObject(result, 'WASM 4Faam6 result');
+  assertExactKeys(body, isRoll
+    ? ['tier_number', 'tier_index', 'direct_percentage', 'saving_throw_percentage', 'details', 'snapshot']
+    : ['tier_number', 'tier_index', 'direct_percentage', 'saving_throw_percentage', 'details'],
+  'WASM 4Faam6 result');
+  if (!Number.isSafeInteger(body.tier_number) || body.tier_number < 1 || body.tier_number > 8 ||
+      !Number.isSafeInteger(body.tier_index) || body.tier_index < 0 || body.tier_index > 7) {
+    throw new Error('WASM returned an invalid 4Faam6 headline tier');
+  }
+  const directPercentage = parseCanonicalSigned(
+    body.direct_percentage, 'direct percentage', I128_MIN, I128_MAX,
+  );
+  const savingThrowPercentage = parseCanonicalSigned(
+    body.saving_throw_percentage, 'saving-throw percentage', I128_MIN, I128_MAX,
+  );
+  const details = fourfaam6DetailsFromWire(body.details);
+  if (FOURFAAM6_TIERS.indexOf(details.final_roller_tier) + 1 !== body.tier_number ||
+      BigInt(details.tier_index) !== BigInt(body.tier_index)) {
+    throw new Error('WASM 4Faam6 headline and detailed tier disagree');
+  }
+  const response = {
+    tierNumber: body.tier_number,
+    tierIndex: body.tier_index,
+    directPercentage,
+    savingThrowPercentage,
+    details,
+  };
+  if (isRoll) response.snapshot = typedSnapshotFromWire(body.snapshot);
+  return Object.freeze(response);
 }
 
 function greatestCommonDivisor(left, right) {
