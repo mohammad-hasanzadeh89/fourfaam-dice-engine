@@ -221,6 +221,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P08-A repair 1 `7a1373d` integrated at `3e336b3481b7cd7da40b6d4539852f42f0f0bf45` (worker `2432fc84-7bc1-41e`, isolated Luna 6 Max metadata confirmed). Input offset uses an exclusive `RefCell` borrow and `Vec::as_mut_ptr`; output stays host read-only. Renamed declaration to `index.d.mts`; strict NodeNext fixture checks `bigint` in/out and rejects `Number`. Coordinator integrated fmt/diff, locked default workspace tests/strict Clippy, release bare WASM and Node smoke passed. Actual cached TypeScript 5.9.3 `--noEmit --strict --module NodeNext --target ES2022 --traceResolution` on `js/type-smoke.mts` passed and resolved `./index.mjs` to `index.d.mts`. Re-executed worker's existing Firefox v160.0.1 loopback smoke on the integrated release artifact: ABI 1, exact `9007199254740993`, directional tie `-3`. Logs `/tmp/fourfaam-p08a-r1.x1bFJE`; no broader browser support claim. Assigned isolated targeted reviewer `9802a484-6c99-408` on `3e336b3`, detached checkout verified. Downstream endpoints remain pending settlement of this foundation repair.
 
+- Independent P08-A repair reviewer `9802a484-6c99-408` (isolated Luna 6 Max metadata confirmed) passed on `3e336b3`: 5/5 focused locked offline tests, release bare WASM and Node smoke. Confirmed exclusive borrow ends before returning pointer to stable allocation and `.d.mts` fixture matches ESM; coordinator's actual NodeNext and Firefox gates above stand. No blocking issue remained. D015 records the settled foundation; this closes P08-A, not Phase 8.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
