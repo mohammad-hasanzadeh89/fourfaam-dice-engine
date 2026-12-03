@@ -291,6 +291,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent reviewer `2597922a-644a-42e` (actual OpenAI `gpt-6-luna`, Max confirmed) closed the counter finding on `b608793`, verified all three inclusive boundary cases and cap+1 regressions, unchanged logical/trace reconciliation and clean scoped diff. No independent rerun of runtime suites; integrated evidence is above. D020 closes P08-F. G1 Rust AST recovery remains active; later host/tooling/math slices and Phase 8 final gates remain open.
 
+- G1 worker `43dfd199-f9f3-4da` (actual OpenAI `gpt-6-luna`, Max confirmed) wired all three AST Rust routes and two tests before transport loss; harness retained scoped `67a85ef`, integrated as candidate `5979d3bc585c2d49d13ead437d18f84431a49474`. Coordinator fmt and scoped diff passed, workspace test build failed at `lib.rs:129,138` with `'a` required to outlive `'de` for request `AstJsonText`; later gates not run (`/tmp/fourfaam-p08g1.QuIcx1`). Targeted repair 1 `889d3e6a-eef8-43b` verified detached on candidate, tasked with fixing the borrowed decode lifetime and any concrete scoped gate failure before independent review. No AST host binding dispatched yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
