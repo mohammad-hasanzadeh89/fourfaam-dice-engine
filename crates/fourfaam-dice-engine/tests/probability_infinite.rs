@@ -153,6 +153,67 @@ fn invalid_side_counts_and_support_holes_are_explicit() {
 }
 
 #[test]
+fn zero_shortcuts_obey_integer_and_memory_budgets() {
+    let exploding_d6 = die(6);
+    let bit_limited = ProbabilityLimits {
+        max_numerator_denominator_bits: Some(0),
+        ..ProbabilityLimits::unlimited()
+    };
+    assert!(matches!(
+        exploding_d6.probability_of(6, bit_limited, ProbabilityControl::new()),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::IntegerBits,
+            limit: 0,
+            attempted: 1,
+        })
+    ));
+    assert!(matches!(
+        exploding_d6.cumulative_probability(0, bit_limited, ProbabilityControl::new()),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::IntegerBits,
+            limit: 0,
+            attempted: 1,
+        })
+    ));
+
+    let memory_limited = ProbabilityLimits {
+        max_numerator_denominator_bits: Some(1),
+        max_estimated_memory_bytes: Some(0),
+        ..ProbabilityLimits::unlimited()
+    };
+    assert!(matches!(
+        exploding_d6.probability_of(6, memory_limited, ProbabilityControl::new()),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::EstimatedMemoryBytes,
+            limit: 0,
+            ..
+        })
+    ));
+    assert!(matches!(
+        exploding_d6.cumulative_probability(0, memory_limited, ProbabilityControl::new()),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::EstimatedMemoryBytes,
+            limit: 0,
+            ..
+        })
+    ));
+
+    let positive_budget = ProbabilityLimits {
+        max_numerator_denominator_bits: Some(1),
+        max_estimated_memory_bytes: Some(1_024),
+        ..ProbabilityLimits::unlimited()
+    };
+    assert_eq!(
+        exploding_d6.probability_of(6, positive_budget, ProbabilityControl::new()),
+        Ok(q(0, 1))
+    );
+    assert_eq!(
+        exploding_d6.cumulative_probability(0, positive_budget, ProbabilityControl::new()),
+        Ok(q(0, 1))
+    );
+}
+
+#[test]
 fn huge_u128_queries_fail_by_checked_bit_budget_without_casting_or_iteration() {
     let exploding_d2 = die(2);
     for result in [
