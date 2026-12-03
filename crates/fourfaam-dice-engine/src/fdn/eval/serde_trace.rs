@@ -875,14 +875,11 @@ struct LimitedTraceVisitor {
 }
 
 #[derive(serde::Deserialize)]
-#[serde(field_identifier)]
+#[serde(field_identifier, rename_all = "snake_case")]
 enum LimitedTraceField {
-    #[serde(rename = "schema_version")]
     SchemaVersion,
-    #[serde(rename = "fdn_version")]
     FdnVersion,
     Root,
-    #[serde(rename = "final_value")]
     FinalValue,
     Entries,
 }
@@ -898,7 +895,65 @@ impl<'de> DeserializeSeed<'de> for LimitedEntriesSeed {
     where
         D: Deserializer<'de>,
     {
-        crate::serialization::deserialize_bounded_vec(deserializer, self.maximum_units)
+        deserializer.deserialize_seq(LimitedEntriesVisitor {
+            maximum_units: self.maximum_units,
+        })
+    }
+}
+
+struct LimitedEntriesVisitor {
+    maximum_units: usize,
+}
+
+struct RejectExtraTraceEntrySeed;
+
+impl<'de> DeserializeSeed<'de> for RejectExtraTraceEntrySeed {
+    type Value = ();
+
+    fn deserialize<D>(self, _deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Err(de::Error::custom(
+            "FDN trace exceeds the remaining profile snapshot Serde units",
+        ))
+    }
+}
+
+impl<'de> Visitor<'de> for LimitedEntriesVisitor {
+    type Value = Vec<WireEntry>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "at most {} FDN trace entries",
+            self.maximum_units
+        )
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut entries = Vec::new();
+        while entries.len() < self.maximum_units {
+            entries
+                .try_reserve(1)
+                .map_err(|_| de::Error::custom("unable to reserve bounded FDN trace entries"))?;
+            match sequence.next_element()? {
+                Some(entry) => entries.push(entry),
+                None => return Ok(entries),
+            }
+        }
+        if sequence
+            .next_element_seed(RejectExtraTraceEntrySeed)?
+            .is_some()
+        {
+            return Err(de::Error::custom(
+                "FDN trace exceeds the remaining profile snapshot Serde units",
+            ));
+        }
+        Ok(entries)
     }
 }
 
@@ -2386,8 +2441,9 @@ fn validate_pool_against_expression(
 
 #[cfg(test)]
 mod unit_tests {
-    use super::{MAX_SERDE_TRACE_UNITS, WireRational};
+    use super::{LimitedTraceSeed, MAX_SERDE_TRACE_UNITS, WireRational};
     use crate::exact::ExactRational;
+    use serde::de::DeserializeSeed;
 
     #[test]
     fn rational_wire_is_canonical_and_preserves_wide_parts() {
@@ -2397,5 +2453,34 @@ mod unit_tests {
         assert_eq!(wire.denominator, u128::MAX);
         assert_eq!(wire.into_exact().unwrap(), rational);
         assert_eq!(MAX_SERDE_TRACE_UNITS, 1_000_000);
+    }
+
+    #[test]
+    fn limited_trace_entries_admit_headroom_then_reject_extra_before_payload() {
+        let entry = r#"{"node":{"node":0,"operation":{"integer":{"value":"1"}},"value":{"numerator":"1","denominator":"1"},"reference_count":0}}"#;
+        let trace = format!(
+            r#"{{"schema_version":1,"fdn_version":1,"root":0,"final_value":{{"numerator":"1","denominator":"1"}},"entries":[{entry}]}}"#
+        );
+        let mut deserializer = serde_json::Deserializer::from_str(&trace);
+        let (decoded, units) = LimitedTraceSeed { maximum_units: 1 }
+            .deserialize(&mut deserializer)
+            .unwrap();
+        assert_eq!(units, 1);
+        assert_eq!(decoded.final_value, ExactRational::from_integer(1));
+
+        let over_headroom = trace.replace(
+            &format!("[{entry}]"),
+            &format!("[{entry},{{\"node\":{{\"malformed_payload\":true}}}}]"),
+        );
+        let mut deserializer = serde_json::Deserializer::from_str(&over_headroom);
+        let error = LimitedTraceSeed { maximum_units: 1 }
+            .deserialize(&mut deserializer)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("FDN trace exceeds the remaining profile snapshot Serde units"),
+            "unexpected error: {error}"
+        );
     }
 }
