@@ -324,6 +324,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H2 `20a5a94` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `96298ca1f2b37538a651fbd9038a160ae2bea03d`; only four assigned JS/TS files. Coordinator passed locked offline bare release, syntax and actual Node (all nine operations, exact scale/percent, wide/tiny values, representative arithmetic/shape failures), strict NodeNext TS 5.9.3 and scoped diff (`/tmp/fourfaam-p08h2.d2Bw8t`). H2 independent reviewer `3aceb5cb-dff0-4ec` verified detached on integrated candidate. H2 browser/docs waits until G4 releases `browser-smoke.html`.
 
+- Independent reviewer `64a94504-2392-48d` (actual OpenAI `gpt-6-luna`, Max confirmed) closed the unsubstantiated G4 P2 without changes: locked offline release WASM, actual Node public parse/validate/describe at both i128 extrema, and `4d[3,1,3]` values/positions all passed. Verified native `decimal_i128` serializes signed values via `collect_str`, not a JSON number. G4 host independent review is complete; its Firefox/docs evidence remains in progress.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
