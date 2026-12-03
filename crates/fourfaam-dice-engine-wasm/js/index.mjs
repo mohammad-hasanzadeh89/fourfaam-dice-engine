@@ -1008,8 +1008,32 @@ function profileSamplingFromWire(value) {
   const budgetUsage = Object.freeze(Object.fromEntries(
     budgetKeys.map((key) => [key, parseCanonicalUnsigned(budgetValue[key], `profile sampling.budget_usage.${key}`, U64_MAX)]),
   ));
+  if (budgetUsage.logical_draws > MAX_FDN_LOGICAL_DRAWS) {
+    throw new Error('WASM profile logical draw usage exceeds the web draw limit');
+  }
+  const expectedLogicalDraws = rawValues.reduce(
+    (total, pool) => total + BigInt(pool.length),
+    0n,
+  );
+  if (budgetUsage.logical_draws !== expectedLogicalDraws) {
+    throw new Error('WASM profile logical draw usage differs from retained raw values');
+  }
   const traceUsageValue = requireObject(sampling.trace_usage, 'profile sampling.trace_usage');
   assertExactKeys(traceUsageValue, ['entries'], 'profile sampling.trace_usage');
+  const traceEntries = parseCanonicalUnsigned(
+    traceUsageValue.entries,
+    'profile sampling.trace_usage.entries',
+    MAX_FDN_TRACE_ENTRIES,
+  );
+  // Rust trace units are the flat FDN entries; `root` is only a node ID, not
+  // an additional unit. Profile trace usage is cumulative across sample traces.
+  const expectedTraceEntries = traces.reduce(
+    (total, trace) => total + BigInt(trace.entries.length),
+    0n,
+  );
+  if (traceEntries !== expectedTraceEntries) {
+    throw new Error('WASM profile trace usage differs from retained trace entries');
+  }
   return Object.freeze({
     schema_version: schemaVersion,
     profile_identity: profileIdentityFromWire(sampling.profile_identity),
@@ -1017,7 +1041,7 @@ function profileSamplingFromWire(value) {
     traces: Object.freeze(traces),
     budget_usage: budgetUsage,
     trace_usage: Object.freeze({
-      entries: parseCanonicalUnsigned(traceUsageValue.entries, 'profile sampling.trace_usage.entries', U64_MAX),
+      entries: traceEntries,
     }),
   });
 }
