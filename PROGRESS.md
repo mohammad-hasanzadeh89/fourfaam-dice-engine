@@ -231,6 +231,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent reviewer `011a8239-8e44-48f` (actual OpenAI `gpt-6-luna`, Max confirmed) found no actionable defects in `a4928c3`. Passed 9 wrapper tests, 23 focused core RNG/golden/Serde tests, release bare WASM and Node continuation smoke, strict wrapper Clippy and fmt; checkout remained clean. D016 closes P08-B, not Phase 8. Next slice extends the settled explicit-state boundary to FDN formatting/evaluation; general profile/4Faam6, host entropy and full browser coverage remain required.
 
+- Dispatched isolated P08-C `3472b84c-09fd-420` from `7dae7d9` (actual OpenAI `gpt-6-luna`, Max and detached worktree confirmed). Scope: canonical formatting and explicit-state FDN evaluation using core semantics; exact result/counters, a bounded complete flat trace with decimal strings for trace integers, typed parse diagnostics, and native/Node/browser fixtures. No core wire change, new dependencies, profile/4Faam6, entropy, or probability. Review and integrated runtime gates pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
