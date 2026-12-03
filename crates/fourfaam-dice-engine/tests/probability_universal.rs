@@ -1,3 +1,5 @@
+#![cfg(feature = "probability")]
+
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
@@ -54,6 +56,37 @@ fn assert_matches_brute(pmf: &FinitePmf<i128>, expected: &BTreeMap<i128, u128>, 
         .collect();
     assert_eq!(actual, expected_rows);
     assert_eq!(pmf.failure_mass(), &q(0_u8, 1_u8));
+}
+
+#[test]
+fn one_bit_weights_cover_deterministic_standard_and_custom_supports() {
+    let mut limits = ProbabilityLimits::unlimited();
+    limits.max_numerator_denominator_bits = Some(1);
+
+    let standard = standard_dice(1, 1, limits, ProbabilityControl::new()).unwrap();
+    assert_eq!(rows(&standard), vec![(1, q(1, 1))]);
+
+    let faces = WeightedFaces::new(
+        vec![WeightedFace::new(7_i64, 1).unwrap()],
+        Limits::unlimited(),
+    )
+    .unwrap();
+    let custom = weighted_numeric_dice(1, &faces, limits, ProbabilityControl::new()).unwrap();
+    assert_eq!(rows(&custom), vec![(7, q(1, 1))]);
+
+    let two_bit_faces = WeightedFaces::new(
+        vec![WeightedFace::new(7_i64, 2).unwrap()],
+        Limits::unlimited(),
+    )
+    .unwrap();
+    assert!(matches!(
+        weighted_numeric_dice(1, &two_bit_faces, limits, ProbabilityControl::new()),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::IntegerBits,
+            limit: 1,
+            attempted: 2,
+        })
+    ));
 }
 
 #[test]

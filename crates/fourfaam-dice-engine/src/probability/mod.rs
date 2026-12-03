@@ -1049,6 +1049,58 @@ mod tests {
     }
 
     #[test]
+    fn fallible_sort_stops_comparing_on_charge_or_cancellation_failure() {
+        use core::cell::Cell;
+
+        let comparisons = Cell::new(0);
+        let mut values = [3, 2, 1];
+        let limits = ProbabilityLimits {
+            max_elementary_operations: Some(2),
+            ..ProbabilityLimits::unlimited()
+        };
+        let mut tracker = ProbabilityTracker::new(limits, ProbabilityControl::new()).unwrap();
+        let result = fallible_sort_by(
+            &mut values,
+            |left, right| {
+                comparisons.set(comparisons.get() + 1);
+                left.cmp(right)
+            },
+            &mut tracker,
+        );
+        assert_eq!(
+            result,
+            Err(ProbabilityError::BudgetExceeded {
+                resource: ProbabilityResource::ElementaryOperations,
+                limit: 2,
+                attempted: 3,
+            })
+        );
+        assert_eq!(comparisons.get(), 2);
+
+        comparisons.set(0);
+        let mut values = [3, 2, 1];
+        let mut cancel_before_third_comparison = |progress: ProbabilityProgress| {
+            if progress.checkpoint == 3 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let control = ProbabilityControl::new().with_progress(&mut cancel_before_third_comparison);
+        let mut tracker = ProbabilityTracker::new(ProbabilityLimits::unlimited(), control).unwrap();
+        let result = fallible_sort_by(
+            &mut values,
+            |left, right| {
+                comparisons.set(comparisons.get() + 1);
+                left.cmp(right)
+            },
+            &mut tracker,
+        );
+        assert_eq!(result, Err(ProbabilityError::Cancelled));
+        assert_eq!(comparisons.get(), 2);
+    }
+
+    #[test]
     fn deadlines_use_supplied_monotonic_clock_and_fail_explicitly_without_one() {
         let limits = ProbabilityLimits {
             max_elapsed: Some(Duration::from_nanos(5)),
