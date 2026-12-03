@@ -21,6 +21,9 @@ pub(crate) struct ProbabilityTracker<'a> {
     live_memory_estimate: u64,
     /// Engine-owned memory that remains live outside the PMF builder's local buffers.
     live_memory_floor: u64,
+    /// Retained storage estimate from the most recently completed PMF builder.
+    #[cfg(feature = "expressions")]
+    last_pmf_retained_memory: Option<u64>,
     checkpoint_count: u64,
 }
 
@@ -41,6 +44,8 @@ impl<'a> ProbabilityTracker<'a> {
             start_tick_ns,
             live_memory_estimate: 0,
             live_memory_floor: 0,
+            #[cfg(feature = "expressions")]
+            last_pmf_retained_memory: None,
             checkpoint_count: 0,
         })
     }
@@ -51,6 +56,20 @@ impl<'a> ProbabilityTracker<'a> {
 
     pub(crate) const fn live_memory_floor(&self) -> u64 {
         self.live_memory_floor
+    }
+
+    /// Return the retained-memory estimate from the most recently completed PMF.
+    #[cfg(feature = "expressions")]
+    pub(crate) fn last_pmf_retained_memory(&self) -> Result<u64, ProbabilityError> {
+        self.last_pmf_retained_memory
+            .ok_or(ProbabilityError::AnalysisInvariant {
+                description: "completed PMF retained-memory estimate is missing",
+            })
+    }
+
+    #[cfg(feature = "expressions")]
+    pub(crate) fn record_pmf_retained_memory(&mut self, bytes: u64) {
+        self.last_pmf_retained_memory = Some(bytes);
     }
 
     pub(crate) fn checkpoint(&mut self) -> Result<(), ProbabilityError> {
@@ -186,10 +205,7 @@ impl<'a> ProbabilityTracker<'a> {
     /// PMFs to leave the live set; the peak remains monotone. Callers must
     /// only use it after temporary builder buffers and consumed inputs have
     /// actually been dropped.
-    pub(crate) fn replace_live_memory_floor(
-        &mut self,
-        bytes: u64,
-    ) -> Result<(), ProbabilityError> {
+    pub(crate) fn replace_live_memory_floor(&mut self, bytes: u64) -> Result<(), ProbabilityError> {
         check_cap(
             ProbabilityResource::EstimatedMemoryBytes,
             self.limits.max_estimated_memory_bytes,
@@ -197,8 +213,7 @@ impl<'a> ProbabilityTracker<'a> {
         )?;
         self.live_memory_floor = bytes;
         self.live_memory_estimate = bytes;
-        self.usage.peak_estimated_memory_bytes =
-            self.usage.peak_estimated_memory_bytes.max(bytes);
+        self.usage.peak_estimated_memory_bytes = self.usage.peak_estimated_memory_bytes.max(bytes);
         Ok(())
     }
 

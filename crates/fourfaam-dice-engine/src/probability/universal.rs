@@ -147,6 +147,7 @@ pub fn numeric_faces(
 /// sum overflows. The enclosing FDN solver converts that row to explicit PMF
 /// failure mass. This helper takes the caller's tracker and never resets its
 /// operation, cancellation, deadline, or live-memory accounting.
+#[cfg(feature = "expressions")]
 pub(crate) fn uniform_integer_sum(
     count: u64,
     faces: impl IntoIterator<Item = i128>,

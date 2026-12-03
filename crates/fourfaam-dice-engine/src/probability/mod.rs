@@ -28,12 +28,12 @@ use self::budget::{ProbabilityTracker, rational_storage_estimate, vector_storage
 #[cfg(feature = "expressions")]
 use crate::fdn::FdnError;
 
+#[cfg(feature = "expressions")]
+pub use self::fdn_finite::finite_expression;
 pub use self::infinite::ExplodingStandardDie;
 pub use self::universal::{
     numeric_faces, standard_dice, weighted_face_positions, weighted_numeric_dice,
 };
-#[cfg(feature = "expressions")]
-pub use self::fdn_finite::finite_expression;
 
 /// Canonical arbitrary-precision exact fraction used for probability masses.
 ///
@@ -159,9 +159,14 @@ impl core::fmt::Display for ProbabilityError {
                 write!(formatter, "could not allocate probability {collection}")
             }
             #[cfg(feature = "expressions")]
-            Self::Expression(error) => write!(formatter, "invalid FDN probability expression: {error}"),
+            Self::Expression(error) => {
+                write!(formatter, "invalid FDN probability expression: {error}")
+            }
             Self::AnalysisInvariant { description } => {
-                write!(formatter, "probability analysis invariant failed: {description}")
+                write!(
+                    formatter,
+                    "probability analysis invariant failed: {description}"
+                )
             }
         }
     }
@@ -352,11 +357,7 @@ impl<T: Ord> FinitePmf<T> {
         I: IntoIterator<Item = (T, ExactProbability)>,
     {
         let mut rows = rows.into_iter();
-        Self::try_new_generated_with_tracker(
-            move |_| Ok(rows.next()),
-            failure_mass,
-            tracker,
-        )
+        Self::try_new_generated_with_tracker(move |_| Ok(rows.next()), failure_mass, tracker)
     }
 
     /// Build a PMF from a fallible, tracker-aware row generator without a
@@ -539,6 +540,8 @@ impl<T: Ord> FinitePmf<T> {
             });
         }
 
+        #[cfg(feature = "expressions")]
+        tracker.record_pmf_retained_memory(retained_memory);
         Ok(Self {
             rows: aggregated,
             failure_mass,
@@ -572,37 +575,9 @@ impl<T: Ord> FinitePmf<T> {
         self.usage
     }
 
-    /// Deterministic estimate for retained row vectors and exact mass payloads.
-    /// Outcome payloads are caller-owned by this generic type; scalar FDN
-    /// outcomes are inline `ExactRational` values and need no extra payload.
-    pub(super) fn estimated_storage_bytes(&self) -> Result<u64, ProbabilityError> {
-        let mut bytes = vector_storage_estimate::<(T, ExactProbability)>(self.rows.capacity())?;
-        let failure = rational_storage_estimate(
-            self.failure_mass.numer().bits(),
-            self.failure_mass.denom().bits(),
-        )?;
-        bytes = bytes
-            .checked_add(failure)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating retained finite PMF storage",
-            })?;
-        for (_, mass) in &self.rows {
-            bytes = bytes
-                .checked_add(rational_storage_estimate(
-                    mass.numer().bits(),
-                    mass.denom().bits(),
-                )?)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "estimating retained finite PMF masses",
-                })?;
-        }
-        Ok(bytes)
-    }
-
+    #[cfg(feature = "expressions")]
     pub(super) fn row_at(&self, index: usize) -> Option<(&T, &ExactProbability)> {
-        self.rows
-            .get(index)
-            .map(|(outcome, mass)| (outcome, mass))
+        self.rows.get(index).map(|(outcome, mass)| (outcome, mass))
     }
 }
 
@@ -847,6 +822,7 @@ pub(crate) fn checked_add(
     }
 }
 
+#[cfg(feature = "expressions")]
 pub(crate) fn checked_sub(
     left: &ExactProbability,
     right: &ExactProbability,
@@ -870,6 +846,7 @@ pub(crate) fn checked_sub(
     checked_add(left, &negated, tracker)
 }
 
+#[cfg(any(test, feature = "expressions"))]
 pub(crate) fn checked_mul(
     left: &ExactProbability,
     right: &ExactProbability,
@@ -878,7 +855,7 @@ pub(crate) fn checked_mul(
     checked_product(left, right, tracker, false)
 }
 
-#[allow(dead_code)] // Reused by the next domain-specific probability solver slices.
+#[cfg(test)]
 pub(crate) fn checked_div(
     left: &ExactProbability,
     right: &ExactProbability,
@@ -893,6 +870,7 @@ pub(crate) fn checked_div(
     checked_product(left, right, tracker, true)
 }
 
+#[cfg(any(test, feature = "expressions"))]
 fn checked_product(
     left: &ExactProbability,
     right: &ExactProbability,
