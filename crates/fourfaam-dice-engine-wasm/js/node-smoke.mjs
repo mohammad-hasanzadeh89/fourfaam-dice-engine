@@ -679,6 +679,67 @@ assert.deepEqual(
   engine.rollExpressionAst(initial, orderedCustomAst),
   engine.rollExpression(initial, orderedCustomSource),
 );
+
+const wideDescription = engine.describeExpressionAst(wideAstJson);
+assert.equal(wideDescription.fdn_version, 1);
+assert.equal(wideDescription.nodes[0].kind, 'dice_pool');
+assert.equal(wideDescription.nodes[0].data.dice_pool.faces.standard.sides, maxU64);
+assert.deepEqual(wideDescription.measurements, {
+  structural_nodes: 1n,
+  scalar_depth: 1n,
+  minimum_logical_draws: 1n,
+  minimum_raw_rng_calls: 1n,
+  maximum_logical_draws: 1n,
+});
+assert.ok(Object.values(wideDescription.measurements).every((value) => typeof value === 'bigint'));
+const unboundedDescription = engine.describeExpressionAst(engine.parseExpression('1d6!'));
+assert.equal(unboundedDescription.measurements.maximum_logical_draws, null);
+const unaryDescription = engine.describeExpressionAst(engine.parseExpression('-(1)'));
+assert.equal(unaryDescription.nodes[1].kind, 'unary');
+assert.deepEqual(unaryDescription.nodes[1].data, {
+  unary: { operator: 'minus', operand: '0' },
+});
+assert.equal(unaryDescription.nodes[1].children[0].node, 0);
+const binaryDescription = engine.describeExpressionAst(engine.parseExpression('10-3'));
+assert.equal(binaryDescription.nodes[2].kind, 'binary');
+assert.deepEqual(binaryDescription.nodes[2].data, {
+  binary: { operator: 'subtract', left: '0', right: '1' },
+});
+assert.equal(binaryDescription.nodes[2].children[1].role, 'binary_right');
+const functionDescription = engine.describeExpressionAst(
+  engine.parseExpression('min(3, clamp(2, 1, 4))'),
+);
+assert.deepEqual(functionDescription.nodes[5].data, { function_call: { function: 'min' } });
+assert.deepEqual(functionDescription.nodes[5].details, [
+  { argument: { owner: '5', position: '0', child: '0' } },
+  { argument: { owner: '5', position: '1', child: '4' } },
+]);
+const customDescription = engine.describeExpressionAst(orderedCustomAst);
+assert.deepEqual(
+  customDescription.nodes[0].details.map((detail) => detail.custom_face.value),
+  ['3', '1', '3'],
+);
+assert.deepEqual(
+  customDescription.nodes[0].details.map((detail) => detail.custom_face.position),
+  ['0', '1', '2'],
+);
+const vocabulary = engine.expressionVocabulary();
+const explosionVocabulary = vocabulary.entries.find((entry) => entry.token === '!');
+assert.equal(explosionVocabulary.category, 'explosion');
+assert.deepEqual(explosionVocabulary.operands, ['condition', 'unsigned_integer']);
+assert.deepEqual(explosionVocabulary.operand_cardinalities, ['optional', 'optional']);
+assert.equal(explosionVocabulary.min_arity, 0);
+assert.equal(explosionVocabulary.max_arity, 2);
+assert.deepEqual(explosionVocabulary.aliases, [
+  '!N means explode on equality with N',
+  '!!=N means explode on not-equal N',
+]);
+const faceListVocabulary = vocabulary.entries.find((entry) => entry.token === '[');
+assert.deepEqual(faceListVocabulary.operands, ['signed_integer']);
+assert.deepEqual(faceListVocabulary.operand_cardinalities, ['one_or_more']);
+assert.equal(faceListVocabulary.min_arity, 1);
+assert.equal(faceListVocabulary.max_arity, null);
+assert.equal(engine.describeExpressionAst(engine.parseExpression('1')).nodes[0].data.integer.value, '1');
 assert.ok(BigInt(wideSample.sampled_value) > BigInt(Number.MAX_SAFE_INTEGER));
 assert.equal(wideTraceRoll.value.numerator, 7_686_257_455_104_398_656n);
 
@@ -869,6 +930,7 @@ const assertAstLimit = (operation) => {
 };
 for (const operation of [
   () => engine.validateExpressionAst('x'.repeat(32_769)),
+  () => engine.describeExpressionAst('x'.repeat(32_769)),
   () => engine.rollExpressionAst(initial, 'x'.repeat(32_769)),
 ]) {
   assertAstLimit(operation);
@@ -891,6 +953,7 @@ assert.throws(
 );
 for (const operation of [
   () => engine.validateExpressionAst('{}'),
+  () => engine.describeExpressionAst('{}'),
   () => engine.rollExpressionAst(initial, '{}'),
 ]) {
   assert.throws(operation, (error) =>

@@ -912,6 +912,252 @@ function expressionRollResponse(result) {
   });
 }
 
+const FDN_NODE_KINDS = new Set(['integer', 'dice_pool', 'unary', 'binary', 'function_call']);
+const FDN_UNARY_OPERATORS = new Set(['plus', 'minus']);
+const FDN_BINARY_OPERATORS = new Set(['add', 'subtract', 'multiply', 'divide', 'remainder']);
+const FDN_FUNCTIONS = new Set(['min', 'max', 'clamp', 'abs', 'floor', 'ceil', 'trunc', 'round']);
+const FDN_CHILD_ROLES = new Set(['unary_operand', 'binary_left', 'binary_right', 'function_argument']);
+const FDN_VOCABULARY_CATEGORIES = new Set([
+  'literal', 'dice_pool', 'face_definition', 'selection', 'reroll', 'explosion',
+  'face_bound', 'counting', 'comparison', 'count_shorthand', 'arithmetic', 'function',
+  'delimiter', 'whitespace',
+]);
+const FDN_VOCABULARY_OPERANDS = new Set([
+  'unsigned_integer', 'signed_integer', 'condition', 'numeric_expression', 'face_definition', 'face_list',
+]);
+const FDN_OPERAND_CARDINALITIES = new Set(['required', 'optional', 'one_or_more', 'zero_or_more']);
+
+function metadataIndex(value, label, maximum = 0xffff_ffff) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > maximum) {
+    throw new Error(`${label} is not a safe unsigned metadata index`);
+  }
+  return value;
+}
+
+function metadataString(value, label) {
+  if (typeof value !== 'string') throw new Error(`${label} is not a string`);
+  return value;
+}
+
+function metadataEnum(value, allowed, label) {
+  if (typeof value !== 'string' || !allowed.has(value)) {
+    throw new Error(`${label} is not a recognized FDN enum name`);
+  }
+  return value;
+}
+
+function metadataU32Decimal(value, label) {
+  return parseCanonicalUnsigned(value, label, 0xffff_ffffn);
+}
+
+function expressionNodeDataFromWire(value, kind, label) {
+  const tagged = requireObject(value, label);
+  assertExactKeys(tagged, [kind], label);
+  const payload = requireObject(tagged[kind], `${label}.${kind}`);
+  assertLosslessTraceJson(payload, label);
+  switch (kind) {
+    case 'integer':
+      assertExactKeys(payload, ['value'], `${label}.integer`);
+      parseCanonicalSigned(payload.value, `${label}.integer.value`, I128_MIN, I128_MAX);
+      break;
+    case 'dice_pool': {
+      assertExactKeys(payload, ['count', 'faces'], `${label}.dice_pool`);
+      if (parseCanonicalUnsigned(payload.count, `${label}.dice_pool.count`, U64_MAX) === 0n) {
+        throw new Error(`${label}.dice_pool.count must be positive`);
+      }
+      if (payload.faces !== 'custom') {
+        const faces = requireObject(payload.faces, `${label}.dice_pool.faces`);
+        assertExactKeys(faces, ['standard'], `${label}.dice_pool.faces`);
+        const standard = requireObject(faces.standard, `${label}.dice_pool.faces.standard`);
+        assertExactKeys(standard, ['sides'], `${label}.dice_pool.faces.standard`);
+        if (parseCanonicalUnsigned(standard.sides, `${label}.dice_pool.faces.standard.sides`, U64_MAX) === 0n) {
+          throw new Error(`${label}.dice_pool.faces.standard.sides must be positive`);
+        }
+      }
+      break;
+    }
+    case 'unary':
+      assertExactKeys(payload, ['operator', 'operand'], `${label}.unary`);
+      metadataEnum(payload.operator, FDN_UNARY_OPERATORS, `${label}.unary.operator`);
+      metadataU32Decimal(payload.operand, `${label}.unary.operand`);
+      break;
+    case 'binary':
+      assertExactKeys(payload, ['operator', 'left', 'right'], `${label}.binary`);
+      metadataEnum(payload.operator, FDN_BINARY_OPERATORS, `${label}.binary.operator`);
+      metadataU32Decimal(payload.left, `${label}.binary.left`);
+      metadataU32Decimal(payload.right, `${label}.binary.right`);
+      break;
+    case 'function_call':
+      assertExactKeys(payload, ['function'], `${label}.function_call`);
+      metadataEnum(payload.function, FDN_FUNCTIONS, `${label}.function_call.function`);
+      break;
+    default:
+      throw new Error(`${label} has an unknown FDN node kind`);
+  }
+  return freezeTraceJson(tagged);
+}
+
+function expressionDetailsFromWire(value, kind, nodeId, label) {
+  const details = requireDenseArray(value, label);
+  const positions = new Map();
+  let phase = 0;
+  const output = details.map((entryValue, index) => {
+    const entry = requireObject(entryValue, `${label}[${index}]`);
+    const tags = Object.keys(entry);
+    if (tags.length !== 1 || !['custom_face', 'modifier', 'argument'].includes(tags[0])) {
+      throw new Error(`${label}[${index}] is not a recognized detail entry`);
+    }
+    const tag = tags[0];
+    const allowed = kind === 'dice_pool'
+      ? new Set(['custom_face', 'modifier'])
+      : kind === 'function_call'
+        ? new Set(['argument'])
+        : new Set();
+    if (!allowed.has(tag)) throw new Error(`${label}[${index}] is invalid for node kind ${kind}`);
+    if (kind === 'dice_pool') {
+      const nextPhase = tag === 'custom_face' ? 0 : 1;
+      if (nextPhase < phase) throw new Error(`${label} detail kinds are out of native order`);
+      phase = nextPhase;
+    }
+
+    const payload = requireObject(entry[tag], `${label}[${index}].${tag}`);
+    assertLosslessTraceJson(payload, `${label}[${index}]`);
+    assertExactKeys(payload, tag === 'custom_face'
+      ? ['owner', 'position', 'value']
+      : tag === 'modifier'
+        ? ['owner', 'position', 'modifier']
+        : ['owner', 'position', 'child'], `${label}[${index}].${tag}`);
+    if (metadataU32Decimal(payload.owner, `${label}[${index}].owner`) !== BigInt(nodeId)) {
+      throw new Error(`${label}[${index}] has the wrong owning node`);
+    }
+    const position = parseCanonicalUnsigned(payload.position, `${label}[${index}].position`, U64_MAX);
+    const expectedPosition = positions.get(tag) ?? 0n;
+    if (position !== expectedPosition) throw new Error(`${label}[${index}] has a non-dense detail position`);
+    positions.set(tag, expectedPosition + 1n);
+    if (tag === 'custom_face') {
+      parseCanonicalSigned(payload.value, `${label}[${index}].value`, I128_MIN, I128_MAX);
+    } else if (tag === 'argument') {
+      metadataU32Decimal(payload.child, `${label}[${index}].child`);
+    } else {
+      const modifier = requireObject(payload.modifier, `${label}[${index}].modifier`);
+      assertLosslessTraceJson(modifier, `${label}[${index}].modifier`);
+    }
+    return freezeTraceJson(entry);
+  });
+  return Object.freeze(output);
+}
+
+function expressionDescriptionFromWire(value) {
+  const body = requireObject(value, 'WASM FDN expression description');
+  assertExactKeys(body, ['fdn_version', 'root', 'measurements', 'nodes'], 'WASM FDN expression description');
+  const fdnVersion = metadataIndex(body.fdn_version, 'FDN description version', 0xffff);
+  if (fdnVersion !== 1) throw new Error('WASM FDN description version is unsupported');
+  const measurementsValue = requireObject(body.measurements, 'WASM FDN measurements');
+  const measurementKeys = [
+    'structural_nodes', 'scalar_depth', 'minimum_logical_draws',
+    'minimum_raw_rng_calls', 'maximum_logical_draws',
+  ];
+  assertExactKeys(measurementsValue, measurementKeys, 'WASM FDN measurements');
+  const measurements = Object.freeze(Object.fromEntries(measurementKeys.map((key) => [
+    key,
+    measurementsValue[key] === null && key === 'maximum_logical_draws'
+      ? null
+      : parseCanonicalUnsigned(measurementsValue[key], `measurements.${key}`, U64_MAX),
+  ])));
+  const rows = requireDenseArray(body.nodes, 'WASM FDN description nodes');
+  if (rows.length === 0) throw new Error('WASM FDN description has no nodes');
+  const nodes = rows.map((rowValue, index) => {
+    const label = `FDN description nodes[${index}]`;
+    const row = requireObject(rowValue, label);
+    assertExactKeys(row, ['id', 'kind', 'children', 'data', 'details'], label);
+    const id = metadataIndex(row.id, `${label}.id`);
+    if (id !== index) throw new Error('WASM FDN description node IDs are not dense and ordered');
+    const kind = metadataEnum(row.kind, FDN_NODE_KINDS, `${label}.kind`);
+    const children = requireDenseArray(row.children, `${label}.children`).map((childValue, childIndex) => {
+      const childLabel = `${label}.children[${childIndex}]`;
+      const child = requireObject(childValue, childLabel);
+      assertExactKeys(child, ['node', 'role', 'argument_index'], childLabel);
+      const node = metadataIndex(child.node, `${childLabel}.node`);
+      const role = metadataEnum(child.role, FDN_CHILD_ROLES, `${childLabel}.role`);
+      const argumentIndex = child.argument_index === null
+        ? null
+        : metadataIndex(child.argument_index, `${childLabel}.argument_index`);
+      if ((role === 'function_argument') !== (argumentIndex !== null)) {
+        throw new Error(`${childLabel} has an invalid argument index for its role`);
+      }
+      return Object.freeze({ node, role, argument_index: argumentIndex });
+    });
+    return Object.freeze({
+      id,
+      kind,
+      children: Object.freeze(children),
+      data: expressionNodeDataFromWire(row.data, kind, `${label}.data`),
+      details: expressionDetailsFromWire(row.details, kind, id, `${label}.details`),
+    });
+  });
+  const root = metadataIndex(body.root, 'FDN description root');
+  if (root >= nodes.length) throw new Error('WASM FDN description root is outside its node list');
+  for (const node of nodes) {
+    for (const child of node.children) {
+      if (child.node >= nodes.length) throw new Error('WASM FDN child is outside its node list');
+    }
+  }
+  return Object.freeze({ fdn_version: fdnVersion, root, measurements, nodes: Object.freeze(nodes) });
+}
+
+function expressionVocabularyFromWire(value) {
+  const body = requireObject(value, 'WASM FDN expression vocabulary');
+  assertExactKeys(body, ['fdn_version', 'entries'], 'WASM FDN expression vocabulary');
+  const fdnVersion = metadataIndex(body.fdn_version, 'FDN vocabulary version', 0xffff);
+  if (fdnVersion !== 1) throw new Error('WASM FDN vocabulary version is unsupported');
+  const entries = requireDenseArray(body.entries, 'WASM FDN vocabulary entries').map((entryValue, index) => {
+    const label = `FDN vocabulary entries[${index}]`;
+    const entry = requireObject(entryValue, label);
+    assertExactKeys(entry, [
+      'token', 'category', 'operands', 'operand_cardinalities', 'min_arity', 'max_arity',
+      'precedence', 'aliases', 'contextual', 'description',
+    ], label);
+    const token = metadataString(entry.token, `${label}.token`);
+    if (token.length === 0) throw new Error(`${label}.token must not be empty`);
+    const category = metadataEnum(entry.category, FDN_VOCABULARY_CATEGORIES, `${label}.category`);
+    const operands = requireDenseArray(entry.operands, `${label}.operands`).map((operand, operandIndex) =>
+      metadataEnum(operand, FDN_VOCABULARY_OPERANDS, `${label}.operands[${operandIndex}]`));
+    const operandCardinalities = requireDenseArray(
+      entry.operand_cardinalities,
+      `${label}.operand_cardinalities`,
+    ).map((cardinality, operandIndex) =>
+      metadataEnum(cardinality, FDN_OPERAND_CARDINALITIES, `${label}.operand_cardinalities[${operandIndex}]`));
+    if (operands.length !== operandCardinalities.length) {
+      throw new Error(`${label} operand and cardinality rows have different lengths`);
+    }
+    const minArity = metadataIndex(entry.min_arity, `${label}.min_arity`, 0xff);
+    const maxArity = entry.max_arity === null
+      ? null
+      : metadataIndex(entry.max_arity, `${label}.max_arity`, 0xff);
+    if (maxArity !== null && maxArity < minArity) throw new Error(`${label} has an invalid arity range`);
+    const precedence = entry.precedence === null
+      ? null
+      : metadataIndex(entry.precedence, `${label}.precedence`, 0xff);
+    const aliases = requireDenseArray(entry.aliases, `${label}.aliases`).map((alias, aliasIndex) =>
+      metadataString(alias, `${label}.aliases[${aliasIndex}]`));
+    if (typeof entry.contextual !== 'boolean') throw new Error(`${label}.contextual is not a boolean`);
+    const description = metadataString(entry.description, `${label}.description`);
+    return Object.freeze({
+      token,
+      category,
+      operands: Object.freeze(operands),
+      operand_cardinalities: Object.freeze(operandCardinalities),
+      min_arity: minArity,
+      max_arity: maxArity,
+      precedence,
+      aliases: Object.freeze(aliases),
+      contextual: entry.contextual,
+      description,
+    });
+  });
+  return Object.freeze({ fdn_version: fdnVersion, entries: Object.freeze(entries) });
+}
+
 const PROFILE_VALUE_KINDS = new Set([
   'integer',
   'integer_list',
@@ -1324,6 +1570,21 @@ export async function createFourFaamDiceEngine(source) {
         ast_json: astJson,
       });
       assertExactKeys(result, [], 'WASM FDN AST validation result');
+    },
+    /** Describe unchanged native AST JSON; metadata is projected by the core. */
+    describeExpressionAst(astJson) {
+      preflightExpressionAstJson(astJson, encoder);
+      const result = requestExpressionAst({
+        abi_version: ABI_VERSION,
+        op: 'describe_expression_ast',
+        ast_json: astJson,
+      });
+      return expressionDescriptionFromWire(result);
+    },
+    /** Return the core's ordered FDN vocabulary and its native signatures. */
+    expressionVocabulary() {
+      const result = request({ abi_version: ABI_VERSION, op: 'expression_vocabulary' });
+      return expressionVocabularyFromWire(result);
     },
     /** Roll an unchanged native Phase 7 AST with explicit snapshot state. */
     rollExpressionAst(snapshot, astJson) {

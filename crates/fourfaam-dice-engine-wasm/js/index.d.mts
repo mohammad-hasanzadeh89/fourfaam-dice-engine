@@ -84,6 +84,110 @@ export interface FdnEvaluationTrace {
   readonly entries: readonly FdnTraceJsonValue[];
 }
 
+/** One of the core's canonical FDN scalar node kinds. */
+export type FdnExpressionNodeKind = 'integer' | 'dice_pool' | 'unary' | 'binary' | 'function_call';
+
+/**
+ * Core-projected diagnostic payloads. Exact values and embedded node IDs stay
+ * decimal strings here; these are not an AST interchange or evaluator model.
+ */
+export interface FdnExpressionNodeDataByKind {
+  readonly integer: { readonly value: string };
+  readonly dice_pool: {
+    readonly count: string;
+    readonly faces: 'custom' | { readonly standard: { readonly sides: string } };
+  };
+  readonly unary: { readonly operator: 'plus' | 'minus'; readonly operand: string };
+  readonly binary: {
+    readonly operator: 'add' | 'subtract' | 'multiply' | 'divide' | 'remainder';
+    readonly left: string;
+    readonly right: string;
+  };
+  readonly function_call: {
+    readonly function: 'min' | 'max' | 'clamp' | 'abs' | 'floor' | 'ceil' | 'trunc' | 'round';
+  };
+}
+
+export type FdnExpressionNodeData = {
+  [Kind in FdnExpressionNodeKind]: { readonly [Tag in Kind]: FdnExpressionNodeDataByKind[Kind] };
+}[FdnExpressionNodeKind];
+
+export interface FdnExpressionChild {
+  /** Safe JavaScript Number node index. */
+  readonly node: number;
+  readonly role: 'unary_operand' | 'binary_left' | 'binary_right' | 'function_argument';
+  /** Null for unary/binary children; a safe Number for a function argument. */
+  readonly argument_index: number | null;
+}
+
+/** Ordered web diagnostics retain native decimal strings and tagged detail kinds. */
+export type FdnExpressionDetail =
+  | { readonly custom_face: { readonly owner: string; readonly position: string; readonly value: string } }
+  | {
+      readonly modifier: {
+        readonly owner: string;
+        readonly position: string;
+        readonly modifier: FdnTraceJsonValue;
+      };
+    }
+  | { readonly argument: { readonly owner: string; readonly position: string; readonly child: string } };
+
+/** Node row discriminants and diagnostic data tags correspond exactly. */
+export type FdnExpressionNode = {
+  [Kind in FdnExpressionNodeKind]: {
+    readonly id: number;
+    readonly kind: Kind;
+    readonly children: readonly FdnExpressionChild[];
+    readonly data: { readonly [Tag in Kind]: FdnExpressionNodeDataByKind[Kind] };
+    readonly details: readonly FdnExpressionDetail[];
+  };
+}[FdnExpressionNodeKind];
+
+/** Canonical structural and logical-draw measurements from the native core. */
+export interface FdnExpressionMeasurements {
+  readonly structural_nodes: bigint;
+  readonly scalar_depth: bigint;
+  readonly minimum_logical_draws: bigint;
+  readonly minimum_raw_rng_calls: bigint;
+  readonly maximum_logical_draws: bigint | null;
+}
+
+/** Native core description; IDs and versions are safe Numbers, measurements are bigint. */
+export interface FdnExpressionDescription {
+  readonly fdn_version: number;
+  readonly root: number;
+  readonly measurements: FdnExpressionMeasurements;
+  readonly nodes: readonly FdnExpressionNode[];
+}
+
+export type FdnVocabularyCategory =
+  | 'literal' | 'dice_pool' | 'face_definition' | 'selection' | 'reroll' | 'explosion'
+  | 'face_bound' | 'counting' | 'comparison' | 'count_shorthand' | 'arithmetic'
+  | 'function' | 'delimiter' | 'whitespace';
+export type FdnVocabularyOperand =
+  | 'unsigned_integer' | 'signed_integer' | 'condition' | 'numeric_expression' | 'face_definition' | 'face_list';
+export type FdnOperandCardinality = 'required' | 'optional' | 'one_or_more' | 'zero_or_more';
+
+/** One canonical ordered vocabulary signature supplied by the core. */
+export interface FdnVocabularyEntry {
+  readonly token: string;
+  readonly category: FdnVocabularyCategory;
+  readonly operands: readonly FdnVocabularyOperand[];
+  readonly operand_cardinalities: readonly FdnOperandCardinality[];
+  readonly min_arity: number;
+  readonly max_arity: number | null;
+  readonly precedence: number | null;
+  readonly aliases: readonly string[];
+  readonly contextual: boolean;
+  readonly description: string;
+}
+
+/** Ordered core vocabulary; no signatures or aliases are inferred by JavaScript. */
+export interface FdnExpressionVocabulary {
+  readonly fdn_version: number;
+  readonly entries: readonly FdnVocabularyEntry[];
+}
+
 /** Exact FDN v1 result; unlike the trace, primary rational/counter fields are bigint. */
 export interface ExpressionRoll {
   readonly value: ExactRational;
@@ -321,6 +425,14 @@ export interface FourFaamDiceEngine {
    * AST strings above 32 KiB of UTF-8 before marshalling.
    */
   validateExpressionAst(astJson: string): void;
+  /**
+   * Return the core's canonical description of unchanged native AST JSON.
+   * Host preflight rejects AST strings above 32 KiB of UTF-8. Diagnostic values
+   * remain decimal strings; exact measurements are returned as bigint.
+   */
+  describeExpressionAst(astJson: string): FdnExpressionDescription;
+  /** Return ordered native FDN signatures, aliases, arities and cardinalities. */
+  expressionVocabulary(): FdnExpressionVocabulary;
   /** Roll an unchanged native Phase 7 AST with explicit snapshot state. */
   rollExpressionAst(snapshot: SnapshotInput, astJson: string): ExpressionRoll;
   /**
