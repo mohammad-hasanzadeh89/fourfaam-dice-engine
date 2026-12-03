@@ -48,6 +48,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D025 (Phase 9 universal dice, reviewed candidate `1edb20d`): exact standard sums use `u128`, signed custom and weighted numeric sums use `i128`, and weighted physical-position queries preserve distinct slots independently of payload type. Duplicate numeric values aggregate by integer-weight convolution, and singleton support avoids per-die iteration. One tracker spans convolution and PMF publication; work and cancellation checks stop the fallible sort before another comparison. Actual input weight width is checked before bigint conversion. Mathematical independent draws exclude sampling budgets/rejections and consume no RNG; successful finite universals have zero failure mass. See [the universal probability guide](phase-9-probability-universal.md).
 
+- D026 (Phase 9 analytical unbounded die, reviewed candidate `dd1392f`): a single standard die with more than one side exploding on its maximum offers exact integer-point mass, inclusive CDF, expected value and range `[1, unbounded]`, not a finite PMF. Exponentiation is bounded and checkpointed without truncating the tail, using documented conservative exponent/bit preflight. Support holes and CDF at zero still pay canonical `0/1` result accounting. This standalone API adds no FDN integration or unsupported symbolic query capability. See [the exploding-die probability guide](phase-9-probability-infinite.md).
+
 ## Entry template
 
 - ID / date / phase / status:
