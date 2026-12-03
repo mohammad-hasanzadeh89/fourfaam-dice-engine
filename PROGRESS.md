@@ -192,6 +192,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P07-G repair 1 `10272e1` integrated at `fc21337` (worker `4ff1aa97-c17f-403`, isolated Luna 6 Max metadata confirmed). Checks ordered initial samples and final trace total against the snapshot, rejects an independently valid trace from a different roll, fixes contradictory test mutations/imports and documents the wire. Scoped diff/fmt, 8/8 focused locked offline tests and bare WASM compile passed with no defaults + `serde,expressions`. Combined strict Clippy reports only a pending P07-F `bind_instead_of_map` lint, sent to the active F repair worker. Assigned isolated Luna 6 Max reviewer `32c46ef4-ed27-4b4` on `fc21337`, detached checkout verified. No Phase 7 acceptance yet.
 
+- Independent P07-G reviewer `32c46ef4-ed27-4b4` (isolated Luna 6 Max metadata confirmed) passed 8 focused no-defaults + `serde,expressions` tests and bare WASM check. Confirmed mismatched whole-trace rejection but reproduced one P2 defect: the generic trace validator permits cumulative counters, so changing `sampling.trace_usage.entries` from 10 to 11 still decodes despite the standard profile having exactly one fixed sample expression. Assigned targeted repair 2 (`1e1ee44e-2745-4ea`, detached isolation verified) for exact provable local trace/logical counters and conservative validation of remaining usage, preserving actual rejection-sampling counts, wire, semantics and public API; independent recheck remains required. P07-F repair continues independently.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
