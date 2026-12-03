@@ -215,13 +215,17 @@ fn bounds_preserve_failure_mass_for_reachable_checked_sum_overflow() {
 }
 
 #[test]
-fn unsupported_modifiers_are_rejected_after_supported_modifiers_and_across_pools() {
+fn unsupported_suffixes_are_rejected_after_supported_modifiers_and_across_pools() {
     let same_pool = pool(
         2,
         PoolFaces::Standard { sides: 6 },
         vec![
             PoolModifier::FaceBound(FaceBound::Minimum(2)),
             PoolModifier::KeepHighest(1),
+            PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(1),
+            },
         ],
     );
     assert!(matches!(
@@ -250,7 +254,13 @@ fn unsupported_modifiers_are_rejected_after_supported_modifiers_and_across_pools
         .pool(
             2,
             PoolFaces::Standard { sides: 6 },
-            vec![PoolModifier::KeepHighest(1)],
+            vec![
+                PoolModifier::KeepHighest(1),
+                PoolModifier::Explode {
+                    condition: None,
+                    max_extra_rolls: Some(1),
+                },
+            ],
         )
         .unwrap();
     let root = builder.binary(BinaryOperator::Add, left, right).unwrap();
