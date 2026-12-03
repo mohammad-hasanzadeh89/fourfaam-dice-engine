@@ -8,6 +8,8 @@ mod adapter;
 pub mod outcomes;
 #[cfg(feature = "serde")]
 pub mod serde_config;
+#[cfg(feature = "serde")]
+pub mod serde_result;
 pub mod standard;
 
 pub use adapter::{
@@ -20,6 +22,10 @@ pub use outcomes::{
 };
 #[cfg(feature = "serde")]
 pub use serde_config::{FourFaam6Configuration, FourFaam6ConfigurationError};
+#[cfg(feature = "serde")]
+pub use serde_result::{
+    FOURFAAM6_RESULT_SCHEMA_VERSION, FourFaam6ResultSnapshot, FourFaam6ResultSnapshotError,
+};
 pub use standard::{
     MAX_SOURCE_VALUES_PER_LIST, PROFILE_IDENTIFIER, PROFILE_NAMESPACE, PROFILE_VERSION,
     StandardOutput, StandardProfile, standard_profile,
