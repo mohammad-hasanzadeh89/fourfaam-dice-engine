@@ -40,6 +40,21 @@ export interface PortableRngSnapshot {
 
 export type SnapshotInput = RngSnapshot | PortableRngSnapshot;
 
+/** A host Web Crypto provider with the standard getRandomValues contract. */
+export type EntropyCryptoProvider = Pick<Crypto, 'getRandomValues'>;
+
+/** Optional host-entropy controls. Explicit `crypto: null` disables entropy. */
+export interface EntropySnapshotOptions {
+  readonly crypto?: EntropyCryptoProvider | null;
+  readonly stream?: bigint;
+}
+
+/** Caller-owned replay bytes and an independent initial deterministic snapshot. */
+export interface EntropySnapshotResult {
+  readonly seed: Uint8Array;
+  readonly snapshot: RngSnapshot;
+}
+
 /** Exact values and losslessly typed per-operation core budget counters. */
 export interface NumericDiceRoll {
   readonly values: readonly bigint[];
@@ -218,6 +233,12 @@ export interface FourFaamDiceEngine {
   roundExact(value: ExactRational, config?: RoundingConfig): bigint;
   /** Start a ChaCha8 snapshot from exactly 32 raw seed bytes; stream defaults to 0n. */
   createSnapshot(seed: Uint8Array, stream?: bigint): RngSnapshot;
+  /**
+   * Opt in to one 32-byte Web Crypto acquisition. `crypto` defaults to
+   * `globalThis.crypto`; explicit null disables acquisition. The returned seed
+   * is caller-owned and separate from the snapshot's mutable seed bytes.
+   */
+  createEntropySnapshot(options?: EntropySnapshotOptions): EntropySnapshotResult;
   /** Validate and round-trip either typed state or its Phase 7 JSON-compatible form. */
   validateSnapshot(snapshot: SnapshotInput): RngSnapshot;
   /** Roll 1..=1024 dice with full-u64 sides and explicit, immutable input state. */

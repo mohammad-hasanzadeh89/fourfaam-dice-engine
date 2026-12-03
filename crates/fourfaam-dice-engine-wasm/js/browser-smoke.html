@@ -75,6 +75,20 @@
     const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
     const initial = engine.createSnapshot(seed);
     const dice = engine.rollDice(initial, 4n, 6n);
+
+    // Exercise the real browser global Web Crypto provider without reporting
+    // any generated seed or dice values.
+    const entropy = engine.createEntropySnapshot();
+    const entropyRoll = engine.rollDice(entropy.snapshot, 4n, 6n);
+    const entropyReplayRoll = engine.rollDice(
+      engine.createSnapshot(entropy.seed, entropy.snapshot.stream),
+      4n,
+      6n,
+    );
+    const entropyReplay = entropyRoll.values.length === entropyReplayRoll.values.length &&
+      entropyRoll.values.every((value, index) => value === entropyReplayRoll.values[index]) &&
+      entropyRoll.snapshot.word_position === entropyReplayRoll.snapshot.word_position;
+    if (!entropyReplay) throw new Error('browser entropy replay mismatch');
     const continuation = engine.rollDice(dice.snapshot, 2n, 6n);
     equalJson(dice.values.map(String), ['3', '2', '2', '5'], 'Phase 1 d6 vector');
     equalJson(continuation.values.map(String), ['2', '6'], 'Phase 1 continuation');
@@ -198,6 +212,7 @@
     const output = {
       ok: true,
       abiVersion: engine.abiVersion,
+      entropyReplay,
       exactRounding: exact.toString(),
       tieRounding: tie.toString(),
       diceValues: dice.values.map(String),
@@ -229,6 +244,7 @@
     const expected = {
       ok: true,
       abiVersion: 1,
+      entropyReplay: true,
       exactRounding: '9007199254740993',
       tieRounding: '-3',
       diceValues: ['3', '2', '2', '5'],

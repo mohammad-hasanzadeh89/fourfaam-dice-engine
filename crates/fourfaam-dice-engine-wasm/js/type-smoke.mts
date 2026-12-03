@@ -1,6 +1,9 @@
 import {
   createFourFaamDiceEngine,
   toPortableSnapshot,
+  type EntropyCryptoProvider,
+  type EntropySnapshotOptions,
+  type EntropySnapshotResult,
   type ExactRational,
   type ExpressionRoll,
   type FourFaam6Configuration,
@@ -33,6 +36,12 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const engine = await createFourFaamDiceEngine(source);
   const rounded: bigint = engine.roundExact(value, config);
   const snapshot: RngSnapshot = engine.createSnapshot(seed);
+  const webCryptoProvider: EntropyCryptoProvider = globalThis.crypto;
+  const entropyOptions: EntropySnapshotOptions = { crypto: webCryptoProvider, stream: 7n };
+  const disabledEntropyOptions: EntropySnapshotOptions = { crypto: null };
+  const entropy: EntropySnapshotResult = engine.createEntropySnapshot(entropyOptions);
+  const entropySeed: Uint8Array = entropy.seed;
+  const entropyStream: bigint = entropy.snapshot.stream;
   const nextSnapshot: RngSnapshot = engine.validateSnapshot(snapshot);
   const portable: PortableRngSnapshot = toPortableSnapshot(nextSnapshot);
   const imported: RngSnapshot = engine.validateSnapshot(portable);
@@ -101,6 +110,9 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   void manualFourFaam6Snapshot;
 
   void [
+    disabledEntropyOptions,
+    entropySeed,
+    entropyStream,
     rounded,
     total,
     draws,
@@ -122,6 +134,10 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   engine.roundExact({ numerator: 9_007_199_254_740_992, denominator: 1n });
   // @ts-expect-error Seed bytes have to be an explicit Uint8Array.
   engine.createSnapshot([0, 1, 2]);
+  // @ts-expect-error Entropy stream identifiers are bigint, not Number.
+  engine.createEntropySnapshot({ stream: 7 });
+  // @ts-expect-error Entropy providers have to implement Web Crypto getRandomValues.
+  engine.createEntropySnapshot({ crypto: {} });
   // @ts-expect-error Stream identifiers are bigint, not Number.
   engine.createSnapshot(seed, 1);
   // @ts-expect-error Dice counts are bigint, not Number.
