@@ -255,6 +255,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Retry `7de391d9-6640-46c` hit another provider connection timeout with zero tool calls. Submitted brief transport-only retry `9aa0e803-2887-4d0`, pinned Luna 6 Max, detached at `0f17757` (progress-only delta); review still targets `7430478`. No review outcome or usage exhaustion is inferred from either timeout.
 
+- Retry `9aa0e803-2887-4d0` (actual OpenAI `gpt-6-luna`, Max confirmed) hit a third provider connection timeout without a review report. Rather than wait on a fourth review of the same pre-repair candidate, dispatched targeted repair 2 `cd1c5ba5-bf07-4f2` on `248d8a1`, pinned Luna 6 Max with detached checkout verified. It addresses the independently reproduced property-order fixture failure and missing API note only. No known implementation defect asserted or cleared by the timeouts; independent review of the repaired commit and fresh integrated Firefox remain mandatory.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
