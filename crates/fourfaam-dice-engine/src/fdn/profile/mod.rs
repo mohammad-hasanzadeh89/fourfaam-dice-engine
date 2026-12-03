@@ -20,6 +20,8 @@ mod pure;
 mod sampling;
 #[cfg(feature = "serde")]
 mod serde_definition;
+#[cfg(feature = "serde")]
+mod serde_result;
 mod validation;
 
 pub use definition::{
@@ -35,3 +37,8 @@ pub use pure::{ProfileEvaluation, ProfileValue};
 pub use sampling::{ProfileSampled, sample};
 #[cfg(feature = "serde")]
 pub use serde_definition::{MAX_SERDE_PROFILE_UNITS, PROFILE_IR_VERSION};
+#[cfg(feature = "serde")]
+pub use serde_result::{
+    MAX_SERDE_PROFILE_RESULT_UNITS, PROFILE_RESULTS_SCHEMA_VERSION, ProfileEvaluationSnapshot,
+    ProfileSampledSnapshot, ProfileSnapshotError, ProfileValueSnapshot,
+};

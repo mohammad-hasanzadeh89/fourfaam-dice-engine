@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use serde::de::{self, Deserializer};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, SerializeStruct, Serializer};
 
 use crate::budget::BudgetUsage;
@@ -832,6 +832,193 @@ where
     D: Deserializer<'de>,
 {
     crate::serialization::deserialize_bounded_vec(deserializer, MAX_SERDE_TRACE_UNITS)
+}
+
+/// A private aggregate-headroom bridge for profile sampled-result decoding.
+/// The result includes this trace's retained unit count so the containing
+/// snapshot can charge it against its own shared budget before retaining it.
+pub(crate) struct LimitedTraceSeed {
+    maximum_units: usize,
+}
+
+impl EvaluationTrace {
+    pub(crate) fn limited_serde_seed(maximum_units: usize) -> LimitedTraceSeed {
+        LimitedTraceSeed { maximum_units }
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for LimitedTraceSeed {
+    type Value = (EvaluationTrace, usize);
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_struct(
+            "EvaluationTrace",
+            &[
+                "schema_version",
+                "fdn_version",
+                "root",
+                "final_value",
+                "entries",
+            ],
+            LimitedTraceVisitor {
+                maximum_units: self.maximum_units,
+            },
+        )
+    }
+}
+
+struct LimitedTraceVisitor {
+    maximum_units: usize,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(field_identifier)]
+enum LimitedTraceField {
+    #[serde(rename = "schema_version")]
+    SchemaVersion,
+    #[serde(rename = "fdn_version")]
+    FdnVersion,
+    Root,
+    #[serde(rename = "final_value")]
+    FinalValue,
+    Entries,
+}
+
+struct LimitedEntriesSeed {
+    maximum_units: usize,
+}
+
+impl<'de> DeserializeSeed<'de> for LimitedEntriesSeed {
+    type Value = Vec<WireEntry>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        crate::serialization::deserialize_bounded_vec(deserializer, self.maximum_units)
+    }
+}
+
+impl LimitedTraceVisitor {
+    fn finish<E>(
+        schema_version: Option<u16>,
+        fdn_version: Option<u16>,
+        root: Option<u32>,
+        final_value: Option<WireRational>,
+        entries: Option<Vec<WireEntry>>,
+        maximum_units: usize,
+    ) -> Result<(EvaluationTrace, usize), E>
+    where
+        E: de::Error,
+    {
+        let schema_version = schema_version.ok_or_else(|| E::missing_field("schema_version"))?;
+        let fdn_version = fdn_version.ok_or_else(|| E::missing_field("fdn_version"))?;
+        check_versions(schema_version, fdn_version).map_err(E::custom)?;
+        let trace = decode_trace_body(WireTraceBody {
+            root: root.ok_or_else(|| E::missing_field("root"))?,
+            final_value: final_value.ok_or_else(|| E::missing_field("final_value"))?,
+            entries: entries.ok_or_else(|| E::missing_field("entries"))?,
+        })
+        .map_err(E::custom)?;
+        let units = trace_units(&trace).map_err(E::custom)?;
+        if units > maximum_units {
+            return Err(E::custom(
+                "FDN trace exceeds the remaining profile snapshot Serde units",
+            ));
+        }
+        Ok((trace, units))
+    }
+}
+
+impl<'de> Visitor<'de> for LimitedTraceVisitor {
+    type Value = (EvaluationTrace, usize);
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a bounded versioned FDN evaluation trace")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut schema_version = None;
+        let mut fdn_version = None;
+        let mut root = None;
+        let mut final_value = None;
+        let mut entries = None;
+        while let Some(field) = map.next_key::<LimitedTraceField>()? {
+            match field {
+                LimitedTraceField::SchemaVersion => {
+                    if schema_version.is_some() {
+                        return Err(de::Error::duplicate_field("schema_version"));
+                    }
+                    schema_version = Some(map.next_value::<u16>()?);
+                }
+                LimitedTraceField::FdnVersion => {
+                    if fdn_version.is_some() {
+                        return Err(de::Error::duplicate_field("fdn_version"));
+                    }
+                    fdn_version = Some(map.next_value::<u16>()?);
+                }
+                LimitedTraceField::Root => {
+                    if root.is_some() {
+                        return Err(de::Error::duplicate_field("root"));
+                    }
+                    root = Some(map.next_value::<u32>()?);
+                }
+                LimitedTraceField::FinalValue => {
+                    if final_value.is_some() {
+                        return Err(de::Error::duplicate_field("final_value"));
+                    }
+                    final_value = Some(map.next_value::<WireRational>()?);
+                }
+                LimitedTraceField::Entries => {
+                    if entries.is_some() {
+                        return Err(de::Error::duplicate_field("entries"));
+                    }
+                    entries = Some(map.next_value_seed(LimitedEntriesSeed {
+                        maximum_units: self.maximum_units,
+                    })?);
+                }
+            }
+        }
+        Self::finish(
+            schema_version,
+            fdn_version,
+            root,
+            final_value,
+            entries,
+            self.maximum_units,
+        )
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let schema_version = sequence.next_element::<u16>()?;
+        let fdn_version = sequence.next_element::<u16>()?;
+        let root = sequence.next_element::<u32>()?;
+        let final_value = sequence.next_element::<WireRational>()?;
+        let entries = sequence.next_element_seed(LimitedEntriesSeed {
+            maximum_units: self.maximum_units,
+        })?;
+        Self::finish(
+            schema_version,
+            fdn_version,
+            root,
+            final_value,
+            entries,
+            self.maximum_units,
+        )
+    }
+}
+
+pub(crate) fn snapshot_trace_units(trace: &EvaluationTrace) -> Result<usize, &'static str> {
+    trace_units(trace)
 }
 
 impl Serialize for EvaluationTrace {
