@@ -212,6 +212,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Authorized next milestone. Start from the committed Phase 7 acceptance record; establish and verify a focused wrapper transport and precision contract before downstream endpoint, host entropy and golden parity work. Browser and Node.js execution are mandatory gates. No probability endpoints or external publication.
 
+- Dispatched isolated P08-A `ca0c3151-8a99-4db`, pinned Luna 6 Max on `56edf8f`; detached worktree verified. First slice: bounded versioned bare WASM transport, host-neutral ESM and typed exact rounding, no new registry dependencies. Workspace/member/lock and wrapper paths only; no core changes. Node v26.13.0, Firefox 160.0.1 and bare wasm target available; `wasm-bindgen` CLI, `wasm-pack` and `tsc` not found on PATH. No additional tools installed; browser/Node runtime and declaration verification remain gates, not support claims. Remaining endpoint/entropy work follows the settled transport.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
