@@ -383,6 +383,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2B worker `85ff90f7-052c-4fa` reached its turn limit after saving draft `3b1e7f3` (OpenAI `gpt-6-luna`, Max confirmed). Integrated at `5547fc9` for verification only: private histogram and ordered-state paths plus six focused selection tests. Coordinator workspace and package-isolated probability-only tests/lint, bare-WASM mixed compile, strict mixed Rustdoc and diff/protected checks passed. Mixed native tests failed the stale bounds fixture that expects keep/drop unsupported; fmt failed and strict mixed Clippy reported two extreme comparisons, one redundant conversion and one manual saturating arithmetic diagnostic (`/tmp/fourfaam-p09e2b.nNJfiP`). Coordinator also noted the histogram denominator clone precedes its preflight. Independent reviewer `b4502fa2-3354-4be` and disjoint guide/fixture worker `23d4cef2-c49b-4ff` dispatched on `5547fc9`. P09-E2B is not accepted.
 
+- P09-E2B guide/fixture worker `23d4cef2-c49b-4ff` (OpenAI `gpt-6-luna`, Max confirmed) completed `067076d`, integrated at `7a69b49`. Only the guide and bounds fixture changed; the unsupported suffix is now bounded explosion after a supported prefix, retaining within-pool and across-pool coverage. Worker passed 6 bounds and 6 selection tests. Coordinator integrated focused rerun passed the bounds suite but exposed a second stale `KeepHighest` unsupported assertion in `probability_fdn_scalar.rs:642` (11 of 12 scalar tests passed); queue it with R1, preserving distinct unsupported/validation/budget cases. Independent source review remains pending; fmt/Clippy still open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
