@@ -24,14 +24,20 @@ fn pool(count: u64, faces: PoolFaces, modifiers: Vec<PoolModifier>) -> Expressio
 }
 
 fn analyze(expression: &Expression) -> FinitePmf<ExactRational> {
+    analyze_with_limits(expression, ProbabilityLimits::default()).unwrap()
+}
+
+fn analyze_with_limits(
+    expression: &Expression,
+    limits: ProbabilityLimits,
+) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
     finite_expression(
         expression,
         ExpressionLimits::default(),
         RoundingConfig::default(),
-        ProbabilityLimits::default(),
+        limits,
         ProbabilityControl::new(),
     )
-    .unwrap()
 }
 
 fn expectation(pmf: &FinitePmf<ExactRational>) -> ExactProbability {
@@ -112,6 +118,83 @@ fn duplicate_custom_faces_and_multiple_written_order_transforms_are_exact() {
 }
 
 #[test]
+fn reroll_support_cap_counts_distinct_transformed_faces_before_terminal_count() {
+    let expression = pool(
+        1,
+        PoolFaces::Custom(vec![-10, 0, 10]),
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(5)),
+            PoolModifier::Reroll {
+                mode: RerollMode::Once,
+                condition: Condition::equal(10),
+            },
+            PoolModifier::CountSuccess(Condition::equal(0)),
+        ],
+    );
+
+    // The bound first reduces the support to {5, 10}; rerolling 10 draws from
+    // the original raw faces, growing the transformed support to
+    // {-10, 0, 5, 10}. The independent expected count is one with probability
+    // 1/3 (trigger) * 1/3 (replacement face 0) = 1/9.
+    assert!(matches!(
+        analyze_with_limits(
+            &expression,
+            ProbabilityLimits {
+                max_distribution_entries: Some(3),
+                ..ProbabilityLimits::default()
+            },
+        ),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::DistributionEntries,
+            limit: 3,
+            attempted: 4,
+        })
+    ));
+
+    let pmf = analyze_with_limits(
+        &expression,
+        ProbabilityLimits {
+            max_distribution_entries: Some(4),
+            ..ProbabilityLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(pmf.mass_of(&ExactRational::from_integer(0)), Some(&q(8, 9)));
+    assert_eq!(pmf.mass_of(&ExactRational::from_integer(1)), Some(&q(1, 9)));
+    assert_eq!(pmf.failure_mass(), &q(0, 1));
+}
+
+#[test]
+fn reroll_support_cap_aggregates_duplicate_raw_physical_slots() {
+    let expression = pool(
+        1,
+        PoolFaces::Custom(vec![0, 0, 1, 1]),
+        vec![
+            PoolModifier::Reroll {
+                mode: RerollMode::Once,
+                condition: Condition::equal(0),
+            },
+            PoolModifier::CountSuccess(Condition::equal(0)),
+        ],
+    );
+
+    // Four physical slots aggregate to the two distinct raw faces {0, 1}.
+    // The zero trigger has probability 1/2, and its replacement is zero with
+    // probability 1/2, so the final count is one with probability 1/4.
+    let pmf = analyze_with_limits(
+        &expression,
+        ProbabilityLimits {
+            max_distribution_entries: Some(2),
+            ..ProbabilityLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(pmf.mass_of(&ExactRational::from_integer(0)), Some(&q(3, 4)));
+    assert_eq!(pmf.mass_of(&ExactRational::from_integer(1)), Some(&q(1, 4)));
+    assert_eq!(pmf.failure_mass(), &q(0, 1));
+}
+
+#[test]
 fn unreachable_recursive_trigger_is_a_noop_but_trigger_without_survivor_is_invalid() {
     let unreachable = pool(
         1,
@@ -132,18 +215,15 @@ fn unreachable_recursive_trigger_is_a_noop_but_trigger_without_survivor_is_inval
     assert_eq!(pmf.failure_mass(), &q(0, 1));
 
     let mut builder = ExpressionBuilder::new();
-    let root = builder
-        .pool(
+    assert!(matches!(
+        builder.pool(
             1,
             PoolFaces::Custom(vec![1]),
             vec![PoolModifier::Reroll {
                 mode: RerollMode::Recursive,
                 condition: Condition::equal(1),
             }],
-        )
-        .unwrap();
-    assert!(matches!(
-        builder.build(root),
+        ),
         Err(FdnError::InvalidExpression {
             problem: fourfaam_dice_engine::fdn::ExpressionProblem::ProvenNonTermination {
                 modifier: NonTerminatingModifier::RecursiveReroll,
