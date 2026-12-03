@@ -58,52 +58,69 @@ struct BruteForceSumPmf {
     denominator: u64,
 }
 
-/// Exhaustively enumerate each physical initial face and replacement face.
-/// The common denominator is `face_count^(2 * dice_count)`; each path with k
-/// triggers receives weight `face_count^(dice_count - k)`. This deliberately
-/// models individual paths rather than using the production support reducer.
-fn brute_force_once_reroll_sums(
-    faces: &[i128],
-    dice_count: usize,
+struct BruteForceSumEnumerator<'a> {
+    faces: &'a [i128],
     trigger: i128,
     order: BruteRerollOrder,
-) -> BruteForceSumPmf {
-    fn replacements(
-        faces: &[i128],
-        trigger: i128,
-        trigger_slots: &[usize],
+    face_count: u64,
+    successful_weights: BTreeMap<i128, u64>,
+    failure_weight: u64,
+}
+
+impl BruteForceSumEnumerator<'_> {
+    fn enumerate_initial_faces(&mut self, initial: &mut [i128], index: usize) {
+        if index < initial.len() {
+            for &face in self.faces {
+                initial[index] = face;
+                self.enumerate_initial_faces(initial, index + 1);
+            }
+            return;
+        }
+
+        let trigger_slots = initial
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &value)| (value == self.trigger).then_some(slot))
+            .collect::<Vec<_>>();
+        let weight_exponent = u32::try_from(initial.len() - trigger_slots.len()).unwrap();
+        let path_weight = self.face_count.pow(weight_exponent);
+        let mut replacement_values = vec![0_i128; trigger_slots.len()];
+        self.enumerate_replacements(
+            initial,
+            &trigger_slots,
+            &mut replacement_values,
+            0,
+            path_weight,
+        );
+    }
+
+    fn enumerate_replacements(
+        &mut self,
         initial: &[i128],
+        trigger_slots: &[usize],
         replacement_values: &mut [i128],
         replacement_index: usize,
-        order: BruteRerollOrder,
         path_weight: u64,
-        successful_weights: &mut BTreeMap<i128, u64>,
-        failure_weight: &mut u64,
     ) {
         if replacement_index < replacement_values.len() {
-            for &face in faces {
+            for &face in self.faces {
                 replacement_values[replacement_index] = face;
-                replacements(
-                    faces,
-                    trigger,
-                    trigger_slots,
+                self.enumerate_replacements(
                     initial,
+                    trigger_slots,
                     replacement_values,
                     replacement_index + 1,
-                    order,
                     path_weight,
-                    successful_weights,
-                    failure_weight,
                 );
             }
             return;
         }
 
-        let active = match order {
+        let active = match self.order {
             BruteRerollOrder::CreationId => initial
                 .iter()
                 .copied()
-                .filter(|value| *value != trigger)
+                .filter(|value| *value != self.trigger)
                 .chain(replacement_values.iter().copied())
                 .collect::<Vec<_>>(),
             BruteRerollOrder::RetainPositions => {
@@ -118,79 +135,44 @@ fn brute_force_once_reroll_sums(
         let mut sum = 0_i128;
         for value in active {
             let Some(next_sum) = sum.checked_add(value) else {
-                *failure_weight += path_weight;
+                self.failure_weight += path_weight;
                 return;
             };
             sum = next_sum;
         }
-        *successful_weights.entry(sum).or_default() += path_weight;
+        *self.successful_weights.entry(sum).or_default() += path_weight;
     }
+}
 
-    fn initial_faces(
-        faces: &[i128],
-        trigger: i128,
-        initial: &mut [i128],
-        index: usize,
-        face_count: u64,
-        order: BruteRerollOrder,
-        successful_weights: &mut BTreeMap<i128, u64>,
-        failure_weight: &mut u64,
-    ) {
-        if index < initial.len() {
-            for &face in faces {
-                initial[index] = face;
-                initial_faces(
-                    faces,
-                    trigger,
-                    initial,
-                    index + 1,
-                    face_count,
-                    order,
-                    successful_weights,
-                    failure_weight,
-                );
-            }
-            return;
-        }
-
-        let trigger_slots = initial
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, &value)| (value == trigger).then_some(slot))
-            .collect::<Vec<_>>();
-        let weight_exponent = u32::try_from(initial.len() - trigger_slots.len()).unwrap();
-        let path_weight = face_count.pow(weight_exponent);
-        let mut replacement_values = vec![0_i128; trigger_slots.len()];
-        replacements(
-            faces,
-            trigger,
-            &trigger_slots,
-            initial,
-            &mut replacement_values,
-            0,
-            order,
-            path_weight,
-            successful_weights,
-            failure_weight,
-        );
-    }
-
+/// Exhaustively enumerate each physical initial face and replacement face.
+/// The common denominator is `face_count^(2 * dice_count)`; each path with k
+/// triggers receives weight `face_count^(dice_count - k)`. This deliberately
+/// models individual paths rather than using the production support reducer.
+fn brute_force_once_reroll_sums(
+    faces: &[i128],
+    dice_count: usize,
+    trigger: i128,
+    order: BruteRerollOrder,
+) -> BruteForceSumPmf {
     assert!(!faces.is_empty());
     let face_count = u64::try_from(faces.len()).unwrap();
     let exponent = u32::try_from(dice_count.checked_mul(2).unwrap()).unwrap();
     let denominator = face_count.pow(exponent);
-    let mut successful_weights = BTreeMap::new();
-    let mut failure_weight = 0;
-    initial_faces(
+    let mut enumerator = BruteForceSumEnumerator {
         faces,
         trigger,
-        &mut vec![0_i128; dice_count],
-        0,
-        face_count,
         order,
-        &mut successful_weights,
-        &mut failure_weight,
-    );
+        face_count,
+        successful_weights: BTreeMap::new(),
+        failure_weight: 0,
+    };
+    enumerator.enumerate_initial_faces(&mut vec![0_i128; dice_count], 0);
+
+    let BruteForceSumEnumerator {
+        successful_weights,
+        failure_weight,
+        ..
+    } = enumerator;
     assert_eq!(
         successful_weights.values().copied().sum::<u64>() + failure_weight,
         denominator
@@ -200,6 +182,20 @@ fn brute_force_once_reroll_sums(
         failure_weight,
         denominator,
     }
+}
+
+fn assert_matches_brute_force(pmf: &FinitePmf<ExactRational>, oracle: &BruteForceSumPmf) {
+    assert_eq!(pmf.rows().count(), oracle.successful_weights.len());
+    for (&sum, &weight) in &oracle.successful_weights {
+        assert_eq!(
+            pmf.mass_of(&ExactRational::from_integer(sum)),
+            Some(&q(weight, oracle.denominator))
+        );
+    }
+    assert_eq!(
+        pmf.failure_mass(),
+        &q(oracle.failure_weight, oracle.denominator)
+    );
 }
 
 #[test]
@@ -468,6 +464,9 @@ fn ordered_reroll_sum_exhaustion_is_a_structured_probability_budget_error() {
             condition: Condition::equal(i128::MIN),
         }],
     );
+    let pmf = analyze(&expression);
+    assert_matches_brute_force(&pmf, &oracle);
+
     // The raw and transformed face supports each contain three values. A cap
     // of three therefore passes those inputs but exhausts when the ordered
     // checked-sum distribution grows beyond them. Match the stable resource /
@@ -584,10 +583,10 @@ fn reroll_analysis_uses_shared_state_memory_work_and_cancellation_limits() {
         })
     ));
 
-    let mut cancelled_after_work = false;
-    let mut cancel_after_progress = |progress: ProbabilityProgress| {
-        if progress.usage.elementary_operations > 0 {
-            cancelled_after_work = true;
+    let mut checkpoints = 0;
+    let mut cancel_after_progress = |_progress: ProbabilityProgress| {
+        checkpoints += 1;
+        if checkpoints >= 12 {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
@@ -604,5 +603,5 @@ fn reroll_analysis_uses_shared_state_memory_work_and_cancellation_limits() {
         ),
         Err(ProbabilityError::Cancelled)
     ));
-    assert!(cancelled_after_work);
+    assert!(checkpoints >= 12);
 }
