@@ -1386,29 +1386,53 @@ impl OrderedSelectionScratch {
             })?;
         tracker.checkpoint()?;
         tracker.check_intermediate_states(maximum_count)?;
-        let requested = vector_storage_estimate::<usize>(maximum_count)?
-            .checked_add(vector_storage_estimate::<u8>(maximum_count)?)
+        let initialization_work = u64::try_from(maximum_count)
+            .map_err(|_| ProbabilityError::ArithmeticOverflow {
+                operation: "converting ordered FDN selection scratch initialization work",
+            })?
+            .checked_mul(2)
             .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating ordered FDN selection scratch",
+                operation: "counting ordered FDN selection scratch initialization work",
             })?;
+        tracker.charge_operations(initialization_work)?;
+        let requested_indices = vector_storage_estimate::<usize>(maximum_count)?;
+        let requested_dropped = vector_storage_estimate::<u8>(maximum_count)?;
+        let requested = requested_indices.checked_add(requested_dropped).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "estimating ordered FDN selection scratch",
+            },
+        )?;
         tracker.preflight_working_memory(requested)?;
+        tracker.checkpoint()?;
         let mut indices = Vec::new();
         indices.try_reserve_exact(maximum_count).map_err(|_| {
             ProbabilityError::AllocationFailed {
                 collection: "ordered FDN selection indices",
             }
         })?;
-        indices.resize(maximum_count, 0);
+        let actual_indices = vector_storage_estimate::<usize>(indices.capacity())?;
+        tracker.preflight_working_memory(actual_indices.checked_add(requested_dropped).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "reconciling ordered FDN selection scratch capacities",
+            },
+        )?)?;
+        tracker.checkpoint()?;
         let mut dropped = Vec::new();
         dropped.try_reserve_exact(maximum_count).map_err(|_| {
             ProbabilityError::AllocationFailed {
                 collection: "ordered FDN selection flags",
             }
         })?;
+        let actual_dropped = vector_storage_estimate::<u8>(dropped.capacity())?;
+        tracker.preflight_working_memory(actual_indices.checked_add(actual_dropped).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "reconciling ordered FDN selection scratch capacities",
+            },
+        )?)?;
+        tracker.checkpoint()?;
+        indices.resize(maximum_count, 0);
         dropped.resize(maximum_count, 0);
-        let scratch = Self { indices, dropped };
-        tracker.preflight_working_memory(scratch.memory()?)?;
-        Ok(scratch)
+        Ok(Self { indices, dropped })
     }
 
     pub(super) fn memory(&self) -> Result<u64, ProbabilityError> {
