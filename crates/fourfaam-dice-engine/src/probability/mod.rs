@@ -221,7 +221,7 @@ pub struct ProbabilityProgress {
 /// Callbacks run synchronously on the operation's calling thread; the engine
 /// creates no threads and requires no async runtime. Long-running applications
 /// can arrange cancellation from their own worker/task mechanism and return
-/// [`ControlFlow::Break(())`] at a checkpoint. To use a deadline, provide a
+/// `ControlFlow::Break(())` at a checkpoint. To use a deadline, provide a
 /// monotonic clock returning nanoseconds from an arbitrary fixed origin. A
 /// missing clock (or a clock that reports unavailable) makes a configured
 /// timeout return [`ProbabilityError::Unsupported`] rather than attempting an
