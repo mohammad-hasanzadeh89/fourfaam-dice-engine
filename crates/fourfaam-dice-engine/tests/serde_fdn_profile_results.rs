@@ -139,6 +139,24 @@ fn two_sample_profile() -> Profile {
     builder.build().unwrap()
 }
 
+fn replace_first_sample_values(wire: &mut Value, values: &[i128], face_indices: &[u64]) {
+    assert_eq!(values.len(), face_indices.len());
+    wire["raw_values"][0] = Value::Array(
+        values
+            .iter()
+            .map(|value| json!(value.to_string()))
+            .collect(),
+    );
+    let entries = wire["traces"][0]["entries"].as_array_mut().unwrap();
+    for (position, (&value, &face_index)) in values.iter().zip(face_indices).enumerate() {
+        let encoded_value = json!(value.to_string());
+        entries[2 + position]["sample"]["face_index"] = json!(face_index);
+        entries[2 + position]["sample"]["sampled_value"] = encoded_value.clone();
+        entries[2 + position]["sample"]["value"] = encoded_value.clone();
+        entries[2 + values.len() + position]["final_snapshot"]["value"] = encoded_value;
+    }
+}
+
 #[test]
 fn sampled_snapshot_roundtrips_actual_canonical_multi_expression_sampling() {
     let profile = two_sample_profile();
@@ -193,30 +211,33 @@ fn sampled_snapshot_roundtrips_actual_canonical_multi_expression_sampling() {
     let encoded = serde_json::to_string(&snapshot).unwrap();
     let wire: Value = serde_json::from_str(&encoded).unwrap();
     let expected_trace = |faces, total, samples: Value, active: Value| {
+        let sample_count = samples.as_array().unwrap().len();
+        let final_active_count = active.as_array().unwrap().len();
+        let mut entries = vec![
+            json!({"node": {
+                "node": 0,
+                "operation": "dice_pool",
+                "value": {"numerator": total, "denominator": "1"},
+                "reference_count": 0
+            }}),
+            json!({"pool": {
+                "owner_node": 0,
+                "face_kind": {"standard": {"sides": faces}},
+                "reduction": "sum",
+                "scalar_result": {"numerator": total, "denominator": "1"},
+                "sample_count": sample_count,
+                "modifier_count": 0,
+                "final_active_count": final_active_count
+            }}),
+        ];
+        entries.extend(samples.as_array().unwrap().iter().cloned());
+        entries.extend(active.as_array().unwrap().iter().cloned());
         json!({
             "schema_version": 1,
             "fdn_version": 1,
             "root": 0,
             "final_value": {"numerator": total, "denominator": "1"},
-            "entries": [
-                {"node": {
-                    "node": 0,
-                    "operation": "dice_pool",
-                    "value": {"numerator": total, "denominator": "1"},
-                    "reference_count": 0
-                }},
-                {"pool": {
-                    "owner_node": 0,
-                    "face_kind": {"standard": {"sides": faces}},
-                    "reduction": "sum",
-                    "scalar_result": {"numerator": total, "denominator": "1"},
-                    "sample_count": samples.as_array().unwrap().len(),
-                    "modifier_count": 0,
-                    "final_active_count": active.as_array().unwrap().len()
-                }},
-                samples,
-                active
-            ].into_iter().flatten().collect::<Vec<_>>()
+            "entries": entries
         })
     };
     let expected_wire = json!({
@@ -281,6 +302,50 @@ fn sampled_snapshot_roundtrips_actual_canonical_multi_expression_sampling() {
     assert_eq!(decoded, snapshot);
     assert_eq!(serde_json::to_string(&decoded).unwrap(), encoded);
     assert_eq!(decoded.traces(), sampled.traces());
+}
+
+#[test]
+fn sampled_snapshots_reject_false_totals_overflow_and_inflated_counters() {
+    let profile = two_sample_profile();
+    let inputs: [InputValue<'_>; 0] = [];
+    let preflight = profile
+        .preflight(&inputs, PreflightLimits::default())
+        .unwrap();
+    // The first d6 candidate is rejected, so provider calls legitimately exceed
+    // logical draws in this emitted, valid positive-control snapshot.
+    let mut rng = ScriptedRng::new(&[0, 4, u64::MAX, u64::MAX]);
+    let sampled = profile::sample(&preflight, &mut rng, EvaluationConfig::default()).unwrap();
+    let snapshot = ProfileSampledSnapshot::capture(&sampled).unwrap();
+    let base = serde_json::to_value(&snapshot).unwrap();
+    let decoded: ProfileSampledSnapshot = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(decoded, snapshot);
+    assert_eq!(decoded.budget_usage().logical_draws, 3);
+    assert!(decoded.budget_usage().raw_rng_calls > decoded.budget_usage().logical_draws);
+    assert_eq!(decoded.trace_usage().entries, 10);
+
+    let mut false_total = base.clone();
+    replace_first_sample_values(&mut false_total, &[2, 6], &[1, 5]);
+    let structurally_valid_trace: fourfaam_dice_engine::fdn::EvaluationTrace =
+        serde_json::from_value(false_total["traces"][0].clone()).unwrap();
+    assert!(structurally_valid_trace.validate_structure().is_ok());
+    assert!(serde_json::from_value::<ProfileSampledSnapshot>(false_total).is_err());
+
+    let mut overflowing_sum = base.clone();
+    replace_first_sample_values(&mut overflowing_sum, &[i128::MAX, 1], &[0, 1]);
+    overflowing_sum["traces"][0]["entries"][1]["pool"]["face_kind"] =
+        json!({"custom": {"entries": 2}});
+    let structurally_valid_trace: fourfaam_dice_engine::fdn::EvaluationTrace =
+        serde_json::from_value(overflowing_sum["traces"][0].clone()).unwrap();
+    assert!(structurally_valid_trace.validate_structure().is_ok());
+    assert!(serde_json::from_value::<ProfileSampledSnapshot>(overflowing_sum).is_err());
+
+    let mut inflated_logical_draws = base.clone();
+    inflated_logical_draws["budget_usage"]["logical_draws"] = json!(4);
+    assert!(serde_json::from_value::<ProfileSampledSnapshot>(inflated_logical_draws).is_err());
+
+    let mut inflated_trace_entries = base;
+    inflated_trace_entries["trace_usage"]["entries"] = json!(11);
+    assert!(serde_json::from_value::<ProfileSampledSnapshot>(inflated_trace_entries).is_err());
 }
 
 #[test]
