@@ -97,10 +97,23 @@ pub fn finite_expression(
                     single_success(ExactRational::from_integer(*value), &mut tracker)?,
                     0,
                 ),
-                ScalarNode::DicePool(pool) => (
-                    analyze_pool(pool, slots_memory, retained_pmf_memory, &mut tracker)?,
-                    0,
-                ),
+                ScalarNode::DicePool(pool) => {
+                    let node_id = NodeId::from_index(u32::try_from(index).map_err(|_| {
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "converting FDN probability node identity",
+                        }
+                    })?);
+                    (
+                        analyze_pool(
+                            pool,
+                            node_id,
+                            slots_memory,
+                            retained_pmf_memory,
+                            &mut tracker,
+                        )?,
+                        0,
+                    )
+                }
                 ScalarNode::Unary { operator, operand } => {
                     let (child, child_memory) = take_distribution(&mut distributions, *operand)?;
                     let result = compose(
@@ -263,11 +276,35 @@ fn reject_pool_modifiers(
         let ScalarNode::DicePool(pool) = node else {
             continue;
         };
+        let has_reroll = pool
+            .modifiers
+            .iter()
+            .any(|modifier| matches!(modifier, PoolModifier::Reroll { .. }));
+        let has_selection = pool.modifiers.iter().any(|modifier| {
+            matches!(
+                modifier,
+                PoolModifier::KeepHighest(_)
+                    | PoolModifier::KeepLowest(_)
+                    | PoolModifier::DropHighest(_)
+                    | PoolModifier::DropLowest(_)
+            )
+        });
+        let has_explosion = pool
+            .modifiers
+            .iter()
+            .any(|modifier| matches!(modifier, PoolModifier::Explode { .. }));
+        if has_reroll && (has_selection || has_explosion) {
+            return Err(ProbabilityError::Unsupported {
+                capability: "FDN reroll with selection or explosion",
+                reason: "this finite reroll slice supports fixed-cardinality bound/count pools only",
+            });
+        }
         for (index, modifier) in pool.modifiers.iter().enumerate() {
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
             match modifier {
                 PoolModifier::FaceBound(_)
+                | PoolModifier::Reroll { .. }
                 | PoolModifier::KeepHighest(_)
                 | PoolModifier::KeepLowest(_)
                 | PoolModifier::DropHighest(_)
@@ -297,10 +334,24 @@ fn reject_pool_modifiers(
 
 fn analyze_pool(
     pool: &DicePool,
+    node: NodeId,
     slots_memory: u64,
     retained_pmf_memory: u64,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
+    if pool
+        .modifiers
+        .iter()
+        .any(|modifier| matches!(modifier, PoolModifier::Reroll { .. }))
+    {
+        return super::fdn_reroll::analyze_pool(
+            pool,
+            node,
+            slots_memory,
+            retained_pmf_memory,
+            tracker,
+        );
+    }
     if pool.modifiers.is_empty() {
         return analyze_unmodified_pool(pool, slots_memory, retained_pmf_memory, tracker);
     }
@@ -529,7 +580,7 @@ fn apply_face_bounds(
     Ok(value)
 }
 
-fn integer_count_support_to_scalar(
+pub(super) fn integer_count_support_to_scalar(
     support: FinitePmf<u64>,
     slots_memory: u64,
     retained_pmf_memory: u64,
@@ -615,7 +666,7 @@ fn analyze_unmodified_pool(
     integer_pool_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
 }
 
-fn integer_pool_support_to_scalar(
+pub(super) fn integer_pool_support_to_scalar(
     support: FinitePmf<Option<i128>>,
     slots_memory: u64,
     retained_pmf_memory: u64,
