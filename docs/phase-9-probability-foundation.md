@@ -190,10 +190,11 @@ games, artwork, lore, logos, or trademarks.
 
 ## Verification boundary
 
-The coordinator reports native probability-only, default-plus-probability,
-full, and workspace checks passing on this draft, and a bare
-`wasm32-unknown-unknown` probability-only compile passing. This records those
-checks only; it is not a claim of browser execution, runtime platform support,
-benchmarking, or release readiness. The strict workspace Clippy gate remains
-pending; no clean-lint claim is made. The §8 defaults still require performance
-validation before being treated as measured recommendations.
+On committed `253b35e`, the coordinator verified fmt/diff, locked offline
+workspace tests and native probability-only, default-plus-probability, and full
+tests; strict all-targets Clippy passed for the workspace, no-default-features
+plus probability, and full configurations. The bare-WASM
+(`wasm32-unknown-unknown`) probability-only compile also passed. These checks do
+not claim browser runtime support, benchmarking, or release readiness. The §8
+defaults still require performance validation before being treated as measured
+recommendations.
