@@ -276,23 +276,22 @@ fn reject_pool_modifiers(
         let ScalarNode::DicePool(pool) = node else {
             continue;
         };
-        let has_reroll = pool
-            .modifiers
-            .iter()
-            .any(|modifier| matches!(modifier, PoolModifier::Reroll { .. }));
-        let has_selection = pool.modifiers.iter().any(|modifier| {
-            matches!(
-                modifier,
+        let mut has_reroll = false;
+        let mut has_selection = false;
+        let mut has_explosion = false;
+        for modifier in &pool.modifiers {
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
+            match modifier {
+                PoolModifier::Reroll { .. } => has_reroll = true,
                 PoolModifier::KeepHighest(_)
-                    | PoolModifier::KeepLowest(_)
-                    | PoolModifier::DropHighest(_)
-                    | PoolModifier::DropLowest(_)
-            )
-        });
-        let has_explosion = pool
-            .modifiers
-            .iter()
-            .any(|modifier| matches!(modifier, PoolModifier::Explode { .. }));
+                | PoolModifier::KeepLowest(_)
+                | PoolModifier::DropHighest(_)
+                | PoolModifier::DropLowest(_) => has_selection = true,
+                PoolModifier::Explode { .. } => has_explosion = true,
+                _ => {}
+            }
+        }
         if has_reroll && (has_selection || has_explosion) {
             return Err(ProbabilityError::Unsupported {
                 capability: "FDN reroll with selection or explosion",
@@ -339,11 +338,25 @@ fn analyze_pool(
     retained_pmf_memory: u64,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
-    if pool
-        .modifiers
-        .iter()
-        .any(|modifier| matches!(modifier, PoolModifier::Reroll { .. }))
-    {
+    let mut has_reroll = false;
+    let mut has_selection = false;
+    let mut count_condition = None;
+    for modifier in &pool.modifiers {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        match modifier {
+            PoolModifier::Reroll { .. } => has_reroll = true,
+            PoolModifier::KeepHighest(_)
+            | PoolModifier::KeepLowest(_)
+            | PoolModifier::DropHighest(_)
+            | PoolModifier::DropLowest(_) => has_selection = true,
+            PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {
+                count_condition = Some(*condition);
+            }
+            _ => {}
+        }
+    }
+    if has_reroll {
         return super::fdn_reroll::analyze_pool(
             pool,
             node,
@@ -354,22 +367,6 @@ fn analyze_pool(
     }
     if pool.modifiers.is_empty() {
         return analyze_unmodified_pool(pool, slots_memory, retained_pmf_memory, tracker);
-    }
-    let mut has_selection = false;
-    let mut count_condition = None;
-    for modifier in &pool.modifiers {
-        tracker.checkpoint()?;
-        tracker.charge_operations(1)?;
-        match modifier {
-            PoolModifier::KeepHighest(_)
-            | PoolModifier::KeepLowest(_)
-            | PoolModifier::DropHighest(_)
-            | PoolModifier::DropLowest(_) => has_selection = true,
-            PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {
-                count_condition = Some(*condition);
-            }
-            _ => {}
-        }
     }
     if has_selection {
         return super::fdn_selection::analyze_pool(

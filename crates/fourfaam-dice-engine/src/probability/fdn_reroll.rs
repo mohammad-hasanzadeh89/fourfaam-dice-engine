@@ -99,9 +99,17 @@ pub(super) fn analyze_pool(
         let (numerator_bits, denominator_bits) = tracker.check_rational(&probability)?;
         let probability_memory = rational_storage_estimate(numerator_bits, denominator_bits)?;
         drop((current, raw_faces));
-        tracker.replace_live_memory_floor(external_memory)?;
-        tracker.observe_live_memory(probability_memory)?;
+        let probability_floor = external_memory.checked_add(probability_memory).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "retaining FDN reroll count probability memory",
+            },
+        )?;
+        tracker.replace_live_memory_floor(probability_floor)?;
         let support = uniform_integer_count_probability(pool.count, &probability, tracker)?;
+        // The borrowed probability remains live throughout the binomial phases;
+        // drop it before the integer support is converted to the scalar PMF.
+        drop(probability);
+        tracker.replace_live_memory_floor(external_memory)?;
         integer_count_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
     } else {
         if !sum_order_is_independent(pool.count, &current)? {
@@ -142,7 +150,6 @@ fn collect_physical_faces(
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<Vec<(i128, BigInt)>, ProbabilityError> {
     tracker.check_intermediate_states(face_count)?;
-    tracker.check_distribution_entries(face_count)?;
     let count = u64::try_from(face_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
         operation: "converting FDN physical face count for work accounting",
     })?;
@@ -198,6 +205,7 @@ fn collect_physical_faces(
     }
     observe_weighted_support(&support, tracker)?;
     sort_and_aggregate(&mut support, tracker)?;
+    tracker.check_distribution_entries(support.len())?;
     observe_weighted_support(&support, tracker)?;
     Ok(support)
 }
@@ -206,20 +214,45 @@ fn clone_support(
     support: &Vec<(i128, BigInt)>,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<Vec<(i128, BigInt)>, ProbabilityError> {
-    let source_memory = weighted_support_memory(support, support.capacity())?;
+    let source_memory = weighted_support_memory(support, support.capacity(), tracker)?;
     tracker.observe_live_memory(source_memory)?;
-    tracker.preflight_working_memory(source_memory)?;
+    let source_inline = vector_storage_estimate::<(i128, BigInt)>(support.capacity())?;
+    let clone_inline_requested = vector_storage_estimate::<(i128, BigInt)>(support.len())?;
+    let clone_payload =
+        source_memory
+            .checked_sub(source_inline)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating FDN reroll clone payloads",
+            })?;
+    tracker.preflight_working_memory(clone_payload.checked_add(clone_inline_requested).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "preflighting FDN reroll clone support",
+        },
+    )?)?;
     let mut cloned = Vec::new();
     cloned
         .try_reserve_exact(support.len())
         .map_err(|_| ProbabilityError::AllocationFailed {
             collection: "FDN reroll single-die support",
         })?;
+    let clone_inline_actual = vector_storage_estimate::<(i128, BigInt)>(cloned.capacity())?;
+    let clone_working_memory = clone_payload.checked_add(clone_inline_actual).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "reconciling FDN reroll clone capacity",
+        },
+    )?;
+    tracker.preflight_working_memory(clone_working_memory)?;
+    tracker.observe_live_memory(source_memory.checked_add(clone_working_memory).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "accounting simultaneous FDN reroll clone buffers",
+        },
+    )?)?;
     for (value, weight) in support {
         tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
         cloned.push((*value, weight.clone()));
     }
-    let clone_memory = weighted_support_memory(&cloned, cloned.capacity())?;
+    let clone_memory = weighted_support_memory(&cloned, cloned.capacity(), tracker)?;
     tracker.observe_live_memory(source_memory.checked_add(clone_memory).ok_or(
         ProbabilityError::ArithmeticOverflow {
             operation: "estimating cloned FDN reroll support",
@@ -242,6 +275,7 @@ fn apply_face_bound(
         };
     }
     sort_and_aggregate(support, tracker)?;
+    tracker.check_distribution_entries(support.len())?;
     observe_weighted_support(support, tracker)
 }
 
@@ -286,27 +320,43 @@ fn apply_reroll(
     tracker.check_intermediate_states(capacity)?;
     let coefficient_bits = next_denominator.bits().max(1);
     tracker.check_bits(coefficient_bits)?;
-    let candidate_memory = candidate_storage::<(i128, BigInt)>(capacity, coefficient_bits)?;
+    let requested_candidate_memory =
+        candidate_storage::<(i128, BigInt)>(capacity, coefficient_bits)?;
     let denominator_memory = bigint_payload_estimate(next_denominator.bits())?;
-    tracker.preflight_working_memory(candidate_memory.checked_add(denominator_memory).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "preflighting FDN reroll result memory",
-        },
-    )?)?;
+    let old_current_memory = weighted_support_memory(current, current.capacity(), tracker)?;
+    let raw_memory = weighted_support_memory(raw_faces, raw_faces.capacity(), tracker)?;
+    let old_denominator_memory = bigint_payload_estimate(denominator.bits())?;
+    let old_memory = old_current_memory
+        .checked_add(raw_memory)
+        .and_then(|bytes| bytes.checked_add(old_denominator_memory))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "estimating live FDN reroll inputs",
+        })?;
+    tracker.observe_live_memory(old_memory)?;
+    tracker.preflight_working_memory(
+        requested_candidate_memory
+            .checked_add(denominator_memory)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "preflighting FDN reroll result memory",
+            })?,
+    )?;
     let mut next = Vec::new();
     next.try_reserve_exact(capacity)
         .map_err(|_| ProbabilityError::AllocationFailed {
             collection: "FDN reroll transformed support",
         })?;
-    let old_memory = weighted_support_memory(current, current.capacity())?
-        .checked_add(weighted_support_memory(raw_faces, raw_faces.capacity())?)
-        .and_then(|bytes| bytes.checked_add(bigint_payload_estimate(denominator.bits()).ok()?))
-        .and_then(|bytes| bytes.checked_add(candidate_memory))
-        .and_then(|bytes| bytes.checked_add(denominator_memory))
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "estimating live FDN reroll transformation storage",
-        })?;
-    tracker.observe_live_memory(old_memory)?;
+    let candidate_memory = candidate_storage::<(i128, BigInt)>(next.capacity(), coefficient_bits)?;
+    let candidate_working_memory = candidate_memory.checked_add(denominator_memory).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "reconciling FDN reroll result capacity",
+        },
+    )?;
+    tracker.preflight_working_memory(candidate_working_memory)?;
+    tracker.observe_live_memory(old_memory.checked_add(candidate_working_memory).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "accounting simultaneous FDN reroll candidate buffers",
+        },
+    )?)?;
 
     for (value, weight) in current.iter() {
         tracker.checkpoint()?;
@@ -325,23 +375,23 @@ fn apply_reroll(
     }
 
     sort_and_aggregate(&mut next, tracker)?;
+    tracker.check_distribution_entries(next.len())?;
     let total = total_weight(&next, tracker)?;
     if total != next_denominator {
         return Err(ProbabilityError::AnalysisInvariant {
             description: "FDN reroll transformed weights do not match their denominator",
         });
     }
-    let next_memory = weighted_support_memory(&next, next.capacity())?;
-    tracker.observe_live_memory(
-        weighted_support_memory(current, current.capacity())?
-            .checked_add(weighted_support_memory(raw_faces, raw_faces.capacity())?)
-            .and_then(|bytes| bytes.checked_add(bigint_payload_estimate(denominator.bits()).ok()?))
-            .and_then(|bytes| bytes.checked_add(next_memory))
-            .and_then(|bytes| bytes.checked_add(denominator_memory))
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "accounting FDN reroll transformed support",
-            })?,
-    )?;
+    let next_memory = weighted_support_memory(&next, next.capacity(), tracker)?;
+    let simultaneous_memory = old_current_memory
+        .checked_add(raw_memory)
+        .and_then(|bytes| bytes.checked_add(old_denominator_memory))
+        .and_then(|bytes| bytes.checked_add(next_memory))
+        .and_then(|bytes| bytes.checked_add(denominator_memory))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "accounting FDN reroll transformed support",
+        })?;
+    tracker.observe_live_memory(simultaneous_memory)?;
 
     let previous = mem::replace(current, next);
     drop(previous);
@@ -385,12 +435,12 @@ fn sum_order_is_independent(
     count: u64,
     support: &[(i128, BigInt)],
 ) -> Result<bool, ProbabilityError> {
-    let bounds: Option<(i128, i128)> = support.iter().fold(None, |bounds, (value, _)| {
-        Some(match bounds {
-            Some((minimum, maximum)) => (minimum.min(*value), maximum.max(*value)),
-            None => (*value, *value),
-        })
-    });
+    // Every reroll support is sorted and aggregated, so its endpoints are the
+    // first and last rows; do not make an unmetered linear bounds scan here.
+    let bounds = support
+        .first()
+        .zip(support.last())
+        .map(|((minimum, _), (maximum, _))| (*minimum, *maximum));
     let Some((minimum, maximum)) = bounds else {
         return Err(ProbabilityError::AnalysisInvariant {
             description: "transformed FDN reroll support is empty",
@@ -511,8 +561,10 @@ fn observe_transform_memory(
     denominator: &BigInt,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<(), ProbabilityError> {
-    let support_memory = weighted_support_memory(raw_faces, raw_faces.capacity())?
-        .checked_add(weighted_support_memory(current, current.capacity())?)
+    let raw_memory = weighted_support_memory(raw_faces, raw_faces.capacity(), tracker)?;
+    let current_memory = weighted_support_memory(current, current.capacity(), tracker)?;
+    let support_memory = raw_memory
+        .checked_add(current_memory)
         .and_then(|bytes| bytes.checked_add(bigint_payload_estimate(denominator.bits()).ok()?))
         .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "estimating live FDN reroll supports",
@@ -525,15 +577,19 @@ fn observe_weighted_support(
     support: &Vec<(i128, BigInt)>,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<(), ProbabilityError> {
-    tracker.observe_live_memory(weighted_support_memory(support, support.capacity())?)
+    let support_memory = weighted_support_memory(support, support.capacity(), tracker)?;
+    tracker.observe_live_memory(support_memory)
 }
 
 fn weighted_support_memory(
     support: &[(i128, BigInt)],
     capacity: usize,
+    tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<u64, ProbabilityError> {
     let mut bytes = vector_storage_estimate::<(i128, BigInt)>(capacity)?;
     for (_, weight) in support {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
         bytes = bytes
             .checked_add(bigint_payload_estimate(weight.bits())?)
             .ok_or(ProbabilityError::ArithmeticOverflow {

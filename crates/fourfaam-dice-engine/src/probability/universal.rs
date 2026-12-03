@@ -6,7 +6,10 @@
 
 use alloc::vec::Vec;
 
-use num_traits::{One, Signed, Zero};
+use num_traits::{One, Zero};
+
+#[cfg(feature = "expressions")]
+use num_traits::Signed;
 
 use crate::dice::{NumericFaces, WeightedFaces};
 
@@ -447,11 +450,12 @@ pub(crate) fn uniform_integer_sum_weighted(
     }
     tracker.check_intermediate_states(support.len())?;
     tracker.check_distribution_entries(support.len())?;
-    tracker.charge_operations(u64::try_from(support.len()).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+    let support_count =
+        u64::try_from(support.len()).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting transformed FDN support size",
-        }
-    })?)?;
+        })?;
+    tracker.charge_operations(support_count)?;
+    let mut source_memory = vector_storage_estimate::<(i128, BigInt)>(support.capacity())?;
     for (index, (_, weight)) in support.iter().enumerate() {
         tracker.checkpoint()?;
         if weight.is_zero() || weight.is_negative() {
@@ -460,6 +464,11 @@ pub(crate) fn uniform_integer_sum_weighted(
             });
         }
         tracker.check_bits(weight.bits())?;
+        source_memory = source_memory
+            .checked_add(bigint_payload_estimate(weight.bits())?)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating weighted FDN sum source memory",
+            })?;
         if index > 0 && support[index - 1].0 == support[index].0 {
             return Err(ProbabilityError::AnalysisInvariant {
                 description: "transformed FDN face support is not aggregated",
@@ -467,7 +476,6 @@ pub(crate) fn uniform_integer_sum_weighted(
         }
     }
 
-    let source_memory = support_storage(&support, support.capacity())?;
     tracker.observe_live_memory(source_memory)?;
     let requested = vector_storage_estimate::<(Option<i128>, BigInt)>(support.len())?;
     tracker.preflight_working_memory(requested)?;
@@ -477,11 +485,30 @@ pub(crate) fn uniform_integer_sum_weighted(
         .map_err(|_| ProbabilityError::AllocationFailed {
             collection: "weighted FDN sum support",
         })?;
+    let mapped_inline = vector_storage_estimate::<(Option<i128>, BigInt)>(mapped.capacity())?;
+    tracker.preflight_working_memory(mapped_inline)?;
+    tracker.observe_live_memory(source_memory.checked_add(mapped_inline).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "accounting simultaneous weighted FDN sum buffers",
+        },
+    )?)?;
+    tracker.charge_operations(support_count)?;
+    let mut mapped_payload = 0_u64;
     for (value, weight) in support {
         tracker.checkpoint()?;
+        mapped_payload = mapped_payload
+            .checked_add(bigint_payload_estimate(weight.bits())?)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating weighted FDN sum mapped payloads",
+            })?;
         mapped.push((Some(value), weight));
     }
-    let support_memory = support_storage(&mapped, mapped.capacity())?;
+    let support_memory =
+        mapped_inline
+            .checked_add(mapped_payload)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating weighted FDN sum mapped memory",
+            })?;
     tracker.observe_live_memory(support_memory)?;
 
     if mapped.len() == 1 {
@@ -521,7 +548,7 @@ pub(crate) fn uniform_integer_sum_weighted(
 }
 
 /// Exact sum distribution for `count` independent draws from weighted `i64` faces.
-
+///
 /// Equal numeric values in different slots have their integer weights added
 /// exactly. Zero count is invalid. The weighted face list is already validated
 /// and nonempty. This is mathematical analysis with no RNG or runtime roll
