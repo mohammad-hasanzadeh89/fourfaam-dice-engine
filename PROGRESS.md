@@ -371,6 +371,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P09-E1 closure `2e40a01c-8125-491` reported no blocker at `4fdf9d0` (OpenAI `gpt-6-luna`, Max confirmed). It passed 12 focused tests, mixed native suite, strict Rustdoc and fmt/diff. Independent `[i128::MAX]` failure-only plus `1d20000` probe preserved `DistributionEntries` cap 19,999/attempt 20,000 in both operand orders; with `1d2`, output was empty with failure mass 1. Empty-product early return verified by inspection; usage-only regression cannot independently detect deliberate uncharged scans, a nonblocking coverage caveat. P09-E1 closed at `4fdf9d0`; see D027. This is not Phase 9 acceptance.
 
+- P09-E2A isolated worker `4d362453-fe21-45f` dispatched from clean `afa5377` for finite face bounds and terminal success/failure counting. Selection, rerolls, bounded explosions, and analytical infinite FDN linkage remain separate; no Phase 9 or release acceptance yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
