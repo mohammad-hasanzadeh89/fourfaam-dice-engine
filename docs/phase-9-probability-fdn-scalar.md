@@ -1,16 +1,17 @@
-# Phase 9 — Finite scalar FDN probability slice (P09-E1)
+# Phase 9 — Finite scalar FDN probability slice (P09-E2A)
 
 `finite_expression` computes an exact finite probability mass function (PMF) for
-validated scalar FDN expressions whose dice pools have **no modifiers**. It is
-an ideal mathematical analysis, not a roll: it consumes no RNG, does not call
-the runtime evaluator, and does not model whether a runtime draw budget would
-allow a roll to finish. Results are exact or the call returns a structured
-error; there is no approximation, truncation, or Monte Carlo fallback.
+validated scalar FDN expressions with unmodified dice pools, any number of
+per-face `mi`/`ma` bounds, and an optional terminal `cs`/`cf` count modifier.
+Other pool modifiers remain explicitly unsupported. This is an ideal
+mathematical analysis, not a roll: it consumes no RNG, does not call the runtime
+evaluator, and does not model whether a runtime draw budget would allow a roll
+to finish. Results are exact or the call returns a structured error; there is
+no approximation, truncation, or Monte Carlo fallback.
 
-This slice covers the unmodified-pool and scalar-expression base of the FDN
-probability work. Technical spec v3 §16.8 describes the broader target for
-finite modifiers and supported infinite-support queries; this entry point does
-not implement those modifiers yet.
+This slice extends the unmodified-pool and scalar-expression base. Technical
+spec v3 §§16.3–16.4 and 16.8 define the modifier semantics and broader analysis
+target; selection, rerolls, and explosions are not implemented here.
 
 ## Feature and public API
 
@@ -51,8 +52,9 @@ returned.
 
 ## Supported expression domain
 
-The function revalidates the immutable AST under `expression_limits` before
-analysis. It accepts integer literals, unmodified numeric pools, and the
+The function revalidates the complete immutable AST under `expression_limits`
+before checking modifier support or starting probability work. It accepts
+integer literals, numeric pools with the modifier forms below, and the
 canonical scalar operations and functions already defined by FDN:
 
 - unary `+` and `-`;
@@ -71,10 +73,16 @@ Pool leaves supported by this slice are:
 - Fate faces `[-1, 0, 1]`;
 - a nonempty ordered custom list of signed `i128` values.
 
-A pool count must be positive. Every custom-list slot is an equally likely
-physical face: repeated values remain separate equal-probability slots and are
-then aggregated into their numeric outcome. For example, `[-1, -1, 2]` gives
-probability `2/3` to `-1` on one draw, not `1/2`.
+A pool count must be positive. Any sequence of `FaceBound::Minimum` and
+`FaceBound::Maximum` modifiers is applied to each physical face in written
+order before summing or counting. Bounds can collapse distinct slots to equal
+values; their physical multiplicity is retained. For terminal
+`CountSuccess(C)` or `CountFailure(C)`, the result is the nonnegative number of
+active faces matching the supplied condition `C`. In particular `cf` counts
+matches to its own condition; it does not count the complement of `cs`. A count
+modifier follows any face bounds and is terminal. Repeated custom-list slots
+remain separate equal-probability physical faces throughout. For example,
+`[-1, -1, 2]` gives probability `2/3` to `-1` on one draw, not `1/2`.
 
 Pool sums and scalar operations use the same checked value helpers as runtime
 FDN evaluation. Scalar values use the bounded exact domain
@@ -84,12 +92,16 @@ or a scalar operation that fails in the checked rational domain, contributes
 to failure mass for exactly those outcomes. See [Failure mass and checked
 operations](#failure-mass-and-checked-operations).
 
-### Verified fixture example
+### Verified fixture examples
 
-The repeated-face fixture below is exercised by
+The repeated-face sum fixture below is exercised by
 `probability_fdn_scalar.rs`: both draws must land in either of the first two
 physical slots to produce sum `-2`. Those are four ordered histories out of
-nine, so the exact probability is `4/9`.
+nine, so the exact probability is `4/9`. The P09-E2A fixtures in
+`probability_fdn_bounds.rs` also verify the binomial count distribution for
+`8d10>=7` (support `0..=8`, expectation `16/5`), direct `cf` matching,
+written-order bounds, bounds before counting, duplicate physical slots, and
+bound-result overflow failure mass.
 
 ```rust,ignore
 use fourfaam_dice_engine::exact::{ExactRational, RoundingConfig};
@@ -167,7 +179,7 @@ The returned `failure_mass` represents mathematical checked-domain failures
 for otherwise valid successful draw histories. It is not generic solver or
 resource failure. Examples include:
 
-- an `i128` overflow while summing an unmodified pool;
+- an `i128` overflow while summing an unmodified or face-bounded pool;
 - division, remainder, or a checked exact arithmetic operation failing on a
   reachable scalar combination;
 - a checked function failure, such as a `clamp` with reversed bounds.
@@ -201,18 +213,28 @@ failure, or engine invariant errors. Those return `Err` without a PMF.
 
 ## Modifier and infinite-support boundary
 
-The syntax catalog in spec §16.3 describes reusable pool operators, including
-keep/drop, once-only and recursive rerolls, explosions, success/failure
-counting, and per-face minimum/maximum bounds. This finite scalar entry point
-currently rejects **every** pool modifier with `ProbabilityError::Unsupported`;
-it does not silently ignore or reinterpret an operator. A pool explosion with `max_extra_rolls: None` gets a specific unsupported
-capability because unbounded explosions can have infinite support, which a
-complete finite PMF cannot represent. This entry point rejects that form even
-when a particular trigger may be unreachable; it does not prove trigger
-unreachability to admit it. Bounded explosions, keep/drop, counts,
-once-only/recursive rerolls, and face bounds are also unsupported here. Their
-finite-distribution analysis, as well as FDN compositions involving them, is
-not implemented by this slice; see the broader §16.8 contract.
+The syntax catalog in spec §16.3 describes keep/drop, rerolls, explosions,
+counts, and per-face minimum/maximum bounds. This finite scalar entry point
+supports face bounds and one optional terminal success/failure count; it rejects
+all other modifiers and unsupported mixtures with `ProbabilityError::Unsupported`
+after full canonical AST validation. No unsupported operator is silently
+ignored. A pool explosion with `max_extra_rolls: None` receives a specific
+unsupported capability because unbounded explosions can have infinite support,
+which a complete finite PMF cannot represent. This finite entry point rejects
+that form even if a trigger may be unreachable; it does not prove trigger
+unreachability to admit it. Bounded explosions, keep/drop, and
+once-only/recursive rerolls remain unsupported; see the broader §16.8 contract.
+
+Bounds-only pools use the shared checked integer-sum convolution. The
+transformed physical slots are aggregated by resulting value without assuming
+that distinct slots remain distinct, and intermediate left-to-right checked
+`i128` overflow is retained as failure mass. A counted pool first computes the
+matching fraction from its ordered physical slots (after all bounds), then
+convolves the compact weighted Bernoulli support for the requested number of
+dice. It does not enumerate raw draw histories. `cs` and `cf` both count slots
+matching their own `Condition`; only the modifier tag differs. Work, support,
+integer-width, memory, progress, and cancellation accounting remains on the
+same shared tracker as the rest of `finite_expression`.
 
 The crate separately exposes `probability::ExplodingStandardDie` for the
 currently supported analytical queries on one ordinary standard die exploding
@@ -240,7 +262,7 @@ not a count of CPU instructions:
 |---|---|
 | `DistributionEntries` | Peak distinct support/result rows after equal outcomes are aggregated, including the final PMF builder's distinct positive rows. The internal pool-sum support can also contain a checked-overflow sentinel row before it is transferred to public failure mass. |
 | `IntermediateStates` | Peak admitted raw face/support rows, convolution Cartesian candidates before aggregation, scalar Cartesian child-distribution combinations, or raw PMF-builder rows. This is a peak, not cumulative total history count. |
-| `ElementaryOperations` | Cumulative charges for expression-node visits; face-row/support work; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged scalar Cartesian passes and child-row rational-width preflight scans; child-row inspections during scalar passes; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
+| `ElementaryOperations` | Cumulative charges for expression-node visits; face-row and bound/count scans; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged scalar Cartesian passes and child-row rational-width preflight scans; child-row inspections during scalar passes; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
 | `IntegerBits` | Supplied, retained, and prospective exact probability-mass numerator/denominator widths and conservative intermediate bounds. It is not a limit on scalar outcome width; scalar outcomes are independently checked in FDN's bounded `ExactRational` domain. Conservative preflight widths can reject before an exact intermediate is formed. |
 | `EstimatedMemoryBytes` | Estimates of simultaneously live engine-owned storage: node-distribution slots, retained child PMFs, pool support and convolution candidates, PMF rows, rational/BigInt payloads, and known arithmetic scratch. It is based on vector capacities and conservative payload allowances, not measured process memory. |
 
@@ -272,17 +294,18 @@ appropriate mechanism such as a worker.
 
 ## Reproducible verification
 
-Run the targeted integration fixtures (including duplicate custom faces,
-checked pool-sum failure mass, scalar divide-by-zero propagation, rounding,
-unsupported modifiers, and probability-budget behavior) from the workspace
-root with the lockfile and cached dependencies:
+Run the targeted integration fixtures from the workspace root with the
+lockfile and cached dependencies:
 
 ```sh
 cargo test --locked --offline -p fourfaam-dice-engine \
   --features probability,expressions --test probability_fdn_scalar
+cargo test --locked --offline -p fourfaam-dice-engine \
+  --features probability,expressions --test probability_fdn_bounds
 ```
 
-This targeted command verifies the scalar integration suite only. It is not a
-claim of strict Clippy or formatting cleanliness, benchmarking, browser/WASM
-runtime support, web bindings, or full release-gate coverage. The §8 defaults
-remain provisional until benchmarked on supported targets.
+These targeted commands verify the scalar and P09-E2A modifier integration
+suites only. They are not claims of strict Clippy or formatting cleanliness,
+benchmarking, browser/WASM runtime support, web bindings, or full release-gate
+coverage. The §8 defaults remain provisional until benchmarked on supported
+targets.
