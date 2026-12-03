@@ -293,6 +293,106 @@
       throw new Error('wide FDN values were not preserved as decimal strings/bigint');
     }
 
+    // Metadata calls are non-sampling projections. Keep native AST JSON opaque;
+    // check ordered structure, typed payloads, and full-width values.
+    const metadataAstJson = engine.parseExpression(`max(4d[3,1,3], d${maxU64} + (10-3))`);
+    const metadataSnapshotBefore = JSON.stringify(toPortableSnapshot(initial));
+    const description = engine.describeExpressionAst(metadataAstJson);
+    const vocabulary = engine.expressionVocabulary();
+    const [customPool, widePool, ten, three, subtraction, addition, maxCall] = description.nodes;
+    if (
+      description.fdn_version !== 1 || description.root !== 6 ||
+      !Number.isSafeInteger(description.root) ||
+      !description.nodes.every((node, id) => node.id === id && Number.isSafeInteger(node.id))
+    ) {
+      throw new Error('FDN description structural indices are not safe ordered numbers');
+    }
+    equalJson(description.measurements, {
+      structural_nodes: 10n, scalar_depth: 4n, minimum_logical_draws: 5n,
+      minimum_raw_rng_calls: 5n, maximum_logical_draws: 5n,
+    }, 'exact metadata measurements');
+    const measurementsAreBigint = Object.values(description.measurements)
+      .every((value) => typeof value === 'bigint');
+    if (!measurementsAreBigint) throw new Error('FDN metadata measurements were not bigint values');
+    equalJson({
+      kinds: description.nodes.map((node) => node.kind),
+      custom: [customPool.data, customPool.details],
+      wide: widePool.data,
+      literals: [ten.data, three.data],
+      subtraction: [subtraction.data, subtraction.children],
+      addition: [addition.data, addition.children],
+      functionCall: [maxCall.data, maxCall.children, maxCall.details],
+    }, {
+      kinds: ['dice_pool', 'dice_pool', 'integer', 'integer', 'binary', 'binary', 'function_call'],
+      custom: [
+        { dice_pool: { count: '4', faces: 'custom' } },
+        [
+          { custom_face: { owner: '0', position: '0', value: '3' } },
+          { custom_face: { owner: '0', position: '1', value: '1' } },
+          { custom_face: { owner: '0', position: '2', value: '3' } },
+        ],
+      ],
+      wide: { dice_pool: { count: '1', faces: { standard: { sides: maxU64 } } } },
+      literals: [{ integer: { value: '10' } }, { integer: { value: '3' } }],
+      subtraction: [
+        { binary: { operator: 'subtract', left: '2', right: '3' } },
+        [
+          { node: 2, role: 'binary_left', argument_index: null },
+          { node: 3, role: 'binary_right', argument_index: null },
+        ],
+      ],
+      addition: [
+        { binary: { operator: 'add', left: '1', right: '4' } },
+        [
+          { node: 1, role: 'binary_left', argument_index: null },
+          { node: 4, role: 'binary_right', argument_index: null },
+        ],
+      ],
+      functionCall: [
+        { function_call: { function: 'max' } },
+        [
+          { node: 0, role: 'function_argument', argument_index: 0 },
+          { node: 5, role: 'function_argument', argument_index: 1 },
+        ],
+        [
+          { argument: { owner: '6', position: '0', child: '0' } },
+          { argument: { owner: '6', position: '1', child: '5' } },
+        ],
+      ],
+    }, 'ordered description structure and real payloads');
+    const explosion = vocabulary.entries.find((entry) => entry.token === '!');
+    const faceList = vocabulary.entries.find((entry) => entry.token === '[');
+    equalJson([
+      vocabulary.fdn_version,
+      [explosion.category, explosion.operands, explosion.operand_cardinalities,
+        explosion.min_arity, explosion.max_arity],
+      [faceList.category, faceList.operands, faceList.operand_cardinalities,
+        faceList.min_arity, faceList.max_arity],
+    ], [
+      1,
+      ['explosion', ['condition', 'unsigned_integer'], ['optional', 'optional'], 0, 2],
+      ['face_definition', ['signed_integer'], ['one_or_more'], 1, null],
+    ], 'vocabulary optional operands and arity');
+    if (JSON.stringify(toPortableSnapshot(initial)) !== metadataSnapshotBefore) {
+      throw new Error('FDN metadata calls mutated the explicit snapshot');
+    }
+    const metadataSummary = {
+      descriptionVersion: description.fdn_version,
+      root: description.root,
+      structuralNodes: description.measurements.structural_nodes.toString(),
+      scalarDepth: description.measurements.scalar_depth.toString(),
+      minimumLogicalDraws: description.measurements.minimum_logical_draws.toString(),
+      measurementsAreBigint,
+      fullU64Sides: widePool.data.dice_pool.faces.standard.sides,
+      customFaces: customPool.details.map((detail) => detail.custom_face.value),
+      functionChildRoles: maxCall.children.map((child) => child.role),
+      explosionCardinalities: explosion.operand_cardinalities,
+      explosionArity: [explosion.min_arity, explosion.max_arity],
+      faceListCardinality: faceList.operand_cardinalities[0],
+      faceListArity: [faceList.min_arity, faceList.max_arity],
+      nonSampling: true,
+    };
+
     const fourfaam6Configuration = {
       target_difficulty: 14n,
       modifiers: [],
@@ -373,7 +473,7 @@
       if (!threw) throw new Error(`expected ${expectedType.name} for invalid 4Faam6 input`);
     }
 
-    // This summary has the same expected values as the Node smoke fixture.
+    // Preserve the established report fields and add JSON-safe metadata evidence.
     const output = {
       ok: true,
       abiVersion: engine.abiVersion,
@@ -402,6 +502,7 @@
         invalidCode: astInvalidCode,
         wideSides: wideAstPool.face_kind.standard.sides,
       },
+      metadata: metadataSummary,
       profileSampleCounts: profileRoll.sampling.raw_values.map((values) => values.length),
       profileSampleTotals: profileRoll.sampling.raw_values.map((values) =>
         values.reduce((total, value) => total + value, 0n).toString()),
@@ -446,6 +547,22 @@
         continuationWordPosition: '16',
         invalidCode: 'invalid_expression',
         wideSides: '18446744073709551615',
+      },
+      metadata: {
+        descriptionVersion: 1,
+        root: 6,
+        structuralNodes: '10',
+        scalarDepth: '4',
+        minimumLogicalDraws: '5',
+        measurementsAreBigint: true,
+        fullU64Sides: '18446744073709551615',
+        customFaces: ['3', '1', '3'],
+        functionChildRoles: ['function_argument', 'function_argument'],
+        explosionCardinalities: ['optional', 'optional'],
+        explosionArity: [0, 2],
+        faceListCardinality: 'one_or_more',
+        faceListArity: [1, null],
+        nonSampling: true,
       },
       profileSampleCounts: [2, 1],
       profileSampleTotals: ['5', '2'],
