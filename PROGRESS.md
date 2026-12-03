@@ -407,6 +407,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2C2 dispatched from committed `3dda7b0`: source worker `9d2e8ac9-c518-40a` owns the budgeted ordered-reroll sum fallback and guide; test worker `74dd40ea-35e1-499` owns the independent exact oracle fixtures in `crates/fourfaam-dice-engine/tests/probability_fdn_reroll.rs`. Worktrees are isolated and scopes disjoint. Reroll/selection is deferred to C3; no changes to accepted sampling or interchange contracts.
 
+- P09-E2C2 independent tests `1319992` (worker `74dd40ea-35e1-499`, OpenAI `gpt-6-luna`, Max confirmed) integrated for verification at `a62c096`. The oracle distinguishes creation-order checked failure mass `7/8` from retained-position/IID `23/32`; a second ordered fixture checks a structured distribution-entry cap. Baseline focused tests: eight pass, two fail with the expected missing ordered implementation. Coordinator strict mixed Clippy found two new test helper `too_many_arguments` errors. Test-only R1 `9c6e8855-7dd6-492` dispatched to fix the lint without suppression and preserve the original delayed cancellation regression; the original source lane remains separate.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
