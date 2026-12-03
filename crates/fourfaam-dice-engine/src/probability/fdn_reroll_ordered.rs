@@ -334,6 +334,35 @@ fn observe_mixed_frontier(
     tracker.observe_live_memory(bytes)
 }
 
+/// Estimate the mixed reroll's persistent inputs plus any live integer stages.
+/// The tracked frontier is not replaced until every temporary stage and output
+/// denominator has either been consumed or dropped.
+fn mixed_reroll_live_memory(
+    raw_memory: u64,
+    state_memory: u64,
+    denominator_memory: u64,
+    replacement_memory: u64,
+    selection_scratch_memory: u64,
+    live_integers: &[&BigInt],
+) -> Result<u64, ProbabilityError> {
+    let mut bytes = raw_memory
+        .checked_add(state_memory)
+        .and_then(|bytes| bytes.checked_add(denominator_memory))
+        .and_then(|bytes| bytes.checked_add(replacement_memory))
+        .and_then(|bytes| bytes.checked_add(selection_scratch_memory))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "estimating mixed ordered FDN reroll inputs",
+        })?;
+    for value in live_integers {
+        bytes = bytes
+            .checked_add(bigint_payload_estimate(value.bits())?)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating mixed ordered FDN reroll integer stages",
+            })?;
+    }
+    Ok(bytes)
+}
+
 /// Replay a fixed-cardinality reroll/bound pool while retaining active order,
 /// then emit weighted pool sums. Called only when the marginal iid sum
 /// reduction cannot prove all checked prefixes safe and no terminal count is
@@ -733,6 +762,18 @@ fn apply_mixed_reroll(
         });
     }
 
+    let old_state_memory = ordered_support_memory(states, tracker)?;
+    let old_denominator_memory = bigint_payload_estimate(denominator.bits())?;
+    let input_memory = mixed_reroll_live_memory(
+        raw_memory,
+        old_state_memory,
+        old_denominator_memory,
+        0,
+        selection_scratch_memory,
+        &[],
+    )?;
+    tracker.observe_live_memory(input_memory)?;
+
     let replacement_capacity = raw_faces.len();
     let requested_replacement_memory = vector_storage_estimate::<usize>(replacement_capacity)?;
     tracker.preflight_working_memory(requested_replacement_memory)?;
@@ -743,7 +784,14 @@ fn apply_mixed_reroll(
             collection: "mixed ordered FDN replacement positions",
         })?;
     let replacement_memory = vector_storage_estimate::<usize>(replacement_positions.capacity())?;
-    tracker.preflight_working_memory(replacement_memory)?;
+    tracker.observe_live_memory(mixed_reroll_live_memory(
+        raw_memory,
+        old_state_memory,
+        old_denominator_memory,
+        replacement_memory,
+        selection_scratch_memory,
+        &[],
+    )?)?;
 
     let mut scale = BigInt::zero();
     for (index, (value, weight)) in raw_faces.iter().enumerate() {
@@ -752,6 +800,14 @@ fn apply_mixed_reroll(
         if mode == RerollMode::Once || !condition.comparison.matches(*value, condition.value) {
             replacement_positions.push(index);
             scale = add_bigints(&scale, weight, tracker)?;
+            tracker.observe_live_memory(mixed_reroll_live_memory(
+                raw_memory,
+                old_state_memory,
+                old_denominator_memory,
+                replacement_memory,
+                selection_scratch_memory,
+                &[&scale],
+            )?)?;
         }
     }
     if scale.is_zero() {
@@ -773,8 +829,33 @@ fn apply_mixed_reroll(
             operation: "converting mixed FDN active count for reroll denominator",
         })?;
     let stage_scale = integer_power(&scale, active_count_u64, tracker)?;
+    tracker.observe_live_memory(mixed_reroll_live_memory(
+        raw_memory,
+        old_state_memory,
+        old_denominator_memory,
+        replacement_memory,
+        selection_scratch_memory,
+        &[&scale, &stage_scale],
+    )?)?;
     let next_denominator = multiply_bigints(denominator, &stage_scale, tracker)?;
     tracker.check_bits(next_denominator.bits())?;
+    tracker.observe_live_memory(mixed_reroll_live_memory(
+        raw_memory,
+        old_state_memory,
+        old_denominator_memory,
+        replacement_memory,
+        selection_scratch_memory,
+        &[&scale, &stage_scale, &next_denominator],
+    )?)?;
+    drop(stage_scale);
+    tracker.observe_live_memory(mixed_reroll_live_memory(
+        raw_memory,
+        old_state_memory,
+        old_denominator_memory,
+        replacement_memory,
+        selection_scratch_memory,
+        &[&scale, &next_denominator],
+    )?)?;
 
     let candidate_count =
         count_transition_candidates(states, &replacement_positions, condition, tracker)?;
@@ -806,24 +887,9 @@ fn apply_mixed_reroll(
         .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "estimating mixed ordered FDN reroll scratch",
         })?;
-    let old_state_memory = ordered_support_memory(states, tracker)?;
-    let old_denominator_memory = bigint_payload_estimate(denominator.bits())?;
-    tracker.observe_live_memory(
-        raw_memory
-            .checked_add(old_state_memory)
-            .and_then(|bytes| bytes.checked_add(old_denominator_memory))
-            .and_then(|bytes| bytes.checked_add(replacement_memory))
-            .and_then(|bytes| bytes.checked_add(selection_scratch_memory))
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating mixed ordered FDN reroll inputs",
-            })?,
-    )?;
     tracker.preflight_working_memory(
         candidate_memory
             .checked_add(transient_scratch_memory)
-            .and_then(|bytes| {
-                bytes.checked_add(bigint_payload_estimate(next_denominator.bits()).ok()?)
-            })
             .ok_or(ProbabilityError::ArithmeticOverflow {
                 operation: "preflighting mixed ordered FDN reroll output",
             })?,
@@ -851,6 +917,7 @@ fn apply_mixed_reroll(
         .and_then(|bytes| bytes.checked_add(new_denominator_memory))
         .and_then(|bytes| bytes.checked_add(transient_scratch_memory))
         .and_then(|bytes| bytes.checked_add(selection_scratch_memory))
+        .and_then(|bytes| bytes.checked_add(bigint_payload_estimate(scale.bits()).ok()?))
         .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "accounting mixed ordered FDN reroll allocation",
         })?;
@@ -874,6 +941,21 @@ fn apply_mixed_reroll(
             .map_err(|_| ProbabilityError::AllocationFailed {
                 collection: "mixed ordered FDN retained values",
             })?;
+        let kept_capacity_memory = vector_storage_estimate::<i128>(kept.capacity())?;
+        let requested_kept_memory = vector_storage_estimate::<i128>(active_count)?;
+        tracker.observe_live_memory(
+            transition_memory_base
+                .checked_add(outer_extra)
+                .and_then(|bytes| {
+                    bytes.checked_add(kept_capacity_memory.saturating_sub(requested_kept_memory))
+                })
+                .and_then(|bytes| {
+                    bytes.checked_add(actual_inner_total.saturating_sub(candidate_inner_requested))
+                })
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "reconciling mixed ordered FDN retained capacity",
+                })?,
+        )?;
         let mut trigger_count = 0_usize;
         for value in values {
             tracker.checkpoint()?;
@@ -896,7 +978,6 @@ fn apply_mixed_reroll(
                 collection: "mixed ordered FDN replacement choices",
             }
         })?;
-        choices.resize(trigger_count, 0_usize);
         let actual_scratch = vector_storage_estimate::<i128>(kept.capacity())?
             .checked_add(vector_storage_estimate::<usize>(choices.capacity())?)
             .ok_or(ProbabilityError::ArithmeticOverflow {
@@ -915,6 +996,7 @@ fn apply_mixed_reroll(
                     operation: "reconciling mixed ordered FDN reroll scratch capacities",
                 })?,
         )?;
+        choices.resize(trigger_count, 0_usize);
 
         let mut emitted = 0_usize;
         while emitted < branch_count {
@@ -1005,6 +1087,23 @@ fn apply_mixed_reroll(
         });
     }
     let next_state_memory = ordered_support_memory(&next, tracker)?;
+    let next_total_memory = bigint_payload_estimate(next_total.bits())?;
+    tracker.observe_live_memory(
+        raw_memory
+            .checked_add(old_state_memory)
+            .and_then(|bytes| bytes.checked_add(old_denominator_memory))
+            .and_then(|bytes| bytes.checked_add(replacement_memory))
+            .and_then(|bytes| bytes.checked_add(next_state_memory))
+            .and_then(|bytes| bytes.checked_add(new_denominator_memory))
+            .and_then(|bytes| bytes.checked_add(selection_scratch_memory))
+            .and_then(|bytes| bytes.checked_add(bigint_payload_estimate(scale.bits()).ok()?))
+            .and_then(|bytes| bytes.checked_add(next_total_memory))
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "accounting mixed ordered FDN simultaneous frontiers",
+            })?,
+    )?;
+    drop(next_total);
+    drop(scale);
     tracker.observe_live_memory(
         raw_memory
             .checked_add(old_state_memory)
@@ -1014,7 +1113,7 @@ fn apply_mixed_reroll(
             .and_then(|bytes| bytes.checked_add(new_denominator_memory))
             .and_then(|bytes| bytes.checked_add(selection_scratch_memory))
             .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "accounting mixed ordered FDN simultaneous frontiers",
+                operation: "releasing mixed ordered FDN reroll weights",
             })?,
     )?;
 
@@ -1560,6 +1659,48 @@ fn checked_usize_power(
     Ok(result)
 }
 
+/// Include owned exponentiation operands alongside the multiplication helper's
+/// transient output/scratch estimate. The square step aliases its two inputs,
+/// so it contributes one factor allocation, not two.
+fn preflight_power_multiplication(
+    left: &BigInt,
+    right: &BigInt,
+    retained: &[&BigInt],
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    let upper_bits =
+        left.bits()
+            .checked_add(right.bits())
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "preflighting ordered FDN power multiplication",
+            })?;
+    let mut operands = bigint_payload_estimate(left.bits())?;
+    if !core::ptr::eq(left, right) {
+        operands = operands
+            .checked_add(bigint_payload_estimate(right.bits())?)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating ordered FDN power operands",
+            })?;
+    }
+    for value in retained {
+        operands = operands
+            .checked_add(bigint_payload_estimate(value.bits())?)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating ordered FDN retained power operands",
+            })?;
+    }
+    let multiplication_scratch = bigint_payload_estimate(upper_bits)?.checked_mul(3).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "estimating ordered FDN power multiplication scratch",
+        },
+    )?;
+    tracker.preflight_working_memory(operands.checked_add(multiplication_scratch).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "preflighting ordered FDN power working set",
+        },
+    )?)
+}
+
 fn integer_power(
     base: &BigInt,
     mut exponent: u64,
@@ -1574,10 +1715,12 @@ fn integer_power(
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
         if exponent & 1 == 1 {
+            preflight_power_multiplication(&result, &factor, &[], tracker)?;
             result = multiply_bigints(&result, &factor, tracker)?;
         }
         exponent >>= 1;
         if exponent > 0 {
+            preflight_power_multiplication(&factor, &factor, &[&result], tracker)?;
             factor = multiply_bigints(&factor, &factor, tracker)?;
         }
     }

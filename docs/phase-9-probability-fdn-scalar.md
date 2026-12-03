@@ -255,12 +255,15 @@ No unsupported operator is silently ignored.
 
 Finite pools support unmodified dice, bounds, keep/drop selection, and
 terminal counts. The reroll slice supports once-only and recursively terminating
-rerolls only when the pool has no selection or explosion. A reroll/selection or
-reroll/explosion composition returns `Unsupported` with the specific capability
-`FDN reroll with selection or explosion`. A pool explosion with
-`max_extra_rolls: None` has its more specific unsupported capability because an
-unbounded explosion may have infinite support. No unsupported operator is
-silently ignored.
+rerolls both with and without selection, retaining the written modifier order
+in an ordered-state frontier when selection is present. Explosions remain
+unsupported. A pool containing both a reroll and an explosion returns
+`Unsupported` with the currently emitted capability string
+`FDN reroll with selection or explosion`; the string is retained as emitted
+even though reroll/selection composition is supported. A pool explosion with
+`max_extra_rolls: None` and no reroll has its more specific unsupported
+capability, `unbounded exploding FDN pools`, because an unbounded explosion may
+have infinite support. No unsupported operator is silently ignored.
 
 Bounds and rerolls are applied to each physical die in written order. Equal
 numeric values are aggregated only after retaining their exact physical slot
