@@ -235,8 +235,8 @@ fn embedded_expression_preserves_i128_endpoints_and_ordered_custom_faces() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|entry| entry["type"] == "custom_face")
-        .map(|entry| &entry["value"])
+        .filter(|entry| entry.get("custom_face").is_some())
+        .map(|entry| &entry["custom_face"]["value"])
         .collect();
     assert_eq!(encoded_faces.len(), 4);
     assert_eq!(encoded_faces[0], &json!(i128::MIN.to_string()));
