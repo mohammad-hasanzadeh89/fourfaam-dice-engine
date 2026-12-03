@@ -328,6 +328,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G4 browser/docs `a0a15be` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `7bb5075e626e8ad672c41d2f92695ae0241a6ce1`, two assigned files only. Coordinator passed locked offline bare release, scoped diff and actual Firefox loopback: exact u64 sides, `[3,1,3]` ordered faces, bigint measurements, ordered function arguments, canonical explosion/face-list arities and explicit non-sampling (`/tmp/fourfaam-p08g4-browser.VvQh43/firefox.json`). D022 closes G4 metadata after independent review and Node/TS results. H2 browser/docs worker `5799d3a1-4403-4a9` dispatched from verified detached `7bb5075`; H2 independent host review remains active.
 
+- H2 reviewer `3aceb5cb-dff0-4ec` (actual OpenAI `gpt-6-luna`, Max confirmed) independently reproduced P2 in strict TS 5.9.3: `{add:…, negate:…}` is accepted by the declaration's plain union, but rejected by the existing runtime exactly-one-tag check. Scoped diff clean. Targeted repair 1 `4727f9f0-7284-479` verified detached on `e2ab0ad`, declaration and TS negative fixture only; browser/docs worker remains disjoint. H2 not yet closed.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
