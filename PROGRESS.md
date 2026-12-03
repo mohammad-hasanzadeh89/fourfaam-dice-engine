@@ -299,6 +299,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - From committed `b76992e`, dispatched P08-G2 public AST JS/TS and Node fixtures (`6a68e793-4493-409`) and disjoint P08-G3 Rust-only description/vocabulary contracts (`3f530491-f532-4bc`); both detached worktrees verified. G2 uses reviewed parse/validate/roll and opaque native text, without depending on metadata. G3 uses canonical native metadata and the G1 decoder, without editing host files. Browser/docs and metadata host work wait for their reviewed contracts.
 
+- G2 `537fac9` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `3be4ce28c9413892d8f06d26124266fa730bd9c0`. Four assigned JS/TS files only: `parseExpression`, `validateExpressionAst`, `rollExpressionAst`, native text unchanged, host byte/envelope limits, Node/TS fixtures. Coordinator locked offline release, Node syntax and actual smoke (wide-u64, duplicate ordered faces, exact AST/text/replay, negative/limit cases), strict NodeNext TS 5.9.3 and scoped diff passed (`/tmp/fourfaam-p08g2.Sjjugq`). G2 reviewer `272cd637-30f2-462` and browser/docs worker `1b3228a2-140c-413` dispatched on verified detached `3be4ce2`; G3 Rust-only work remains independent.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
