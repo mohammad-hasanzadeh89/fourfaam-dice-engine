@@ -14,9 +14,7 @@ use crate::fdn::{
     PoolModifier, ScalarNode, UnaryOperator,
 };
 
-use super::budget::{
-    ProbabilityTracker, rational_storage_estimate, vector_storage_estimate,
-};
+use super::budget::{ProbabilityTracker, rational_storage_estimate, vector_storage_estimate};
 use super::universal::uniform_integer_sum;
 use super::{
     ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError, ProbabilityLimits,
@@ -49,6 +47,12 @@ use super::{
 /// The function consumes no RNG state. It validates before starting one shared
 /// probability tracker that covers node work, universal leaf convolution,
 /// retained child distributions, operator composition, and final PMF building.
+struct DistributionSlot {
+    distribution: Option<FinitePmf<ExactRational>>,
+    /// Retained PMF storage, cached when the PMF builder completes.
+    retained_memory: u64,
+}
+
 pub fn finite_expression(
     expression: &Expression,
     expression_limits: ExpressionLimits,
@@ -63,144 +67,183 @@ pub fn finite_expression(
 
     let mut tracker = ProbabilityTracker::new(limits, control)?;
     let node_count = expression.nodes().len();
-    let mut distributions: Vec<Option<FinitePmf<ExactRational>>> = Vec::new();
-    distributions
-        .try_reserve_exact(node_count)
-        .map_err(|_| ProbabilityError::AllocationFailed {
-            collection: "FDN probability node distributions",
-        })?;
-    distributions.resize_with(node_count, || None);
-    let slots_memory = vector_storage_estimate::<Option<FinitePmf<ExactRational>>>(
-        distributions.capacity(),
-    )?;
-    tracker.replace_live_memory_floor(slots_memory)?;
+    let requested_slots_memory = vector_storage_estimate::<DistributionSlot>(node_count)?;
+    tracker.preflight_working_memory(requested_slots_memory)?;
 
+    let mut distributions: Vec<DistributionSlot> = Vec::new();
+    distributions.try_reserve_exact(node_count).map_err(|_| {
+        ProbabilityError::AllocationFailed {
+            collection: "FDN probability node distributions",
+        }
+    })?;
+    let slots_memory = vector_storage_estimate::<DistributionSlot>(distributions.capacity())?;
+    tracker.replace_live_memory_floor(slots_memory)?;
+    distributions.resize_with(node_count, || DistributionSlot {
+        distribution: None,
+        retained_memory: 0,
+    });
+
+    // This total includes PMFs stored in slots and children temporarily moved
+    // out for composition. It changes only when a newly built result is ready
+    // and consumed children have actually been dropped.
+    let mut retained_pmf_memory = 0_u64;
     for (index, node) in expression.nodes().iter().enumerate() {
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
-        let distribution = match node {
-            ScalarNode::Integer(value) => single_success(
-                ExactRational::from_integer(*value),
-                &mut tracker,
-            )?,
-            ScalarNode::DicePool(pool) => {
-                let leaf = analyze_unmodified_pool(pool, &distributions, slots_memory, &mut tracker)?;
-                leaf
-            }
-            ScalarNode::Unary { operator, operand } => {
-                let child = take_distribution(&mut distributions, *operand)?;
-                let result = compose(
-                    &[&child],
-                    ScalarOperation::Unary(*operator),
-                    rounding,
-                    &mut tracker,
-                )?;
-                drop(child);
-                result
-            }
-            ScalarNode::Binary {
-                operator,
-                left,
-                right,
-            } => {
-                let left_distribution = take_distribution(&mut distributions, *left)?;
-                let right_distribution = take_distribution(&mut distributions, *right)?;
-                let result = compose(
-                    &[&left_distribution, &right_distribution],
-                    ScalarOperation::Binary(*operator),
-                    rounding,
-                    &mut tracker,
-                )?;
-                drop((left_distribution, right_distribution));
-                result
-            }
-            ScalarNode::FunctionCall {
-                function,
-                arguments,
-            } => {
-                let mut children: [Option<FinitePmf<ExactRational>>; 3] =
-                    [None, None, None];
-                for (position, child) in arguments.iter().copied().enumerate() {
-                    let slot = children.get_mut(position).ok_or(
-                        ProbabilityError::AnalysisInvariant {
-                            description: "validated FDN function arity exceeds three",
+        let (distribution, consumed_memory) =
+            match node {
+                ScalarNode::Integer(value) => (
+                    single_success(ExactRational::from_integer(*value), &mut tracker)?,
+                    0,
+                ),
+                ScalarNode::DicePool(pool) => (
+                    analyze_unmodified_pool(pool, slots_memory, retained_pmf_memory, &mut tracker)?,
+                    0,
+                ),
+                ScalarNode::Unary { operator, operand } => {
+                    let (child, child_memory) = take_distribution(&mut distributions, *operand)?;
+                    let result = compose(
+                        &[&child],
+                        ScalarOperation::Unary(*operator),
+                        rounding,
+                        &mut tracker,
+                    )?;
+                    drop(child);
+                    (result, child_memory)
+                }
+                ScalarNode::Binary {
+                    operator,
+                    left,
+                    right,
+                } => {
+                    let (left_distribution, left_memory) =
+                        take_distribution(&mut distributions, *left)?;
+                    let (right_distribution, right_memory) =
+                        take_distribution(&mut distributions, *right)?;
+                    let consumed_memory = left_memory.checked_add(right_memory).ok_or(
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "counting consumed FDN child PMF storage",
                         },
                     )?;
-                    *slot = Some(take_distribution(&mut distributions, child)?);
+                    let result = compose(
+                        &[&left_distribution, &right_distribution],
+                        ScalarOperation::Binary(*operator),
+                        rounding,
+                        &mut tracker,
+                    )?;
+                    drop((left_distribution, right_distribution));
+                    (result, consumed_memory)
                 }
-                let result = match arguments.len() {
-                    1 => {
-                        let child = children[0].as_ref().ok_or(
+                ScalarNode::FunctionCall {
+                    function,
+                    arguments,
+                } => {
+                    let mut children: [Option<FinitePmf<ExactRational>>; 3] = [None, None, None];
+                    let mut consumed_memory = 0_u64;
+                    for (position, child) in arguments.iter().copied().enumerate() {
+                        let slot = children.get_mut(position).ok_or(
                             ProbabilityError::AnalysisInvariant {
-                                description: "validated FDN function argument is missing",
+                                description: "validated FDN function arity exceeds three",
                             },
                         )?;
-                        compose(
-                            &[child],
-                            ScalarOperation::Function(*function),
-                            rounding,
-                            &mut tracker,
-                        )?
+                        let (distribution, child_memory) =
+                            take_distribution(&mut distributions, child)?;
+                        consumed_memory = consumed_memory.checked_add(child_memory).ok_or(
+                            ProbabilityError::ArithmeticOverflow {
+                                operation: "counting consumed FDN child PMF storage",
+                            },
+                        )?;
+                        *slot = Some(distribution);
                     }
-                    2 => {
-                        let first = children[0].as_ref().ok_or(
-                            ProbabilityError::AnalysisInvariant {
-                                description: "validated FDN function argument is missing",
-                            },
-                        )?;
-                        let second = children[1].as_ref().ok_or(
-                            ProbabilityError::AnalysisInvariant {
-                                description: "validated FDN function argument is missing",
-                            },
-                        )?;
-                        compose(
-                            &[first, second],
-                            ScalarOperation::Function(*function),
-                            rounding,
-                            &mut tracker,
-                        )?
-                    }
-                    3 => {
-                        let first = children[0].as_ref().ok_or(
-                            ProbabilityError::AnalysisInvariant {
-                                description: "validated FDN function argument is missing",
-                            },
-                        )?;
-                        let second = children[1].as_ref().ok_or(
-                            ProbabilityError::AnalysisInvariant {
-                                description: "validated FDN function argument is missing",
-                            },
-                        )?;
-                        let third = children[2].as_ref().ok_or(
-                            ProbabilityError::AnalysisInvariant {
-                                description: "validated FDN function argument is missing",
-                            },
-                        )?;
-                        compose(
-                            &[first, second, third],
-                            ScalarOperation::Function(*function),
-                            rounding,
-                            &mut tracker,
-                        )?
-                    }
-                    _ => {
-                        return Err(ProbabilityError::AnalysisInvariant {
-                            description: "validated FDN function has unsupported arity",
-                        });
-                    }
-                };
-                drop(children);
-                result
-            }
+                    let result = match arguments.len() {
+                        1 => {
+                            let child = children[0].as_ref().ok_or(
+                                ProbabilityError::AnalysisInvariant {
+                                    description: "validated FDN function argument is missing",
+                                },
+                            )?;
+                            compose(
+                                &[child],
+                                ScalarOperation::Function(*function),
+                                rounding,
+                                &mut tracker,
+                            )?
+                        }
+                        2 => {
+                            let first = children[0].as_ref().ok_or(
+                                ProbabilityError::AnalysisInvariant {
+                                    description: "validated FDN function argument is missing",
+                                },
+                            )?;
+                            let second = children[1].as_ref().ok_or(
+                                ProbabilityError::AnalysisInvariant {
+                                    description: "validated FDN function argument is missing",
+                                },
+                            )?;
+                            compose(
+                                &[first, second],
+                                ScalarOperation::Function(*function),
+                                rounding,
+                                &mut tracker,
+                            )?
+                        }
+                        3 => {
+                            let first = children[0].as_ref().ok_or(
+                                ProbabilityError::AnalysisInvariant {
+                                    description: "validated FDN function argument is missing",
+                                },
+                            )?;
+                            let second = children[1].as_ref().ok_or(
+                                ProbabilityError::AnalysisInvariant {
+                                    description: "validated FDN function argument is missing",
+                                },
+                            )?;
+                            let third = children[2].as_ref().ok_or(
+                                ProbabilityError::AnalysisInvariant {
+                                    description: "validated FDN function argument is missing",
+                                },
+                            )?;
+                            compose(
+                                &[first, second, third],
+                                ScalarOperation::Function(*function),
+                                rounding,
+                                &mut tracker,
+                            )?
+                        }
+                        _ => {
+                            return Err(ProbabilityError::AnalysisInvariant {
+                                description: "validated FDN function has unsupported arity",
+                            });
+                        }
+                    };
+                    drop(children);
+                    (result, consumed_memory)
+                }
+            };
+
+        let result_memory = tracker.last_pmf_retained_memory()?;
+        retained_pmf_memory = retained_pmf_memory
+            .checked_sub(consumed_memory)
+            .and_then(|bytes| bytes.checked_add(result_memory))
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "updating retained FDN PMF memory",
+            })?;
+        let live_memory = slots_memory.checked_add(retained_pmf_memory).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "estimating retained FDN distributions",
+            },
+        )?;
+        tracker.replace_live_memory_floor(live_memory)?;
+        distributions[index] = DistributionSlot {
+            distribution: Some(distribution),
+            retained_memory: result_memory,
         };
-        distributions[index] = Some(distribution);
-        refresh_live_floor(&distributions, slots_memory, &mut tracker)?;
     }
 
     let root_index = expression.root().index();
     distributions
         .get_mut(root_index)
-        .and_then(Option::take)
+        .and_then(|slot| slot.distribution.take())
         .ok_or(ProbabilityError::AnalysisInvariant {
             description: "validated FDN root distribution is missing",
         })
@@ -213,8 +256,14 @@ fn reject_pool_modifiers(expression: &Expression) -> Result<(), ProbabilityError
         let ScalarNode::DicePool(pool) = node else {
             continue;
         };
-        for modifier in &pool.modifiers {
-            if matches!(modifier, PoolModifier::Explode { max_extra_rolls: None, .. }) {
+        if let Some(modifier) = pool.modifiers.first() {
+            if matches!(
+                modifier,
+                PoolModifier::Explode {
+                    max_extra_rolls: None,
+                    ..
+                }
+            ) {
                 return Err(ProbabilityError::Unsupported {
                     capability: "unbounded exploding FDN pools",
                     reason: "a finite PMF cannot represent infinite support",
@@ -231,17 +280,16 @@ fn reject_pool_modifiers(expression: &Expression) -> Result<(), ProbabilityError
 
 fn analyze_unmodified_pool(
     pool: &DicePool,
-    distributions: &[Option<FinitePmf<ExactRational>>],
     slots_memory: u64,
+    retained_pmf_memory: u64,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
     let support = match &pool.faces {
         PoolFaces::Standard { sides } => {
-            let count = usize::try_from(*sides).map_err(|_| {
-                ProbabilityError::ArithmeticOverflow {
+            let count =
+                usize::try_from(*sides).map_err(|_| ProbabilityError::ArithmeticOverflow {
                     operation: "converting FDN standard face count to usize",
-                }
-            })?;
+                })?;
             uniform_integer_sum(
                 pool.count,
                 1_i128..=i128::from(*sides),
@@ -253,13 +301,7 @@ fn analyze_unmodified_pool(
         PoolFaces::Percentile => {
             uniform_integer_sum(pool.count, 1_i128..=100_i128, 100, Some(100), tracker)?
         }
-        PoolFaces::Fate => uniform_integer_sum(
-            pool.count,
-            [-1_i128, 0, 1],
-            3,
-            Some(3),
-            tracker,
-        )?,
+        PoolFaces::Fate => uniform_integer_sum(pool.count, [-1_i128, 0, 1], 3, Some(3), tracker)?,
         PoolFaces::Custom(values) => uniform_integer_sum(
             pool.count,
             values.iter().copied(),
@@ -272,9 +314,10 @@ fn analyze_unmodified_pool(
     // The integer support PMF remains live while successful i128 outcomes are
     // converted to the shared ExactRational scalar domain. Include both child
     // rows and this source PMF in the enclosing operation's memory floor.
-    let source_bytes = support.estimated_storage_bytes()?;
-    let live_bytes = live_memory(distributions, slots_memory)?
-        .checked_add(source_bytes)
+    let source_bytes = tracker.last_pmf_retained_memory()?;
+    let live_bytes = slots_memory
+        .checked_add(retained_pmf_memory)
+        .and_then(|bytes| bytes.checked_add(source_bytes))
         .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "including FDN pool support memory",
         })?;
@@ -304,11 +347,12 @@ struct PoolValueRows<'a> {
 impl PoolValueRows<'_> {
     fn next_row(&mut self) -> Result<Option<(ExactRational, ExactProbability)>, ProbabilityError> {
         while let Some((outcome, mass)) = self.support.row_at(self.next_index) {
-            self.next_index = self.next_index.checked_add(1).ok_or(
-                ProbabilityError::ArithmeticOverflow {
-                    operation: "advancing FDN pool support rows",
-                },
-            )?;
+            self.next_index =
+                self.next_index
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "advancing FDN pool support rows",
+                    })?;
             if let Some(value) = outcome {
                 return Ok(Some((ExactRational::from_integer(*value), mass.clone())));
             }
@@ -402,11 +446,12 @@ fn preflight_combinations(
     let mut numerator_bits = 0_u64;
     let mut denominator_bits = 0_u64;
     for child in children {
-        count = count
-            .checked_mul(child.rows().len())
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "counting scalar FDN combinations",
-            })?;
+        count =
+            count
+                .checked_mul(child.rows().len())
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting scalar FDN combinations",
+                })?;
         let mut maximum_numerator = 0_u64;
         let mut maximum_denominator = 0_u64;
         for (_, mass) in child.rows() {
@@ -414,16 +459,16 @@ fn preflight_combinations(
             maximum_numerator = maximum_numerator.max(n);
             maximum_denominator = maximum_denominator.max(d);
         }
-        numerator_bits = numerator_bits
-            .checked_add(maximum_numerator)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
+        numerator_bits = numerator_bits.checked_add(maximum_numerator).ok_or(
+            ProbabilityError::ArithmeticOverflow {
                 operation: "preflighting scalar FDN probability numerators",
-            })?;
-        denominator_bits = denominator_bits
-            .checked_add(maximum_denominator)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
+            },
+        )?;
+        denominator_bits = denominator_bits.checked_add(maximum_denominator).ok_or(
+            ProbabilityError::ArithmeticOverflow {
                 operation: "preflighting scalar FDN probability denominators",
-            })?;
+            },
+        )?;
     }
     tracker.check_intermediate_states(count)?;
     let count_u64 = u64::try_from(count).map_err(|_| ProbabilityError::ArithmeticOverflow {
@@ -439,18 +484,17 @@ fn preflight_combinations(
         tracker.check_bits(numerator_bits)?;
         tracker.check_bits(denominator_bits)?;
         let mass = rational_storage_estimate(numerator_bits, denominator_bits)?;
-        let mass_bytes = mass
-            .checked_mul(count_u64)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating scalar FDN combination masses",
-            })?;
-        let rows = vector_storage_estimate::<(ExactRational, ExactProbability)>(count)?;
-        tracker.preflight_working_memory(
-            rows.checked_add(mass_bytes)
+        let mass_bytes =
+            mass.checked_mul(count_u64)
                 .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "estimating scalar FDN candidate rows",
-                })?,
-        )?;
+                    operation: "estimating scalar FDN combination masses",
+                })?;
+        let rows = vector_storage_estimate::<(ExactRational, ExactProbability)>(count)?;
+        tracker.preflight_working_memory(rows.checked_add(mass_bytes).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "estimating scalar FDN candidate rows",
+            },
+        )?)?;
     }
     Ok(count_u64)
 }
@@ -475,14 +519,7 @@ fn visit_combinations(
     for (value, row_mass) in children[position].rows() {
         let next_mass = checked_mul(mass, row_mass, tracker)?;
         values[position] = *value;
-        visit_combinations(
-            children,
-            position + 1,
-            values,
-            &next_mass,
-            tracker,
-            visitor,
-        )?;
+        visit_combinations(children, position + 1, values, &next_mass, tracker, visitor)?;
     }
     Ok(())
 }
@@ -503,9 +540,11 @@ impl<'a> CombinationRows<'a> {
         operation: ScalarOperation,
         rounding: RoundingConfig,
     ) -> Result<Self, ProbabilityError> {
-        let first = *children.first().ok_or(ProbabilityError::AnalysisInvariant {
-            description: "scalar combination generator has no child distributions",
-        })?;
+        let first = *children
+            .first()
+            .ok_or(ProbabilityError::AnalysisInvariant {
+                description: "scalar combination generator has no child distributions",
+            })?;
         if children.len() > 3 {
             return Err(ProbabilityError::AnalysisInvariant {
                 description: "scalar combination generator exceeds its fixed arity",
@@ -590,13 +629,7 @@ fn apply_operation(
                     });
                 }
             };
-            match crate::fdn::eval::apply_function_values(
-                function,
-                values[0],
-                b,
-                c,
-                rounding,
-            ) {
+            match crate::fdn::eval::apply_function_values(function, values[0], b, c, rounding) {
                 Ok(value) => Ok(Some(value)),
                 Err(FunctionValueError::Exact(_)) => Ok(None),
                 Err(FunctionValueError::InvalidOperandShape) => {
@@ -610,38 +643,20 @@ fn apply_operation(
 }
 
 fn take_distribution(
-    distributions: &mut [Option<FinitePmf<ExactRational>>],
+    distributions: &mut [DistributionSlot],
     child: NodeId,
-) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
-    distributions
+) -> Result<(FinitePmf<ExactRational>, u64), ProbabilityError> {
+    let slot = distributions
         .get_mut(child.index())
-        .and_then(Option::take)
+        .ok_or(ProbabilityError::AnalysisInvariant {
+            description: "validated FDN child distribution slot is missing",
+        })?;
+    let retained_memory = core::mem::replace(&mut slot.retained_memory, 0);
+    let distribution = slot
+        .distribution
+        .take()
         .ok_or(ProbabilityError::AnalysisInvariant {
             description: "validated FDN child distribution is missing or reused",
-        })
+        })?;
+    Ok((distribution, retained_memory))
 }
-
-fn live_memory(
-    distributions: &[Option<FinitePmf<ExactRational>>],
-    slots_memory: u64,
-) -> Result<u64, ProbabilityError> {
-    distributions.iter().try_fold(slots_memory, |total, distribution| {
-        let Some(distribution) = distribution else {
-            return Ok(total);
-        };
-        total
-            .checked_add(distribution.estimated_storage_bytes()?)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating simultaneously retained FDN PMFs",
-            })
-    })
-}
-
-fn refresh_live_floor(
-    distributions: &[Option<FinitePmf<ExactRational>>],
-    slots_memory: u64,
-    tracker: &mut ProbabilityTracker<'_>,
-) -> Result<(), ProbabilityError> {
-    tracker.replace_live_memory_floor(live_memory(distributions, slots_memory)?)
-}
-

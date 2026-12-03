@@ -87,9 +87,9 @@ operations](#failure-mass-and-checked-operations).
 ### Verified fixture example
 
 The repeated-face fixture below is exercised by
-`probability_fdn_scalar.rs`: drawing twice from `[-1, -1, 2]` produces sum
-`-2` only by drawing the first physical slot twice, so its exact probability is
-`4/9`.
+`probability_fdn_scalar.rs`: both draws must land in either of the first two
+physical slots to produce sum `-2`. Those are four ordered histories out of
+nine, so the exact probability is `4/9`.
 
 ```rust,ignore
 use fourfaam_dice_engine::exact::{ExactRational, RoundingConfig};
@@ -248,7 +248,15 @@ and face data are not engine-owned working buffers. BigInt internals do not
 provide the engine a fallible reserve interface. Engine-owned vectors use
 fallible reservations, but preflight cannot promise recovery from every host
 allocator failure. The reported `peak_estimated_memory_bytes` is therefore not
-RSS and does not imply a process-wide memory bound.
+RSS and does not imply a process-wide memory bound. For FDN node accounting, the
+PMF builder's retained estimate (actual row-vector capacity plus rational
+payload estimates) is cached in each private node slot. Live retained storage
+is updated incrementally in constant time rather than rescanning all node slots
+and PMF rows after every node. Consumed child storage remains charged while
+composition runs; pool conversion also charges the temporary integer-support
+PMF alongside its scalar result. The requested node-slot vector capacity is
+preflighted before reserve, then its actual capacity is reconciled with the
+budget before slot initialization.
 
 `ProbabilityControl::with_progress` invokes a synchronous cooperative callback;
 returning `ControlFlow::Break(())` cancels at a checkpoint. An optional deadline
