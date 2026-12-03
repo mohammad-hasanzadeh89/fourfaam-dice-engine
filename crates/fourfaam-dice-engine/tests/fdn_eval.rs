@@ -3,7 +3,7 @@
 use fourfaam_dice_engine::budget::BudgetUsage;
 use fourfaam_dice_engine::error::{Error, ResourceLimit};
 use fourfaam_dice_engine::exact::{
-    ExactError, ExactRational, RoundingConfig, RoundingConvention, RoundingMode,
+    ExactError, ExactOperation, ExactRational, RoundingConfig, RoundingConvention, RoundingMode,
 };
 use fourfaam_dice_engine::fdn::{
     BinaryOperator, DieLineage, DieState, EvaluationConfig, EvaluationErrorKind, ExpressionBuilder,
@@ -520,11 +520,16 @@ fn arithmetic_domain_errors_are_exact_and_contextualized() {
     ));
 
     let overflow = parse("170141183460469231731687303715884105727+1").unwrap();
+    let root = overflow.root();
     let mut rng = ScriptedRng::new(&[]);
     let error = evaluate(&overflow, &mut rng, EvaluationConfig::default()).unwrap_err();
+    assert_eq!(error.node, Some(root));
     assert!(matches!(
         error.kind,
-        EvaluationErrorKind::Exact(ExactError::Overflow { .. })
+        EvaluationErrorKind::Exact(ExactError::Overflow {
+            operation: ExactOperation::Addition,
+            ..
+        })
     ));
 }
 

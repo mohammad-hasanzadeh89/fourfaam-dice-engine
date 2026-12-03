@@ -1475,6 +1475,121 @@ fn face_kind(faces: &PoolFaces, node: NodeId) -> Result<PoolFaceKind, Evaluation
     }
 }
 
+/// Apply one unary operator to an already evaluated exact value.
+///
+/// This is the canonical checked numeric implementation shared with exact
+/// analysis; callers retain responsibility for attribution to an expression
+/// node.
+#[must_use = "checked arithmetic can fail and the result must be handled"]
+pub(crate) fn apply_unary_value(
+    operator: UnaryOperator,
+    value: ExactRational,
+) -> Result<ExactRational, ExactError> {
+    match operator {
+        UnaryOperator::Plus => Ok(value.unary_plus()),
+        UnaryOperator::Minus => value.checked_neg(),
+    }
+}
+
+/// Apply one binary operator to already evaluated exact values.
+///
+/// Operand order is canonical and significant for subtraction, division, and
+/// remainder. This is shared with exact analysis so checked-domain failures
+/// have the same behavior in both paths.
+#[must_use = "checked arithmetic can fail and the result must be handled"]
+pub(crate) fn apply_binary_values(
+    operator: BinaryOperator,
+    left: ExactRational,
+    right: ExactRational,
+) -> Result<ExactRational, ExactError> {
+    match operator {
+        BinaryOperator::Add => left.checked_add(right),
+        BinaryOperator::Subtract => left.checked_sub(right),
+        BinaryOperator::Multiply => left.checked_mul(right),
+        BinaryOperator::Divide => left.checked_div(right),
+        BinaryOperator::Remainder => left.checked_rem(right),
+    }
+}
+
+/// Structured malformed fixed-argument shape error for function value helpers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FunctionValueError {
+    /// A valid function shape reached a checked exact arithmetic failure.
+    Exact(ExactError),
+    /// Optional operand slots did not match the function's fixed arity.
+    InvalidOperandShape,
+}
+
+impl From<ExactError> for FunctionValueError {
+    fn from(error: ExactError) -> Self {
+        Self::Exact(error)
+    }
+}
+
+/// Apply a fixed-arity pure FDN function to values whose children were already
+/// evaluated.
+///
+/// Exact signature: `(function, a, b: Option<_>, c: Option<_>, rounding) ->
+/// Result<ExactRational, FunctionValueError>`. The optional slots encode the
+/// fixed arity without allocating or dynamically dispatching on a slice; the
+/// shape is checked here, while runtime callers separately resolve `NodeId`s
+/// left-to-right and attach node context to exact failures.
+#[must_use = "function arithmetic can fail and the result must be handled"]
+pub(crate) fn apply_function_values(
+    function: Function,
+    a: ExactRational,
+    b: Option<ExactRational>,
+    c: Option<ExactRational>,
+    rounding: RoundingConfig,
+) -> Result<ExactRational, FunctionValueError> {
+    let invalid_shape = || FunctionValueError::InvalidOperandShape;
+
+    match function {
+        Function::Min => match (b, c) {
+            (Some(b), None) => Ok(a.min(b)),
+            _ => Err(invalid_shape()),
+        },
+        Function::Max => match (b, c) {
+            (Some(b), None) => Ok(a.max(b)),
+            _ => Err(invalid_shape()),
+        },
+        Function::Clamp => match (b, c) {
+            (Some(lower), Some(upper)) => Ok(a.clamp(lower, upper)?),
+            _ => Err(invalid_shape()),
+        },
+        Function::Abs => {
+            if b.is_some() || c.is_some() {
+                return Err(invalid_shape());
+            }
+            Ok(a.checked_abs()?)
+        }
+        Function::Floor => {
+            if b.is_some() || c.is_some() {
+                return Err(invalid_shape());
+            }
+            Ok(ExactRational::from_integer(a.floor()?))
+        }
+        Function::Ceil => {
+            if b.is_some() || c.is_some() {
+                return Err(invalid_shape());
+            }
+            Ok(ExactRational::from_integer(a.ceil()?))
+        }
+        Function::Trunc => {
+            if b.is_some() || c.is_some() {
+                return Err(invalid_shape());
+            }
+            Ok(ExactRational::from_integer(a.trunc()?))
+        }
+        Function::Round => {
+            if b.is_some() || c.is_some() {
+                return Err(invalid_shape());
+            }
+            Ok(ExactRational::from_integer(a.round(rounding)?))
+        }
+    }
+}
+
 fn apply_scalar_node(
     node: &ScalarNode,
     values: &[Option<ExactRational>],
@@ -1484,13 +1599,7 @@ fn apply_scalar_node(
     match node {
         ScalarNode::Unary { operator, operand } => {
             let value = value_at(values, *operand, node_id)?;
-            let result = match operator {
-                UnaryOperator::Plus => value.unary_plus(),
-                UnaryOperator::Minus => value
-                    .checked_neg()
-                    .map_err(|error| exact_error(error, node_id, None))?,
-            };
-            Ok(result)
+            apply_unary_value(*operator, value).map_err(|error| exact_error(error, node_id, None))
         }
         ScalarNode::Binary {
             operator,
@@ -1499,15 +1608,8 @@ fn apply_scalar_node(
         } => {
             let left_value = value_at(values, *left, node_id)?;
             let right_value = value_at(values, *right, node_id)?;
-            let result = match operator {
-                BinaryOperator::Add => left_value.checked_add(right_value),
-                BinaryOperator::Subtract => left_value.checked_sub(right_value),
-                BinaryOperator::Multiply => left_value.checked_mul(right_value),
-                BinaryOperator::Divide => left_value.checked_div(right_value),
-                BinaryOperator::Remainder => left_value.checked_rem(right_value),
-            }
-            .map_err(|error| exact_error(error, node_id, None))?;
-            Ok(result)
+            apply_binary_values(*operator, left_value, right_value)
+                .map_err(|error| exact_error(error, node_id, None))
         }
         ScalarNode::FunctionCall {
             function,
@@ -1517,52 +1619,28 @@ fn apply_scalar_node(
                 representation_error("FDN function first argument", Some(node_id), None)
             })?;
             let a = value_at(values, first_argument, node_id)?;
-            let result = match function {
-                Function::Min | Function::Max => {
-                    let second_argument = arguments.get(1).copied().ok_or_else(|| {
-                        representation_error("FDN function second argument", Some(node_id), None)
-                    })?;
-                    let b = value_at(values, second_argument, node_id)?;
-                    if *function == Function::Min {
-                        a.min(b)
-                    } else {
-                        a.max(b)
-                    }
-                }
-                Function::Clamp => {
-                    let lower_argument = arguments.get(1).copied().ok_or_else(|| {
-                        representation_error("FDN clamp lower argument", Some(node_id), None)
-                    })?;
-                    let upper_argument = arguments.get(2).copied().ok_or_else(|| {
-                        representation_error("FDN clamp upper argument", Some(node_id), None)
-                    })?;
-                    a.clamp(
-                        value_at(values, lower_argument, node_id)?,
-                        value_at(values, upper_argument, node_id)?,
-                    )
-                    .map_err(|error| exact_error(error, node_id, None))?
-                }
-                Function::Abs => a
-                    .checked_abs()
-                    .map_err(|error| exact_error(error, node_id, None))?,
-                Function::Floor => ExactRational::from_integer(
-                    a.floor()
-                        .map_err(|error| exact_error(error, node_id, None))?,
-                ),
-                Function::Ceil => ExactRational::from_integer(
-                    a.ceil()
-                        .map_err(|error| exact_error(error, node_id, None))?,
-                ),
-                Function::Trunc => ExactRational::from_integer(
-                    a.trunc()
-                        .map_err(|error| exact_error(error, node_id, None))?,
-                ),
-                Function::Round => ExactRational::from_integer(
-                    a.round(rounding)
-                        .map_err(|error| exact_error(error, node_id, None))?,
-                ),
+            let b = if function.arity() >= 2 {
+                let second_argument = arguments.get(1).copied().ok_or_else(|| {
+                    representation_error("FDN function second argument", Some(node_id), None)
+                })?;
+                Some(value_at(values, second_argument, node_id)?)
+            } else {
+                None
             };
-            Ok(result)
+            let c = if function.arity() >= 3 {
+                let third_argument = arguments.get(2).copied().ok_or_else(|| {
+                    representation_error("FDN function third argument", Some(node_id), None)
+                })?;
+                Some(value_at(values, third_argument, node_id)?)
+            } else {
+                None
+            };
+            apply_function_values(*function, a, b, c, rounding).map_err(|error| match error {
+                FunctionValueError::Exact(error) => exact_error(error, node_id, None),
+                FunctionValueError::InvalidOperandShape => {
+                    representation_error("FDN function argument shape", Some(node_id), None)
+                }
+            })
         }
         ScalarNode::Integer(_) | ScalarNode::DicePool(_) => Err(representation_error(
             "scalar apply frame node type",
