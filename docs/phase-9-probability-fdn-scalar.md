@@ -280,6 +280,18 @@ and allocation controls can therefore reject work with a structured error.
 There is no truncation or partial PMF on such failure. Both paths use the same
 operation-local tracker as the rest of `finite_expression`.
 
+One intentionally conservative ordered-path preflight remains: the mixed-sign
+four-die selection fixture uses the ordered denominator `4^4 = 256`. Its
+exponentiation-by-squaring step forms `16 * 16`; the preflight adds the two
+five-bit operand widths and therefore requires 10 bits, although the actual
+product 256 is nine bits. Thus a nine-bit cap still rejects with attempted 10
+at that multiplication, before rational PMF normalization. This is a
+conservative intermediate-width check, not a mathematical intermediate wider
+than the final denominator. Both cap 9 and cap 8 currently reject there with
+attempted 10; cap 8 is below the denominator's actual nine-bit requirement.
+The cap-16 acceptance check and cap-8 rejection remain the fixture gates; the
+selection multiplication preflight is not broadened solely to make cap 9 pass.
+
 The crate separately exposes `probability::ExplodingStandardDie` for the
 currently supported analytical queries on one ordinary standard die exploding
 on its maximum. That standalone API returns point probability, cumulative
@@ -307,7 +319,7 @@ not a count of CPU instructions:
 | `DistributionEntries` | Peak distinct support/result rows after equal outcomes are aggregated, including the final PMF builder's distinct positive rows. The internal pool-sum support can also contain a checked-overflow sentinel row before it is transferred to public failure mass. |
 | `IntermediateStates` | Peak admitted raw face/support rows, convolution Cartesian candidates before aggregation, selection histogram or ordered-state candidates, scalar Cartesian child-distribution combinations, or raw PMF-builder rows. This is a peak, not cumulative total history count. |
 | `ElementaryOperations` | Cumulative charges for expression-node visits; face-row and bound/count scans; selection category transforms, histogram/ordered-state transitions, selection and aggregation comparisons; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged scalar Cartesian passes and child-row rational-width preflight scans; child-row inspections during scalar passes; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
-| `IntegerBits` | Supplied, retained, and prospective exact probability-mass numerator/denominator widths and conservative intermediate bounds. It is not a limit on scalar outcome width; scalar outcomes are independently checked in FDN's bounded `ExactRational` domain. Conservative preflight widths can reject before an exact intermediate is formed. |
+| `IntegerBits` | Supplied, retained, and prospective exact probability-mass numerator/denominator widths and conservative intermediate bounds. It is not a limit on scalar outcome width; scalar outcomes are independently checked in FDN's bounded `ExactRational` domain. Conservative preflight widths can reject before an exact intermediate is formed. Rational addition uses the actual intermediate widths when denominators are equal or one exactly divides the other; nondivisible denominators retain conservative cross-product bounds. Ordered-selection integer products still use conservative sum-of-input-bit-width bounds. |
 | `EstimatedMemoryBytes` | Estimates of simultaneously live engine-owned storage: node-distribution slots, retained child PMFs, pool support and convolution candidates, selection category/histogram or ordered-state frontiers and scratch, PMF rows, rational/BigInt payloads, and known arithmetic scratch. It is based on vector capacities and conservative payload allowances, not measured process memory. |
 
 These §8 defaults and counters are policy, not benchmark-derived performance

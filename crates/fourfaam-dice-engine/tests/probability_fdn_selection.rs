@@ -107,7 +107,7 @@ fn reference_outcome(mut values: Vec<i128>, modifiers: &[PoolModifier]) -> Optio
                     modifier,
                     PoolModifier::KeepHighest(_) | PoolModifier::KeepLowest(_)
                 );
-                let selected_count = if keep { requested } else { requested };
+                let selected_count = requested;
                 let mut dropped = vec![false; values.len()];
                 for (rank, position) in ranked.into_iter().enumerate() {
                     let selected = rank < selected_count;
@@ -332,45 +332,44 @@ fn ordered_frontier_uses_physical_multiplicity_width_for_bit_preflight() {
     let default = analyze(&expression);
     assert_eq!(default.failure_mass(), &q(107, 256));
 
-    for bit_limit in [17, 9] {
-        let pmf = finite_expression(
-            &expression,
-            ExpressionLimits::default(),
-            RoundingConfig::default(),
-            ProbabilityLimits {
-                max_numerator_denominator_bits: Some(bit_limit),
-                ..ProbabilityLimits::default()
-            },
-            ProbabilityControl::new(),
-        )
-        .unwrap();
-        assert_eq!(
-            pmf.rows()
-                .map(|(outcome, mass)| (outcome.numerator(), mass.clone()))
-                .collect::<Vec<_>>(),
-            default
-                .rows()
-                .map(|(outcome, mass)| (outcome.numerator(), mass.clone()))
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(pmf.failure_mass(), &q(107, 256));
-    }
+    let pmf = finite_expression(
+        &expression,
+        ExpressionLimits::default(),
+        RoundingConfig::default(),
+        ProbabilityLimits {
+            max_numerator_denominator_bits: Some(16),
+            ..ProbabilityLimits::default()
+        },
+        ProbabilityControl::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        pmf.rows()
+            .map(|(outcome, mass)| (outcome.numerator(), mass.clone()))
+            .collect::<Vec<_>>(),
+        default
+            .rows()
+            .map(|(outcome, mass)| (outcome.numerator(), mass.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(pmf.failure_mass(), &q(107, 256));
 
+    let cap_eight = finite_expression(
+        &expression,
+        ExpressionLimits::default(),
+        RoundingConfig::default(),
+        ProbabilityLimits {
+            max_numerator_denominator_bits: Some(8),
+            ..ProbabilityLimits::default()
+        },
+        ProbabilityControl::new(),
+    );
     assert!(matches!(
-        finite_expression(
-            &expression,
-            ExpressionLimits::default(),
-            RoundingConfig::default(),
-            ProbabilityLimits {
-                max_numerator_denominator_bits: Some(8),
-                ..ProbabilityLimits::default()
-            },
-            ProbabilityControl::new(),
-        ),
+        cap_eight,
         Err(ProbabilityError::BudgetExceeded {
             resource: ProbabilityResource::IntegerBits,
             limit: 8,
-            attempted: 9,
+            attempted: 10,
         })
     ));
 }
