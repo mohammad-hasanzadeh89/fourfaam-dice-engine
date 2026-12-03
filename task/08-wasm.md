@@ -1,6 +1,6 @@
 # Phase 08 — WASM and JS/TS rolling bindings
 
-Status: pending; do not start until previous phase accepted.
+Status: authorized and in progress. Phase 7 was accepted at `f6f7d7c`.
 
 Source: technical spec v3 §§4–5, 11–12, 14.1.
 

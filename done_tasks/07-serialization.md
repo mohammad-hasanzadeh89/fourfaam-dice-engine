@@ -1,6 +1,6 @@
 # Phase 07 — Serialization and portable state
 
-Status: authorized and in progress. Phase 6 was accepted at `01a1c77`.
+Status: accepted under standing owner authorization at `f6f7d7cc3949e7a52977d6afd1306ec76b8c1b50`. See `PROGRESS.md` for gate evidence.
 
 Source: technical spec v3 §§5, 11, 14.1.
 
