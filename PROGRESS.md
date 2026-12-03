@@ -198,6 +198,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P07-F reviewer `6b83a397-8526-4cc` (isolated Luna 6 Max metadata confirmed) identified two P2 defects by inspection with concrete malformed-wire constructions: fixed-pool raw/sample values can agree while their trace sum is false, and full-batch trace/logical counters can be inflated because only minima were checked. No concrete nested-trace wire or signed/lazy value defect was found. Reviewer did not run Cargo tests due to the already confirmed compile failures. Assigned targeted repair 2 (`9b1071af-7223-44c`, detached isolation verified) for those defects and regressions, the known compile errors, missing docs and focused gates, without relaxing resource bounds or changing the emitted wire. Independent recheck remains required. P07-G repair 2 continues separately.
 
+- P07-G repair 2 `57ee98e` integrated at `ee33877` (worker `1e1ee44e-2745-4ea`, isolated Luna 6 Max metadata confirmed). Checks exact local draws and trace units, minimum raw calls and the FDN v1 fixed-pool work equation; a real rejected word round-trips with its extra call and a congruent work unit. Scoped diff/fmt, 10/10 focused locked offline no-defaults + `serde,expressions` tests and matching bare WASM compile passed on integration. Assigned isolated final targeted reviewer `1785bbd9-2f58-4e3` on `ee33877`, detached isolation verified. No combined lint pass claimed yet (pending P07-F repair).
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
