@@ -411,6 +411,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2C2 test-only repair `ae1b695` (worker `9c6e8855-7dd6-492`, OpenAI `gpt-6-luna`, Max confirmed) integrated at `5f17b71`. Refactored the oracle without lint suppression, restored cancellation after 12 callbacks, and checked all five uncapped oracle rows and `318/729` failure mass in the cap fixture. Coordinator fmt, diff and strict no-default mixed test Clippy passed. Worker baseline verification still has eight passing and two expected red ordered tests pending the source lane.
 
+- P09-E2C2 source `9444582` (worker `9d2e8ac9-c518-40a`, OpenAI `gpt-6-luna`, Max confirmed) was integrated for verification at `25e10ee3ef98709eaabcaf735a4ffb270958255e`. It adds a budgeted aggregated ordered-state fallback while preserving the existing count/IID fast paths; checked-prefix failures are explicit mass. Coordinator fmt/diff/protected-file checks, workspace tests and strict Clippy, no-default isolated probability-only and mixed tests/Clippy, default-plus-probability and full tests/Clippy, three bare WASM compile configurations and strict mixed Rustdoc all passed. Focused suite: 10 reroll, 6 bounds, 12 scalar, 8 selection; both new ordered tests pass with no skips. Logs: `/tmp/fourfaam-p09e2c2.rk5CvS`. Independent review `4fdd95ef-6939-42c` dispatched on the committed candidate; C2 remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
