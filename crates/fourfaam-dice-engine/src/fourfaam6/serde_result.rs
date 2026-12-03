@@ -10,11 +10,11 @@ use core::fmt;
 use serde::de::{self, Deserializer};
 
 use crate::budget::BudgetUsage;
-use crate::fdn::eval::serde_trace::MAX_SERDE_TRACE_UNITS;
+use crate::exact::ExactRational;
 use crate::fdn::profile::{ProfileError, ProfileIdentity};
 use crate::fdn::{
-    DieTrace, DieValueSnapshot, EvaluationResult, EvaluationTrace, ModifierTrace, NodeTrace,
-    PoolTrace, ScalarOperation, TraceUsage,
+    DieTrace, EvaluationResult, EvaluationTrace, ModifierTrace, NodeTrace, PoolTrace,
+    ScalarOperation, TraceUsage,
 };
 
 use super::adapter::{
@@ -22,7 +22,7 @@ use super::adapter::{
     NaturalCriticalEvent, RollerTier, TierIndex,
 };
 use super::serde_config::{FourFaam6Configuration, FourFaam6ConfigurationError};
-use super::standard::{StandardProfile, standard_profile};
+use super::standard::standard_profile;
 
 /// Stable owned-result snapshot schema version.
 pub const FOURFAAM6_RESULT_SCHEMA_VERSION: u16 = 1;
@@ -473,25 +473,11 @@ fn validate_snapshot(data: &SnapshotData) -> Result<(), FourFaam6ResultSnapshotE
                 "sampled raw values differ from the stored ordered faces",
             ));
         }
-        if sampling.trace.validate_structure().is_err() {
-            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
-                "sampled FDN trace is structurally invalid",
-            ));
-        }
         let [sample] = standard.profile().samples() else {
             return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
                 "canonical standard profile must declare exactly one sample",
             ));
         };
-        if sampling
-            .trace
-            .validate_against_expression(sample.expression())
-            .is_err()
-        {
-            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
-                "sampled FDN trace disagrees with the canonical 4d6 declaration",
-            ));
-        }
         let checked_trace = try_clone_trace(&sampling.trace)?;
         let checked_result = EvaluationResult {
             value: sampling.trace.final_value,
@@ -499,9 +485,58 @@ fn validate_snapshot(data: &SnapshotData) -> Result<(), FourFaam6ResultSnapshotE
             budget_usage: sampling.budget_usage,
             trace_usage: sampling.trace_usage,
         };
-        if checked_result.validate_structure().is_err() {
+        if checked_result
+            .validate_against_expression(sample.expression())
+            .is_err()
+        {
             return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
-                "sampled FDN counters do not cover the retained trace and draws",
+                "sampled FDN trace or counters disagree with the canonical 4d6 declaration",
+            ));
+        }
+
+        // The bundled declaration is one unmodified fixed pool. Match the
+        // profile sampler's extraction convention: exactly one pool node,
+        // then every sample in creation order must be initial.
+        let [node] = sampling.trace.node_evaluations.as_slice() else {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 trace must contain exactly one scalar node",
+            ));
+        };
+        let Some(pool) = node.pool.as_ref() else {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 trace must contain a fixed pool",
+            ));
+        };
+        if pool.samples.len() != sampling.raw_values.len() {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "canonical 4d6 trace must contain exactly four initial samples",
+            ));
+        }
+        let mut trace_raw_values = [0_i128; 4];
+        for (index, trace_sample) in pool.samples.iter().enumerate() {
+            if !trace_sample.is_initial {
+                return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                    "canonical fixed-pool trace contains a non-initial sample",
+                ));
+            }
+            trace_raw_values[index] = trace_sample.sampled_value;
+        }
+        if trace_raw_values != sampling.raw_values {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "sampled FDN trace values differ from the retained ordered raw values",
+            ));
+        }
+        let trace_raw_total = trace_raw_values
+            .into_iter()
+            .try_fold(0_i128, i128::checked_add)
+            .ok_or(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "sampled FDN trace total overflows i128",
+            ))?;
+        if trace_raw_total != data.raw_total
+            || sampling.trace.final_value != ExactRational::from_integer(trace_raw_total)
+        {
+            return Err(FourFaam6ResultSnapshotError::InvalidSnapshot(
+                "sampled FDN trace total differs from the stored raw total",
             ));
         }
     }
@@ -715,7 +750,7 @@ struct DecimalI128(#[serde(with = "crate::serialization::decimal_i128")] i128);
 
 #[cfg(test)]
 mod unit_tests {
-    use super::MAX_SERDE_TRACE_UNITS;
+    use crate::fdn::eval::serde_trace::MAX_SERDE_TRACE_UNITS;
 
     #[test]
     fn snapshot_trace_cap_matches_the_canonical_trace_codec() {
