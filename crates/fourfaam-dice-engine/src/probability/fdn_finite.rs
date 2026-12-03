@@ -1,5 +1,5 @@
 //! Exact finite scalar FDN analysis over canonical pools with unmodified leaves,
-//! face bounds, keep/drop selection, and terminal success/failure counting.
+//! face bounds, keep/drop selection, rerolls, and terminal counting.
 //!
 //! Scalar operators use the same checked value helpers as runtime evaluation,
 //! and each expression node retains its actual failure mass rather than
@@ -44,8 +44,9 @@ struct DistributionSlot {
 ///
 /// Finite unmodified standard, percentile, Fate, and custom numeric pools are
 /// supported, together with per-face `mi`/`ma` bounds, keep/drop selection,
-/// terminal success/failure counts, scalar arithmetic, and fixed functions.
-/// Other pool modifiers return a structured `Unsupported` error; unbounded explosions have a specific error
+/// reroll compositions, terminal success/failure counts, scalar arithmetic,
+/// and fixed functions. Explosions return a structured `Unsupported` error;
+/// unbounded explosions have a specific error
 /// because a finite PMF cannot represent their infinite support. Checked pool
 /// sum or scalar-operator runtime failures remain explicit `failure_mass`,
 /// without renormalization. Invalid ASTs, unsupported mechanics, and probability
@@ -277,7 +278,6 @@ fn reject_pool_modifiers(
             continue;
         };
         let mut has_reroll = false;
-        let mut has_selection = false;
         let mut has_explosion = false;
         for modifier in &pool.modifiers {
             tracker.checkpoint()?;
@@ -287,15 +287,15 @@ fn reject_pool_modifiers(
                 PoolModifier::KeepHighest(_)
                 | PoolModifier::KeepLowest(_)
                 | PoolModifier::DropHighest(_)
-                | PoolModifier::DropLowest(_) => has_selection = true,
+                | PoolModifier::DropLowest(_) => {}
                 PoolModifier::Explode { .. } => has_explosion = true,
                 _ => {}
             }
         }
-        if has_reroll && (has_selection || has_explosion) {
+        if has_reroll && has_explosion {
             return Err(ProbabilityError::Unsupported {
                 capability: "FDN reroll with selection or explosion",
-                reason: "this finite reroll slice supports fixed-cardinality bound/count pools only",
+                reason: "finite reroll analysis composes with selection but not explosions",
             });
         }
         for (index, modifier) in pool.modifiers.iter().enumerate() {
