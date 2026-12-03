@@ -421,6 +421,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2C3 dispatched from committed `39cb43d`: source worker `3d6d97bc-e467-4c3` extends the ordered frontier for keep/drop and terminal counts with existing tie semantics and metering; test worker `306023fc-b8eb-4f6` owns independent mixed reroll/selection oracles in `crates/fourfaam-dice-engine/tests/probability_fdn_reroll.rs`. Worktrees are isolated and scopes disjoint. Explosion compositions remain out of scope.
 
+- C3 oracle tests `48d7e90` (worker `306023fc-b8eb-4f6`, OpenAI `gpt-6-luna`, Max confirmed) integrated for verification at `35050c9`. Eight cases span all four selection forms before/after once-reroll with `cs`/`cf`. Wide sum fixtures distinguish earlier tie break (`183670/390625` failure vs `188670/390625`) and appended replacement order (`3285/6561` vs `3294/6561`); empty pool and the existing recursive path's duplicate-slot law are also covered. Baseline worker observed 11 pass, four expected mixed `Unsupported` failures. Coordinator fmt, diff and strict no-default mixed test Clippy pass. Source lane remains separate; no C3 closure.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
