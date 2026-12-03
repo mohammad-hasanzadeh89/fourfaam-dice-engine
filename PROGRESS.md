@@ -305,6 +305,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G2 reviewer `272cd637-30f2-462` (actual OpenAI `gpt-6-luna`, Max confirmed) independently passed scoped diff and found no actionable issue on `3be4ce2`, verifying exact native text, byte/envelope limits, seed/snapshot decoder reuse, TS and regression coverage. No independent runtime rerun. G2 browser/docs follow-on remains active; final G2 closure waits for actual Firefox evidence.
 
+- G3 reviewer `a070c7d8-e7d6-449` (actual OpenAI `gpt-6-luna`, Max confirmed) passed scoped diff but found P2: description emitted only id/kind/child structure, so different literal/operator payloads were indistinguishable and ordered pool/modifier semantics were unavailable. Targeted repair 1 dispatched to `bf571c32-338d-427` at verified detached `d3332d6`: retain per-node typed payload and ordered auxiliary facts using the existing native AST serializer and exact decimal adaptation, not a second codec. G3 contract is not yet handed to JS/TS; G2 AST interchange is unaffected.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
