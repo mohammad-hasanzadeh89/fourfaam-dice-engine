@@ -8,6 +8,9 @@ const MAX_PROFILE_JSON_BYTES = 32 * 1024;
 const MAX_PROFILE_INPUTS = 64;
 const MAX_PROFILE_BINDINGS = 32;
 const MAX_PROFILE_VALUES = 256;
+const MAX_PROFILE_SAMPLE_WORK_UNITS = 1_000_000n;
+const MAX_PROFILE_SAMPLE_RAW_RNG_CALLS = 100_000n;
+const MAX_PROFILE_EVALUATION_WORK_UNITS = 100_000n;
 const MAX_FOURFAAM6_SOURCE_VALUES = 256;
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
@@ -982,7 +985,11 @@ function profileEvaluationFromWire(value) {
       entry === null ? null : profileValueFromWire(entry, `profile evaluation.derived_values[${index}]`))),
     outputs: Object.freeze(outputs.map((entry, index) =>
       profileValueFromWire(entry, `profile evaluation.outputs[${index}]`))),
-    work_units: parseCanonicalUnsigned(evaluation.work_units, 'profile evaluation.work_units', U64_MAX),
+    work_units: parseCanonicalUnsigned(
+      evaluation.work_units,
+      'profile evaluation.work_units',
+      MAX_PROFILE_EVALUATION_WORK_UNITS,
+    ),
   });
 }
 
@@ -1006,7 +1013,15 @@ function profileSamplingFromWire(value) {
   const budgetKeys = ['work_units', 'logical_draws', 'raw_rng_calls'];
   assertExactKeys(budgetValue, budgetKeys, 'profile sampling.budget_usage');
   const budgetUsage = Object.freeze(Object.fromEntries(
-    budgetKeys.map((key) => [key, parseCanonicalUnsigned(budgetValue[key], `profile sampling.budget_usage.${key}`, U64_MAX)]),
+    budgetKeys.map((key) => [key, parseCanonicalUnsigned(
+      budgetValue[key],
+      `profile sampling.budget_usage.${key}`,
+      key === 'work_units'
+        ? MAX_PROFILE_SAMPLE_WORK_UNITS
+        : key === 'raw_rng_calls'
+          ? MAX_PROFILE_SAMPLE_RAW_RNG_CALLS
+          : U64_MAX,
+    )]),
   ));
   if (budgetUsage.logical_draws > MAX_FDN_LOGICAL_DRAWS) {
     throw new Error('WASM profile logical draw usage exceeds the web draw limit');
