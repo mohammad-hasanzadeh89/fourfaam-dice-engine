@@ -49,6 +49,13 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const exactCalculation: ExactCalculation = {
     scale_percent: { value, percentage: -50n },
   };
+  const validNegationInput = { negate: { value } };
+  const exactNegation: ExactCalculation = validNegationInput;
+  const bothKnownOperations = { add: { left: value, right: value }, negate: { value } };
+  // @ts-expect-error An exact calculation cannot combine known operation tags.
+  const invalidFreshCalculation: ExactCalculation = { add: { left: value, right: value }, negate: { value } };
+  // @ts-expect-error Exclusivity must also reject a variable, not just a fresh literal.
+  const invalidAssignedCalculation: ExactCalculation = bothKnownOperations;
   const exactResult: ExactRational = engine.calculateExact(exactCalculation);
   const exactNumerator: bigint = exactResult.numerator;
   const exactScale: ExactRational = engine.calculateExact({
@@ -203,6 +210,9 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     entropyStream,
     rounded,
     exactNumerator,
+    exactNegation,
+    invalidFreshCalculation,
+    invalidAssignedCalculation,
     exactScale,
     total,
     draws,
