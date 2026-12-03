@@ -1184,6 +1184,38 @@ fn recursive_reroll_conditions_on_nonmatching_physical_slots_with_duplicates() {
 }
 
 #[test]
+fn recursive_reroll_after_keep_lowest_matches_composed_selection_paths() {
+    let expression = pool(
+        2,
+        PoolFaces::Custom(vec![0, 0, 1, 1, 2]),
+        vec![
+            PoolModifier::KeepLowest(1),
+            PoolModifier::Reroll {
+                mode: RerollMode::Recursive,
+                condition: Condition::equal(0),
+            },
+            PoolModifier::CountSuccess(Condition::equal(2)),
+        ],
+    );
+
+    // Of the 25 ordered initial physical tuples, the selected minimum is zero
+    // in 16. Recursive rerolling that selected die eventually chooses uniformly
+    // from the original nonmatching slots [1, 1, 2], so it counts as a 2 with
+    // probability 1/3. The minimum is already 2 in one tuple. Thus the exact
+    // count-one mass is (16/25)*(1/3) + 1/25 = 19/75.
+    let pmf = analyze(&expression);
+    assert_eq!(
+        pmf.mass_of(&ExactRational::from_integer(0)),
+        Some(&q(56, 75))
+    );
+    assert_eq!(
+        pmf.mass_of(&ExactRational::from_integer(1)),
+        Some(&q(19, 75))
+    );
+    assert_eq!(pmf.failure_mass(), &q(0, 1));
+}
+
+#[test]
 fn reroll_analysis_uses_shared_state_memory_work_and_cancellation_limits() {
     let expression = pool(
         4,
