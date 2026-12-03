@@ -11,10 +11,11 @@ the runtime evaluator, and does not model whether a runtime draw budget would
 allow a roll to finish. Results are exact or the call returns a structured
 error; there is no approximation, truncation, or Monte Carlo fallback.
 
-This slice extends the unmodified-pool, bounds/count, scalar-expression, and
-keep/drop base. Technical spec v3 §§16.3–16.4 and 16.8 define modifier
-semantics and the broader analysis target; reroll/selection/explosion
-compositions and order-sensitive reroll sums still require later algorithms.
+This slice extends the unmodified-pool, bounds/count, scalar-expression,
+keep/drop, and fixed-cardinality reroll base. Technical spec v3 §§16.3–16.4
+and 16.8 define modifier semantics and the broader analysis target; reroll
+combined with selection or explosion, and explosion analysis, remain outside
+this slice.
 
 ## Feature and public API
 
@@ -267,15 +268,47 @@ recursive reroll, eager validation rejects it as proven nontermination.
 A terminal count derives the exact matching probability from the transformed
 single-die support and convolves a weighted Bernoulli distribution; `cs` and
 `cf` both count their own condition, rather than one being the complement of
-the other. Sums use a weighted single-die transform and convolution, not raw
-histories. Runtime reroll replacements are canonically moved to the end of the
-active pool, so the transformed values are not generally iid in creation
-order. The analyzer uses the aggregate sum path only when every possible
-checked prefix is proved safe, or all possible values have one sign (where
-failure is order-independent). Mixed-sign reroll sums that do not pass that
-proof return `Unsupported` with capability `order-sensitive FDN reroll sums`;
-they are never treated as iid in an unsafe order. Checked sum overflow on the
-supported paths remains explicit failure mass.
+the other. When every checked prefix is proved safe, or all possible values
+have one sign (where overflow is order-independent), sums retain the efficient
+weighted single-die transform and convolution. These fast paths do not enumerate
+ordered histories.
+
+If that proof fails for a sum, the analyzer replays the pool from the physical
+initial dice in an ordered-state frontier. Each state is the current active
+value sequence plus its exact integer history weight. Initial ordered products
+use each unique numeric face with its original physical-slot multiplicity;
+identical ordered sequences are aggregated. Bounds map each sequence in
+place, and after every stage equivalent ordered sequences are sorted and
+coalesced without confusing a histogram with an ordered state.
+
+For each reroll stage, every current sequence is visited in active order. Its
+nontrigger values form the leading survivor prefix, in their prior relative
+order; replacement values are then appended in trigger order. Once-only
+replacements branch over the original raw physical slots, retaining duplicate
+slot weights and allowing a replacement to match without rerolling again.
+Recursive replacements branch over the exact original nonmatching-slot
+weights, so no rejected reroll history is enumerated. The common transition
+denominator is multiplied by the per-root physical face count for `ro`, or by
+the exact conditional nonmatching-slot weight for `r`, once for every active
+root. If no trigger is reachable, the modifier is a no-op and a recursive
+conditional denominator is not needed. A reachable recursive trigger with no
+accepted slot returns the existing typed proven-nontermination error.
+
+After modifiers, each ordered sequence is summed left-to-right with checked
+i128 addition, exactly matching runtime prefix order. Any prefix overflow puts
+that complete history weight into explicit failure mass; successful histories
+remain present and are not renormalized. The ordered frontier aggregates only
+identical ordered sequences, never unordered histograms. Its initial frontier
+can contain up to `distinct_face_values^pool_count` states. A reroll transition
+with `t` triggering roots and `m` accepted raw numeric values can emit up to
+`m^t` candidates per input state; sorting and coalescing cost up to
+`O(C log C * pool_count)` comparisons for `C` candidates, with
+`O(C * pool_count)` value storage while old and new frontiers overlap. Thus it
+can approach raw-history scale and may be rejected by configured state,
+operation, bit, memory, cancellation, deadline, or allocation limits. It never
+truncates the frontier or silently falls back to iid reduction. Fast iid sum
+reduction remains in use whenever the checked-prefix proof succeeds, and the
+terminal-count path remains independent of sum order.
 
 Selection pools use one of two exact frontiers. When all checked pool-sum
 prefixes are proved safe regardless of draw order—or when the terminal
@@ -337,10 +370,10 @@ not a count of CPU instructions:
 | Resource | Current accounting in the FDN finite path |
 |---|---|
 | `DistributionEntries` | Peak distinct support/result rows after equal outcomes are aggregated, including the final PMF builder's distinct positive rows. The internal pool-sum support can also contain a checked-overflow sentinel row before it is transferred to public failure mass. |
-| `IntermediateStates` | Peak admitted raw face/support rows, convolution Cartesian candidates before aggregation, selection histogram or ordered-state candidates, scalar Cartesian child-distribution combinations, or raw PMF-builder rows. This is a peak, not cumulative total history count. |
-| `ElementaryOperations` | Cumulative charges for expression-node visits; face-row and bound/count scans; selection category transforms, histogram/ordered-state transitions, selection and aggregation comparisons; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged scalar Cartesian passes and child-row rational-width preflight scans; child-row inspections during scalar passes; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
+| `IntermediateStates` | Peak admitted raw face/support rows, convolution Cartesian candidates before aggregation, selection histogram or ordered-state candidates, ordered reroll initial products and transition candidates before aggregation, scalar Cartesian child-distribution combinations, or raw PMF-builder rows. This is a peak, not cumulative total history count. |
+| `ElementaryOperations` | Cumulative charges for expression-node visits; face-row and bound/count scans; selection category transforms, histogram/ordered-state transitions, selection and aggregation comparisons; ordered reroll product construction, trigger/slot scans, candidate traversal, ordered-state comparisons and coalescing; non-deterministic convolution layer lower bounds, pair weight products, duplicate aggregation and sort comparisons; precharged scalar Cartesian passes and child-row rational-width preflight scans; child-row inspections during scalar passes; checked probability-mass arithmetic; and PMF normalization, row aggregation, sorting, and total validation. Units are implementation-defined deterministic work charges, not timings or CPU instructions. |
 | `IntegerBits` | Supplied, retained, and prospective exact probability-mass numerator/denominator widths and conservative intermediate bounds. It is not a limit on scalar outcome width; scalar outcomes are independently checked in FDN's bounded `ExactRational` domain. Conservative preflight widths can reject before an exact intermediate is formed. Rational addition uses the actual intermediate widths when denominators are equal or one exactly divides the other; nondivisible denominators retain conservative cross-product bounds. Ordered-selection integer products still use conservative sum-of-input-bit-width bounds. |
-| `EstimatedMemoryBytes` | Estimates of simultaneously live engine-owned storage: node-distribution slots, retained child PMFs, pool support and convolution candidates, selection category/histogram or ordered-state frontiers and scratch, PMF rows, rational/BigInt payloads, and known arithmetic scratch. It is based on vector capacities and conservative payload allowances, not measured process memory. |
+| `EstimatedMemoryBytes` | Estimates of simultaneously live engine-owned storage: node-distribution slots, retained child PMFs, pool support and convolution candidates, selection category/histogram or ordered-state frontiers, ordered reroll value-vector frontiers and per-transition scratch, PMF rows, rational/BigInt payloads, and known arithmetic scratch. It is based on vector capacities and conservative payload allowances, not measured process memory. |
 
 These §8 defaults and counters are policy, not benchmark-derived performance
 guarantees. Selection state has different resource costs by path: histogram

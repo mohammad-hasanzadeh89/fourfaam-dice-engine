@@ -111,13 +111,21 @@ pub(super) fn analyze_pool(
         drop(probability);
         tracker.replace_live_memory_floor(external_memory)?;
         integer_count_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
+    } else if !sum_order_is_independent(pool.count, &current)? {
+        drop(current);
+        drop(denominator);
+        tracker.replace_live_memory_floor(external_memory)?;
+        let support = super::fdn_reroll_ordered::analyze_ordered_sum(
+            pool,
+            &raw_faces,
+            face_count,
+            node,
+            external_memory,
+            tracker,
+        )?;
+        drop(raw_faces);
+        integer_pool_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
     } else {
-        if !sum_order_is_independent(pool.count, &current)? {
-            return Err(ProbabilityError::Unsupported {
-                capability: "order-sensitive FDN reroll sums",
-                reason: "canonical reroll replacements can change checked prefix sums; an ordered reroll fallback is not implemented",
-            });
-        }
         drop(raw_faces);
         drop(denominator);
         tracker.replace_live_memory_floor(external_memory)?;
@@ -455,7 +463,7 @@ fn sum_order_is_independent(
     Ok(positive_safe && negative_safe)
 }
 
-fn nonterminating_reroll(node: NodeId, modifier_index: usize) -> ProbabilityError {
+pub(super) fn nonterminating_reroll(node: NodeId, modifier_index: usize) -> ProbabilityError {
     ProbabilityError::Expression(FdnError::InvalidExpression {
         node: Some(node),
         problem: ExpressionProblem::ProvenNonTermination {
@@ -494,7 +502,7 @@ fn sort_and_aggregate(
     Ok(())
 }
 
-fn add_bigints(
+pub(super) fn add_bigints(
     left: &BigInt,
     right: &BigInt,
     tracker: &mut ProbabilityTracker<'_>,
@@ -518,7 +526,7 @@ fn add_bigints(
     Ok(result)
 }
 
-fn multiply_bigints(
+pub(super) fn multiply_bigints(
     left: &BigInt,
     right: &BigInt,
     tracker: &mut ProbabilityTracker<'_>,
@@ -543,7 +551,7 @@ fn multiply_bigints(
     Ok(result)
 }
 
-fn total_weight(
+pub(super) fn total_weight(
     support: &[(i128, BigInt)],
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<BigInt, ProbabilityError> {
@@ -581,7 +589,7 @@ fn observe_weighted_support(
     tracker.observe_live_memory(support_memory)
 }
 
-fn weighted_support_memory(
+pub(super) fn weighted_support_memory(
     support: &[(i128, BigInt)],
     capacity: usize,
     tracker: &mut ProbabilityTracker<'_>,
