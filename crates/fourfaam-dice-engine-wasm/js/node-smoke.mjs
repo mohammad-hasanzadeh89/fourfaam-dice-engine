@@ -262,6 +262,124 @@ assert.deepEqual(
 );
 assert.equal(fdnContinuation.snapshot.word_position, 16n);
 
+// The native Phase 7 JSON text uses the minimal fixed-pool nodes from the
+// profile-Serde example; it is passed to WASM as text, not parsed/re-encoded.
+const nativeProfileJson = `{
+  "profile_ir_version": 1,
+  "identity": {"namespace": "transport.tests", "identifier": "ordered-pools", "version": 7},
+  "limits": {
+    "max_inputs": 32, "max_samples": 8, "max_derived": 256, "max_outputs": 64,
+    "max_list_length": 1024, "max_sample_values": 4096,
+    "max_input_list_values": 4096, "max_work_units": 100000
+  },
+  "declarations": [
+    {"input": {"name": "wide", "input_type": {"type": "integer"}}},
+    {"sample": {"name": "first", "expression": {
+      "schema_version": 1, "fdn_version": 1, "root": 0,
+      "entries": [{"node": {"id": 0, "kind": {
+        "dice_pool": {"count": 2, "faces": {"standard": {"sides": 6}}}
+      }}}]
+    }}},
+    {"sample": {"name": "second", "expression": {
+      "schema_version": 1, "fdn_version": 1, "root": 0,
+      "entries": [{"node": {"id": 0, "kind": {
+        "dice_pool": {"count": 1, "faces": {"standard": {"sides": 4}}}
+      }}}]
+    }}},
+    {"derived": {"name": "total", "operation": {
+      "sum": {"values": {"type": "sample_list", "sample": 0}}
+    }}},
+    {"output": {"name": "first", "source": {"type": "sample_list", "sample": 0}}},
+    {"output": {"name": "second", "source": {"type": "sample_list", "sample": 1}}},
+    {"output": {"name": "total", "source": {"type": "derived", "slot": 0}}},
+    {"output": {"name": "wide", "source": {"type": "input", "slot": 0}}}
+  ]
+}`;
+const profileInput = [{ integer: -(1n << 127n) }];
+const profileRoll = engine.rollProfile(initial, nativeProfileJson, profileInput);
+assert.equal(profileRoll.evaluation.schema_version, 1);
+assert.deepEqual(profileRoll.evaluation.profile_identity, {
+  namespace: 'transport.tests', identifier: 'ordered-pools', version: 7,
+});
+assert.deepEqual(profileRoll.sampling.raw_values, [[3n, 2n], [2n]]);
+assert.deepEqual(profileRoll.evaluation.derived_values, [{ integer: 5n }]);
+assert.deepEqual(profileRoll.evaluation.outputs, [
+  { integer_list: [3n, 2n] },
+  { integer_list: [2n] },
+  { integer: 5n },
+  { integer: -(1n << 127n) },
+]);
+assert.equal(typeof profileRoll.evaluation.work_units, 'bigint');
+assert.equal(profileRoll.sampling.traces.length, 2);
+assert.equal(profileRoll.sampling.traces[0].schema_version, '1');
+assert.equal(profileRoll.sampling.traces[0].fdn_version, '1');
+assert.equal(typeof profileRoll.sampling.budget_usage.raw_rng_calls, 'bigint');
+assert.equal(typeof profileRoll.sampling.trace_usage.entries, 'bigint');
+assertNoJsonNumbers(profileRoll.sampling.traces);
+assert.equal(profileRoll.snapshot.word_position, 6n);
+const manualProfile = engine.evaluateProfile(
+  nativeProfileJson,
+  profileInput,
+  profileRoll.sampling.raw_values,
+);
+assert.deepEqual(manualProfile.evaluation, profileRoll.evaluation);
+assert.deepEqual(Object.keys(manualProfile), ['evaluation']);
+// A full-u64 face count stays exact inside the primitive native definition text.
+const fullU64ProfileJson = nativeProfileJson.replace(
+  '"sides": 6',
+  '"sides": 18446744073709551615',
+);
+const fullU64ProfileRoll = engine.rollProfile(initial, fullU64ProfileJson, profileInput);
+assert.equal(
+  fullU64ProfileRoll.sampling.traces[0].entries.find((entry) => 'pool' in entry)
+    .pool.face_kind.standard.sides,
+  '18446744073709551615',
+);
+const profileContinuation = engine.rollProfile(profileRoll.snapshot, nativeProfileJson, profileInput);
+const repeatedProfileContinuation = engine.rollProfile(profileRoll.snapshot, nativeProfileJson, profileInput);
+assert.deepEqual(profileContinuation, repeatedProfileContinuation);
+assert.equal(profileContinuation.snapshot.word_position, 12n);
+assert.ok(profileContinuation.snapshot.word_position > profileRoll.snapshot.word_position);
+assert.throws(
+  () => engine.evaluateProfile(nativeProfileJson, [{ boolean: true }], [[], []]),
+  (error) => error instanceof FourFaamWasmError && error.code === 'invalid_inputs',
+);
+assert.throws(() => engine.evaluateProfile(nativeProfileJson, [{ integer: 1 }], [[], []]), TypeError);
+assert.throws(() => engine.evaluateProfile(nativeProfileJson, [{ integer: 1n, boolean: false }], [[], []]), TypeError);
+assert.throws(() => engine.evaluateProfile(nativeProfileJson, [{ unknown: true }], [[], []]), TypeError);
+assert.throws(() => engine.evaluateProfile(nativeProfileJson, new Array(1), [[], []]), TypeError);
+assert.throws(
+  () => engine.evaluateProfile(nativeProfileJson, Array.from({ length: 65 }, () => ({ integer: 1n })), []),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded',
+);
+assert.throws(
+  () => engine.evaluateProfile(nativeProfileJson, [{ integer_list: Array(257).fill(1n) }], []),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded',
+);
+assert.throws(
+  () => engine.evaluateProfile(nativeProfileJson, profileInput, Array.from({ length: 33 }, () => [])),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded',
+);
+assert.throws(
+  () => engine.evaluateProfile(nativeProfileJson, profileInput, [Array(257).fill(1n)]),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded',
+);
+const exactProfileLimit = nativeProfileJson + ' '.repeat(32_768 - encoder.encode(nativeProfileJson).byteLength);
+assert.equal(encoder.encode(exactProfileLimit).byteLength, 32_768);
+assert.deepEqual(
+  engine.evaluateProfile(exactProfileLimit, profileInput, profileRoll.sampling.raw_values),
+  manualProfile,
+);
+function assertProfileLimit(operation) {
+  assert.throws(operation, (error) =>
+    error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded');
+}
+assertProfileLimit(() => engine.evaluateProfile('x'.repeat(32_769), profileInput, [[], []]));
+const multibyteOversizedProfile = '💩'.repeat(8_193);
+assert.ok(multibyteOversizedProfile.length < 32_768);
+assert.ok(encoder.encode(multibyteOversizedProfile).byteLength > 32_768);
+assertProfileLimit(() => engine.evaluateProfile(multibyteOversizedProfile, profileInput, [[], []]));
+
 // FDN's flat trace keeps every integer as a decimal string, including wide
 // standard-die bounds and sample values. The actual typed result remains bigint.
 function assertNoJsonNumbers(value) {
