@@ -309,6 +309,9 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G2 browser/docs `afbff6f` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `3a8708f06a363e9e65730112d2a79dffa3de1848`; two assigned files only. Coordinator passed locked offline bare release, scoped diff and actual Firefox loopback: full semantic text/AST parity, continuation `[4,6]` at word position `16`, `invalid_expression` with unchanged input snapshot, full-u64 sides `18446744073709551615` (`/tmp/fourfaam-p08g2-browser.nf0yuc/firefox.json`). This is actual browser evidence, not the worker's Node shim. D021 closes G2 AST interchange after the earlier independent review and Node/TS results; G3 repair remains active.
 
+- G3 repair 1 `6188b37` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `259fa831b203026613c763e5063f7745ef6d379d`. Description includes typed `data` and ordered `details` per node from the native AST serializer, with web decimal integer adaptation; vocabulary unchanged. Coordinator passed locked offline workspace tests (24 wrapper, including exact typed-payload regression), strict Clippy/fmt/diff/release bare WASM and existing Node (`/tmp/fourfaam-p08g3-r1.Bx2m1K`). Closure reviewer `35a33077-36a8-475` verified detached on integrated candidate. No public metadata JS contract dispatched yet.
+- P08-H1 exact math Rust ABI worker `db728331-b754-44e` verified detached from committed `259fa83`, independent of read-only G3 review. Add strict `calculate_exact` using only native checked rational arithmetic/scaling with unrounded exact output; existing `round_exact` untouched. Scope wrapper `src/lib.rs` and new `src/exact_math.rs`, no core or JS changes.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
