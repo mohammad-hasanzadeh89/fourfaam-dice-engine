@@ -76,6 +76,54 @@
       throw new Error(`unexpected exact results: ${exact}, ${tie}`);
     }
 
+    // Exact arithmetic has no RNG snapshot or implicit state. Inputs and
+    // results stay bigint rationals; rounding remains a separate call above.
+    const exactInput = (numerator, denominator = 1n) => ({ numerator, denominator });
+    const signedPercent = engine.calculateExact({
+      scale_percent: { value: exactInput(1n, 3n), percentage: -50n },
+    });
+    equalRational(
+      signedPercent,
+      { numerator: -1n, denominator: 6n },
+      'unrounded signed percentage scaling',
+    );
+    const rationalScale = engine.calculateExact({
+      scale: { value: exactInput(3n, 7n), multiplier: exactInput(7n, 9n) },
+    });
+    equalRational(rationalScale, { numerator: 1n, denominator: 3n }, 'rational scaling');
+    const tinyExact = engine.calculateExact({
+      absolute: { value: exactInput(1n, (1n << 128n) - 1n) },
+    });
+    equalRational(
+      tinyExact,
+      { numerator: 1n, denominator: (1n << 128n) - 1n },
+      'wide exact denominator',
+    );
+    const exactErrorCode = (calculation, expectedCode) => {
+      try {
+        engine.calculateExact(calculation);
+      } catch (error) {
+        if (error instanceof FourFaamWasmError && error.code === expectedCode) {
+          return error.code;
+        }
+        throw new Error(`expected ${expectedCode}, got ${error?.code ?? error}`);
+      }
+      throw new Error(`expected ${expectedCode}, but calculation succeeded`);
+    };
+    const exactI128Max = (1n << 127n) - 1n;
+    const exactDivisionByZeroCode = exactErrorCode(
+      { divide: { left: exactInput(1n), right: exactInput(0n) } },
+      'division_by_zero',
+    );
+    const exactOverflowCode = exactErrorCode(
+      { add: { left: exactInput(exactI128Max), right: exactInput(1n) } },
+      'arithmetic_overflow',
+    );
+    const exactUnreducedCode = exactErrorCode(
+      { negate: { value: exactInput(2n, 4n) } },
+      'invalid_rational',
+    );
+
     const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
     const initial = engine.createSnapshot(seed);
     const dice = engine.rollDice(initial, 4n, 6n);
@@ -480,6 +528,14 @@
       entropyReplay,
       exactRounding: exact.toString(),
       tieRounding: tie.toString(),
+      exactCalculation: {
+        signedPercent: `${signedPercent.numerator}/${signedPercent.denominator}`,
+        rationalScale: `${rationalScale.numerator}/${rationalScale.denominator}`,
+        tinyFraction: `${tinyExact.numerator}/${tinyExact.denominator}`,
+        divisionByZeroCode: exactDivisionByZeroCode,
+        overflowCode: exactOverflowCode,
+        unreducedCode: exactUnreducedCode,
+      },
       diceValues: dice.values.map(String),
       diceTotal: dice.total.toString(),
       diceWordPosition: dice.snapshot.word_position.toString(),
@@ -530,6 +586,14 @@
       entropyReplay: true,
       exactRounding: '9007199254740993',
       tieRounding: '-3',
+      exactCalculation: {
+        signedPercent: '-1/6',
+        rationalScale: '1/3',
+        tinyFraction: '1/340282366920938463463374607431768211455',
+        divisionByZeroCode: 'division_by_zero',
+        overflowCode: 'arithmetic_overflow',
+        unreducedCode: 'invalid_rational',
+      },
       diceValues: ['3', '2', '2', '5'],
       diceTotal: '12',
       diceWordPosition: '8',
