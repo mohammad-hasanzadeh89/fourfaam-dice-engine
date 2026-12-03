@@ -186,6 +186,83 @@ assert.equal(wideSample.sampled_value, '7686257455104398656');
 assert.ok(BigInt(wideSample.sampled_value) > BigInt(Number.MAX_SAFE_INTEGER));
 assert.equal(wideTraceRoll.value.numerator, 7_686_257_455_104_398_656n);
 
+// P08-D 4Faam6 uses the same standard seed vector and validates manual versus
+// sampled diagnostics, independent table indexing, and exact i128 values.
+const fourfaam6Configuration = {
+  target_difficulty: 14n,
+  modifiers: [],
+  advantage_sources: [],
+  independent_shifts: [],
+  natural_criticals_enabled: true,
+  combined_shift_limit: null,
+};
+const fourfaam6Faces = [3, 2, 2, 5];
+const i128Max = (1n << 127n) - 1n;
+const i128Min = -(1n << 127n);
+const fourfaam6Percentages = {
+  direct: Array.from({ length: 8 }, (_, index) => i128Max - BigInt(index)),
+  saving_throw: Array.from({ length: 8 }, (_, index) => i128Min + BigInt(index)),
+};
+const fourfaam6Manual = engine.resolveFourFaam6(
+  fourfaam6Faces,
+  fourfaam6Configuration,
+  fourfaam6Percentages,
+);
+assert.equal(Object.hasOwn(fourfaam6Manual, 'snapshot'), false);
+assert.equal(fourfaam6Manual.details.sampling, null);
+assert.deepEqual(fourfaam6Manual.details.faces, {
+  gold: '3', white: '2', black: '2', red: '5',
+});
+assert.equal(fourfaam6Manual.details.raw_total, '12');
+assert.equal(fourfaam6Manual.details.tier_index, String(fourfaam6Manual.tierIndex));
+assertNoJsonNumbers(fourfaam6Manual.details);
+assert.equal(
+  fourfaam6Manual.directPercentage,
+  fourfaam6Percentages.direct[fourfaam6Manual.tierIndex],
+);
+assert.equal(
+  fourfaam6Manual.savingThrowPercentage,
+  fourfaam6Percentages.saving_throw[fourfaam6Manual.tierIndex],
+);
+assert.ok(fourfaam6Manual.directPercentage > BigInt(Number.MAX_SAFE_INTEGER));
+assert.ok(fourfaam6Manual.savingThrowPercentage < -BigInt(Number.MAX_SAFE_INTEGER));
+const fourfaam6Defaults = engine.resolveFourFaam6(fourfaam6Faces, fourfaam6Configuration);
+assert.equal(fourfaam6Defaults.tierIndex, fourfaam6Manual.tierIndex);
+assert.equal(fourfaam6Defaults.directPercentage, 75n);
+assert.equal(fourfaam6Defaults.savingThrowPercentage, 90n);
+const fourfaam6Roll = engine.rollFourFaam6(
+  initial,
+  fourfaam6Configuration,
+  fourfaam6Percentages,
+);
+assert.equal(fourfaam6Roll.tierNumber, fourfaam6Manual.tierNumber);
+assert.equal(fourfaam6Roll.tierIndex, fourfaam6Manual.tierIndex);
+assert.equal(fourfaam6Roll.directPercentage, fourfaam6Manual.directPercentage);
+assert.equal(fourfaam6Roll.savingThrowPercentage, fourfaam6Manual.savingThrowPercentage);
+assert.deepEqual(fourfaam6Roll.details.sampling.raw_values, ['3', '2', '2', '5']);
+assert.equal(fourfaam6Roll.details.sampling.budget_usage.logical_draws, '4');
+assert.equal(fourfaam6Roll.details.sampling.trace_usage.entries, '10');
+assert.equal(fourfaam6Roll.snapshot.word_position, 8n);
+assertNoJsonNumbers(fourfaam6Roll.details);
+const fourfaam6Continuation = engine.rollDice(fourfaam6Roll.snapshot, 2n, 6n);
+assert.deepEqual(fourfaam6Continuation.values, [2n, 6n]);
+assert.equal(fourfaam6Continuation.snapshot.word_position, 12n);
+assert.throws(
+  () => engine.resolveFourFaam6([3, 0, 2, 5], fourfaam6Configuration),
+  RangeError,
+);
+assert.throws(
+  () => engine.resolveFourFaam6(fourfaam6Faces, fourfaam6Configuration, null),
+  TypeError,
+);
+assert.throws(
+  () => engine.rollFourFaam6(initial, {
+    ...fourfaam6Configuration,
+    target_difficulty: 14,
+  }),
+  TypeError,
+);
+
 // Match the exact JSON-safe output summary checked by browser-smoke.html.
 const nodeOutput = {
   ok: true,
@@ -208,6 +285,16 @@ const nodeOutput = {
   wideSides: wideTraceRoll.trace.entries.find((entry) => 'pool' in entry)
     .pool.face_kind.standard.sides,
   wideSampledValue: wideSample.sampled_value,
+  fourfaam6Tier: fourfaam6Manual.tierNumber,
+  fourfaam6TierIndex: fourfaam6Manual.tierIndex,
+  fourfaam6DirectPercentage: fourfaam6Manual.directPercentage.toString(),
+  fourfaam6SavingThrowPercentage: fourfaam6Manual.savingThrowPercentage.toString(),
+  fourfaam6ManualSamplingNull: fourfaam6Manual.details.sampling === null,
+  fourfaam6RawValues: fourfaam6Roll.details.sampling.raw_values,
+  fourfaam6TraceEntries: fourfaam6Roll.details.sampling.trace_usage.entries,
+  fourfaam6WordPosition: fourfaam6Roll.snapshot.word_position.toString(),
+  fourfaam6ContinuationValues: fourfaam6Continuation.values.map(String),
+  fourfaam6ContinuationWordPosition: fourfaam6Continuation.snapshot.word_position.toString(),
 };
 assert.deepEqual(nodeOutput, {
   ok: true,
@@ -227,6 +314,16 @@ assert.deepEqual(nodeOutput, {
   fdnContinuationWordPosition: '16',
   wideSides: '18446744073709551615',
   wideSampledValue: '7686257455104398656',
+  fourfaam6Tier: 4,
+  fourfaam6TierIndex: 3,
+  fourfaam6DirectPercentage: '170141183460469231731687303715884105724',
+  fourfaam6SavingThrowPercentage: '-170141183460469231731687303715884105725',
+  fourfaam6ManualSamplingNull: true,
+  fourfaam6RawValues: ['3', '2', '2', '5'],
+  fourfaam6TraceEntries: '10',
+  fourfaam6WordPosition: '8',
+  fourfaam6ContinuationValues: ['2', '6'],
+  fourfaam6ContinuationWordPosition: '12',
 });
 
 // A source diagnostic's half-open span is measured in UTF-8 bytes, not UTF-16

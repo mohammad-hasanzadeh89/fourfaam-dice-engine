@@ -17,12 +17,12 @@ use fourfaam_dice_engine::fdn::{
     self, EvaluationConfig, EvaluationErrorKind, ExpressionLimits, FdnError, FormatErrorKind,
     ParseError, ParseErrorKind,
 };
-use fourfaam_dice_engine::rng::{ChaCha8Rng, RngSnapshot, Seed256};
-use fourfaam_dice_engine::{Budget, BudgetUsage, Error as DiceError, Limits, dice};
 use fourfaam_dice_engine::fourfaam6::{
     FourFaam6Configuration, FourFaam6Error, FourFaam6ResultSnapshot, OutcomePercentages,
     standard_profile,
 };
+use fourfaam_dice_engine::rng::{ChaCha8Rng, RngSnapshot, Seed256};
+use fourfaam_dice_engine::{Budget, BudgetUsage, Error as DiceError, Limits, dice};
 use serde::de::Deserialize;
 use serde::{Deserialize as DeriveDeserialize, Serialize};
 use serde_json::value::RawValue;
@@ -822,7 +822,10 @@ fn execute_resolve_fourfaam6(input: &[u8]) -> Response {
         return Response::failure_body(error);
     }
     if !request.faces.iter().all(|face| (1..=6).contains(face)) {
-        return Response::failure("invalid_faces", "4Faam6 faces must be legal d6 values in 1..=6");
+        return Response::failure(
+            "invalid_faces",
+            "4Faam6 faces must be legal d6 values in 1..=6",
+        );
     }
     let configuration = match decode_fourfaam6_configuration(request.configuration) {
         Ok(configuration) => configuration,
@@ -847,7 +850,7 @@ fn execute_resolve_fourfaam6(input: &[u8]) -> Response {
     };
     let details = match capture_fourfaam6_details(&result) {
         Ok(details) => details,
-        Err(response) => return response,
+        Err(error) => return Response::failure_body(error),
     };
     Response::FourFaam6ResolveSuccess(FourFaam6ResolveSuccessResponse {
         abi_version: ABI_VERSION,
@@ -904,7 +907,7 @@ fn execute_roll_fourfaam6(input: &[u8]) -> Response {
     };
     let details = match capture_fourfaam6_details(&result) {
         Ok(details) => details,
-        Err(response) => return response,
+        Err(error) => return Response::failure_body(error),
     };
     Response::FourFaam6RollSuccess(FourFaam6RollSuccessResponse {
         abi_version: ABI_VERSION,
@@ -920,9 +923,7 @@ fn execute_roll_fourfaam6(input: &[u8]) -> Response {
     })
 }
 
-fn decode_fourfaam6_configuration(
-    value: &RawValue,
-) -> Result<FourFaam6Configuration, ErrorBody> {
+fn decode_fourfaam6_configuration(value: &RawValue) -> Result<FourFaam6Configuration, ErrorBody> {
     serde_json::from_str(value.get()).map_err(|_| ErrorBody {
         code: "invalid_configuration",
         message: "configuration does not match the strict native 4Faam6 schema",
@@ -930,9 +931,7 @@ fn decode_fourfaam6_configuration(
     })
 }
 
-fn decode_fourfaam6_percentages(
-    value: OptionalRawValue,
-) -> Result<OutcomePercentages, ErrorBody> {
+fn decode_fourfaam6_percentages(value: OptionalRawValue) -> Result<OutcomePercentages, ErrorBody> {
     match value {
         OptionalRawValue::Missing => Ok(OutcomePercentages::default()),
         OptionalRawValue::Null => Err(ErrorBody {
@@ -940,11 +939,13 @@ fn decode_fourfaam6_percentages(
             message: "percentages must be omitted or a strict native 4Faam6 percentage object",
             span: None,
         }),
-        OptionalRawValue::Value(value) => serde_json::from_str(value.get()).map_err(|_| ErrorBody {
-            code: "invalid_percentages",
-            message: "percentages do not match the strict native 4Faam6 schema",
-            span: None,
-        }),
+        OptionalRawValue::Value(value) => {
+            serde_json::from_str(value.get()).map_err(|_| ErrorBody {
+                code: "invalid_percentages",
+                message: "percentages do not match the strict native 4Faam6 schema",
+                span: None,
+            })
+        }
     }
 }
 
@@ -967,24 +968,21 @@ fn fourfaam6_error(error: FourFaam6Error) -> Response {
 
 fn capture_fourfaam6_details(
     result: &fourfaam_dice_engine::fourfaam6::FourFaam6Result<'_, '_>,
-) -> Result<serde_json::Value, Response> {
-    let snapshot = FourFaam6ResultSnapshot::try_capture(result).map_err(|_| {
-        Response::failure(
-            "internal_error",
-            "canonical 4Faam6 diagnostic snapshot validation failed",
-        )
+) -> Result<serde_json::Value, ErrorBody> {
+    let snapshot = FourFaam6ResultSnapshot::try_capture(result).map_err(|_| ErrorBody {
+        code: "internal_error",
+        message: "canonical 4Faam6 diagnostic snapshot validation failed",
+        span: None,
     })?;
-    let encoded = serde_json::to_vec(&snapshot).map_err(|_| {
-        Response::failure("internal_error", "4Faam6 diagnostic snapshot encoding failed")
+    let mut details = serde_json::to_value(snapshot).map_err(|_| ErrorBody {
+        code: "internal_error",
+        message: "4Faam6 diagnostic snapshot conversion failed",
+        span: None,
     })?;
-    let checked: FourFaam6ResultSnapshot = serde_json::from_slice(&encoded).map_err(|_| {
-        Response::failure("internal_error", "4Faam6 diagnostic snapshot checked decode failed")
-    })?;
-    let mut details = serde_json::to_value(checked).map_err(|_| {
-        Response::failure("internal_error", "4Faam6 diagnostic snapshot conversion failed")
-    })?;
-    decimalize_trace_numbers(&mut details).map_err(|_| {
-        Response::failure("internal_error", "4Faam6 diagnostic integer conversion failed")
+    decimalize_trace_numbers(&mut details).map_err(|_| ErrorBody {
+        code: "internal_error",
+        message: "4Faam6 diagnostic integer conversion failed",
+        span: None,
     })?;
     Ok(details)
 }
@@ -1245,7 +1243,7 @@ pub extern "C" fn fourfaam_wasm_execute(input_len: u32) -> u32 {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{ABI_VERSION, BUFFER_CAPACITY, Buffers, Response, STATUS_READY, execute_json};
+    use super::{ABI_VERSION, BUFFER_CAPACITY, Buffers, STATUS_READY, execute_json};
 
     fn response(input: Value) -> Value {
         let request = serde_json::to_vec(&input).unwrap();
@@ -1253,15 +1251,7 @@ mod tests {
     }
 
     fn response_raw(input: &[u8]) -> Value {
-        let response = execute_json(input);
-        match response {
-            Response::RoundSuccess(success) => serde_json::to_value(success).unwrap(),
-            Response::SnapshotSuccess(success) => serde_json::to_value(success).unwrap(),
-            Response::DiceSuccess(success) => serde_json::to_value(success).unwrap(),
-            Response::FormatExpressionSuccess(success) => serde_json::to_value(success).unwrap(),
-            Response::ExpressionSuccess(success) => serde_json::to_value(success).unwrap(),
-            Response::Failure(failure) => serde_json::to_value(failure).unwrap(),
-        }
+        serde_json::to_value(execute_json(input)).unwrap()
     }
 
     fn snapshot(seed: Value, stream: &str, position: &str) -> Value {
@@ -1316,6 +1306,51 @@ mod tests {
             "snapshot": snapshot,
             "source": source,
         })
+    }
+
+    fn fourfaam6_configuration() -> Value {
+        json!({
+            "target_difficulty": "14",
+            "modifiers": [],
+            "advantage_sources": [],
+            "independent_shifts": [],
+            "natural_criticals_enabled": true,
+            "combined_shift_limit": null,
+        })
+    }
+
+    fn resolve_fourfaam6_request(
+        faces: Value,
+        configuration: Value,
+        percentages: Option<Value>,
+    ) -> Value {
+        let mut request = json!({
+            "abi_version": 1,
+            "op": "resolve_fourfaam6",
+            "faces": faces,
+            "configuration": configuration,
+        });
+        if let Some(percentages) = percentages {
+            request["percentages"] = percentages;
+        }
+        request
+    }
+
+    fn roll_fourfaam6_request(
+        snapshot: Value,
+        configuration: Value,
+        percentages: Option<Value>,
+    ) -> Value {
+        let mut request = json!({
+            "abi_version": 1,
+            "op": "roll_fourfaam6",
+            "snapshot": snapshot,
+            "configuration": configuration,
+        });
+        if let Some(percentages) = percentages {
+            request["percentages"] = percentages;
+        }
+        request
     }
 
     fn trace_has_number(value: &Value) -> bool {
@@ -1529,6 +1564,128 @@ mod tests {
 
         let replay = response(roll_request(initial_snapshot, "1", "6"));
         assert_eq!(replay["result"]["snapshot"]["word_position"], "22");
+    }
+
+    #[test]
+    fn fourfaam6_manual_and_sampled_golden_preserve_custom_table_selection_and_exact_values() {
+        let configuration = fourfaam6_configuration();
+        let faces = json!([3, 2, 2, 5]);
+        let direct_values: Vec<String> = (0..8)
+            .map(|index| (i128::MAX - i128::from(index)).to_string())
+            .collect();
+        let saving_values: Vec<String> = (0..8)
+            .map(|index| (i128::MIN + i128::from(index)).to_string())
+            .collect();
+        let percentages = json!({
+            "direct": direct_values,
+            "saving_throw": saving_values,
+        });
+
+        let manual = response(resolve_fourfaam6_request(
+            faces,
+            configuration.clone(),
+            Some(percentages.clone()),
+        ));
+        assert_eq!(manual["ok"], true);
+        assert_eq!(manual["result"]["details"]["faces"]["gold"], "3");
+        assert_eq!(manual["result"]["details"]["faces"]["white"], "2");
+        assert_eq!(manual["result"]["details"]["faces"]["black"], "2");
+        assert_eq!(manual["result"]["details"]["faces"]["red"], "5");
+        assert_eq!(manual["result"]["details"]["raw_total"], "12");
+        assert_eq!(manual["result"]["details"]["sampling"], Value::Null);
+        assert!(!trace_has_number(&manual["result"]["details"]));
+
+        let tier_index = usize::try_from(manual["result"]["tier_index"].as_u64().unwrap()).unwrap();
+        assert_eq!(
+            manual["result"]["direct_percentage"],
+            percentages["direct"][tier_index]
+        );
+        assert_eq!(
+            manual["result"]["saving_throw_percentage"],
+            percentages["saving_throw"][tier_index]
+        );
+        assert!(
+            manual["result"]["direct_percentage"]
+                .as_str()
+                .unwrap()
+                .parse::<i128>()
+                .unwrap()
+                > i128::from(u64::MAX)
+        );
+        assert!(
+            manual["result"]["saving_throw_percentage"]
+                .as_str()
+                .unwrap()
+                .parse::<i128>()
+                .unwrap()
+                < -i128::from(u64::MAX)
+        );
+
+        let sampled = response(roll_fourfaam6_request(
+            snapshot(raw_seed(), "0", "0"),
+            configuration,
+            Some(percentages.clone()),
+        ));
+        assert_eq!(sampled["ok"], true);
+        assert_eq!(
+            sampled["result"]["tier_index"],
+            manual["result"]["tier_index"]
+        );
+        assert_eq!(
+            sampled["result"]["tier_number"],
+            manual["result"]["tier_number"]
+        );
+        assert_eq!(
+            sampled["result"]["direct_percentage"],
+            manual["result"]["direct_percentage"]
+        );
+        assert_eq!(
+            sampled["result"]["saving_throw_percentage"],
+            manual["result"]["saving_throw_percentage"]
+        );
+        assert_eq!(
+            sampled["result"]["details"]["sampling"]["raw_values"],
+            json!(["3", "2", "2", "5"])
+        );
+        assert_eq!(sampled["result"]["snapshot"]["word_position"], "8");
+        assert!(!trace_has_number(&sampled["result"]["details"]));
+
+        let continuation = response(roll_request(
+            sampled["result"]["snapshot"].clone(),
+            "2",
+            "6",
+        ));
+        assert_eq!(continuation["result"]["values"], json!(["2", "6"]));
+        assert_eq!(continuation["result"]["snapshot"]["word_position"], "12");
+    }
+
+    #[test]
+    fn fourfaam6_rejects_invalid_faces_configuration_and_explicit_null_percentages() {
+        let invalid_faces = response(resolve_fourfaam6_request(
+            json!([3, 0, 2, 5]),
+            fourfaam6_configuration(),
+            None,
+        ));
+        assert_eq!(invalid_faces["ok"], false);
+        assert_eq!(invalid_faces["error"]["code"], "invalid_faces");
+
+        let mut invalid_configuration = fourfaam6_configuration();
+        invalid_configuration["target_difficulty"] = json!(14);
+        let invalid = response(resolve_fourfaam6_request(
+            json!([3, 2, 2, 5]),
+            invalid_configuration,
+            None,
+        ));
+        assert_eq!(invalid["ok"], false);
+        assert_eq!(invalid["error"]["code"], "invalid_configuration");
+
+        let null_percentages = response(resolve_fourfaam6_request(
+            json!([3, 2, 2, 5]),
+            fourfaam6_configuration(),
+            Some(Value::Null),
+        ));
+        assert_eq!(null_percentages["ok"], false);
+        assert_eq!(null_percentages["error"]["code"], "invalid_percentages");
     }
 
     #[test]
