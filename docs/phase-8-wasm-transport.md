@@ -21,21 +21,28 @@ The module exports its linear memory and these functions:
 | `fourfaam_wasm_response_len()` | Response byte length from the last successful transport call. |
 
 Both buffers have a fixed 65,536-byte capacity. The host obtains addresses and
-capacities from the current module instance, checks the ranges against its
-`memory.buffer`, bulk-copies bytes with typed arrays, calls `execute`, checks
-status and response length, then copies/decodes the response before the next
-call. `STATUS_READY = 0` means a response is available, including a structured
-request error; `STATUS_BUSY = 1` means the per-instance transport state could
-not be borrowed reentrantly and response length is zero. Oversize input is
-reported as a structured `request_too_large` error without reading past the
-input region. The host-neutral `js/index.mjs` loader validates ABI version,
-exports, imported functions (none are accepted), pointer ranges, nonoverlap,
-response size, UTF-8, JSON shape, and canonical result strings.
+capacities from the current module instance and checks the ranges against its
+`memory.buffer`. The input region is writable by the host: copy request bytes
+into it with a typed array before calling `execute`. The output region is
+read-only to the host: do not write to it; after `execute`, check status and
+response length, then copy/decode its bytes before the next call. The input
+address is exported from `Vec::as_mut_ptr` while Rust holds an exclusive
+`RefCell` borrow; that borrow ends before the pointer export returns. No Rust
+borrow is held while the host accesses linear memory or between exported calls,
+and the instance-owned buffer allocations are not resized. `STATUS_READY = 0`
+means a response is available, including a structured request error;
+`STATUS_BUSY = 1` means the per-instance transport state could not be borrowed
+reentrantly and response length is zero. Oversize input is reported as a
+structured `request_too_large` error without reading past the input region. The
+host-neutral `js/index.mjs` loader validates ABI version, exports, imported
+functions (none are accepted), pointer ranges, nonoverlap, response size,
+UTF-8, JSON shape, and canonical result strings.
 
 Buffers are owned and initialized by Rust for each instance. Hosts do not pass
 foreign allocations or call a Rust allocator, and the transport does not
-construct or dereference raw pointers. The returned offsets are only addresses
-for bulk access to that instance's exported linear memory. Do not retain offsets
+dereference raw pointers. The returned offsets are only addresses for bulk
+access to that instance's exported linear memory; the host may write only the
+input region and must treat the output region as read-only. Do not retain offsets
 or an instance's memory view across instances; refresh `memory.buffer` after
 calls because WebAssembly memory growth can replace the view. Each instance has
 independent buffers and no shared request state. Calls are synchronous; one
@@ -60,9 +67,12 @@ for the rounded `i128`. Exact arithmetic and tie behavior delegate to core
 `TextDecoder`, and `BigInt`, and has no Node globals or imports. Browsers and
 Node use this same loader and `.wasm` artifact; each host supplies bytes/module
 (e.g. a browser may fetch its own URL before calling the loader). The declaration
-file `js/index.d.ts` requires bigint rational fields and returns bigint, so a
-JavaScript `Number` cannot silently pass as a wide integer. Bigints are range
-checked before their canonical decimal strings enter the JSON transport. The
+file `js/index.d.mts` matches the directly imported `js/index.mjs` under
+TypeScript NodeNext resolution. It requires bigint rational fields and returns
+bigint, so a JavaScript `Number` cannot silently pass as a wide integer. The
+strict type smoke `js/type-smoke.mts` checks BigInt inputs and outputs and
+rejects Number substitutions without adding package dependencies. Bigints are
+range checked before their canonical decimal strings enter the JSON transport. The
 operation preserves the core generic default (Half Up, magnitude, no minimum)
 and accepts all modes, conventions, and the optional minimum policy.
 

@@ -292,10 +292,21 @@ fn with_buffers<R>(operation: impl FnOnce(&Buffers) -> R) -> Option<R> {
 
 /// Return the address of this instance's input buffer in its exported memory.
 /// The host may write at most [`fourfaam_wasm_input_capacity`] bytes there.
+/// The exclusive buffer borrow ends before this function returns; the address
+/// remains valid for this instance because the input allocation is not resized.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn fourfaam_wasm_input_ptr() -> u32 {
-    with_buffers(|buffers| buffers.input.as_ptr() as usize as u32).unwrap_or(0)
+    BUFFERS
+        .try_with(|buffers| {
+            buffers
+                .try_borrow_mut()
+                .ok()
+                .map(|mut buffers| buffers.input.as_mut_ptr() as usize as u32)
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(0)
 }
 
 /// Return the fixed request-buffer capacity in bytes.
@@ -306,6 +317,7 @@ pub extern "C" fn fourfaam_wasm_input_capacity() -> u32 {
 }
 
 /// Return the address of this instance's response buffer in its exported memory.
+/// The host must treat this region as read-only; Rust writes responses there.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn fourfaam_wasm_output_ptr() -> u32 {
