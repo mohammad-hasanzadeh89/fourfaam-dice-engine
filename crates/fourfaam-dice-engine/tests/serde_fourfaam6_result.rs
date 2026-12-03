@@ -142,6 +142,34 @@ fn sampled_snapshot_round_trips_raw_faces_trace_and_counters_deterministically()
 }
 
 #[test]
+fn sampled_snapshot_rejects_a_different_whole_valid_trace() {
+    let profile = standard_profile().unwrap();
+    let mut original_rng = ScriptedRng::new([u64::MAX; 4]);
+    let original_result = profile
+        .roll(FourFaam6Options::new(14), &mut original_rng)
+        .unwrap();
+    let original = FourFaam6ResultSnapshot::try_capture(&original_result).unwrap();
+    assert_eq!(original.sampled_raw_values(), Some(&[6, 6, 6, 6]));
+
+    let mut alternate_rng = ScriptedRng::new([1; 4]);
+    let alternate_result = profile
+        .roll(FourFaam6Options::new(14), &mut alternate_rng)
+        .unwrap();
+    let alternate = FourFaam6ResultSnapshot::try_capture(&alternate_result).unwrap();
+    assert_eq!(alternate.sampled_raw_values(), Some(&[1, 1, 1, 1]));
+    assert_ne!(
+        original.sampled_raw_values(),
+        alternate.sampled_raw_values()
+    );
+
+    let alternate_trace = alternate.sampled_trace().unwrap();
+    assert!(alternate_trace.validate_structure().is_ok());
+    let mut wire = serde_json::to_value(original).unwrap();
+    wire["sampling"]["trace"] = serde_json::to_value(alternate_trace).unwrap();
+    assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
+}
+
+#[test]
 fn natural_event_and_effective_critical_tier_remain_distinct() {
     let profile = standard_profile().unwrap();
     let sources = [1, 1];
@@ -202,7 +230,7 @@ fn malformed_versions_domains_and_required_nullable_fields_are_rejected() {
 #[test]
 fn contradictory_tier_flags_and_canonical_derived_facts_are_rejected() {
     let mut wire = valid_wire();
-    wire["tier_index"] = json!(6);
+    wire["tier_index"] = json!(5);
     assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
 
     let mut wire = valid_wire();
@@ -214,7 +242,7 @@ fn contradictory_tier_flags_and_canonical_derived_facts_are_rejected() {
     assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
 
     let mut wire = valid_wire();
-    wire["effective_critical_tier"] = json!(false);
+    wire["effective_critical_tier"] = json!(true);
     assert!(serde_json::from_value::<FourFaam6ResultSnapshot>(wire).is_err());
 
     let mut wire = valid_wire();
