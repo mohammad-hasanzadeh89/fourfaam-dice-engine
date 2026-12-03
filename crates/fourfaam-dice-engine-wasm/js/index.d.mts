@@ -78,6 +78,116 @@ export interface ExpressionRoll {
   readonly trace: FdnEvaluationTrace;
 }
 
+export type FourFaam6FaceRole = 'gold' | 'white' | 'black' | 'red';
+export type FourFaam6Tier =
+  | 'critical_failure'
+  | 'negative_failure'
+  | 'neutral_failure'
+  | 'positive_failure'
+  | 'negative_success'
+  | 'neutral_success'
+  | 'positive_success'
+  | 'critical_success';
+export type FourFaam6AdvantageState =
+  | 'double_disadvantage'
+  | 'disadvantage'
+  | 'normal'
+  | 'advantage'
+  | 'double_advantage';
+export type FourFaam6NaturalCriticalEvent = 'none' | 'failure' | 'success';
+
+/** Exact standard-profile options; all signed wide input values are bigint. */
+export interface FourFaam6Configuration {
+  readonly target_difficulty: bigint;
+  readonly modifiers: readonly bigint[];
+  readonly advantage_sources: readonly bigint[];
+  readonly independent_shifts: readonly bigint[];
+  readonly natural_criticals_enabled: boolean;
+  readonly combined_shift_limit:
+    | null
+    | { readonly kind: 'symmetric'; readonly maximum: bigint }
+    | { readonly kind: 'asymmetric'; readonly lower: bigint; readonly upper: bigint };
+}
+
+/** Independently indexed direct and saving-throw tables, each with eight tiers. */
+export interface FourFaam6OutcomePercentages {
+  readonly direct: readonly bigint[];
+  readonly saving_throw: readonly bigint[];
+}
+
+/** Exact diagnostic snapshot schema; all integer fields are decimal strings. */
+export interface FourFaam6Details {
+  readonly schema_version: string;
+  readonly fdn_version: string;
+  readonly faces: {
+    readonly gold: string;
+    readonly white: string;
+    readonly black: string;
+    readonly red: string;
+  };
+  readonly configuration: {
+    readonly target_difficulty: string;
+    readonly modifiers: readonly string[];
+    readonly advantage_sources: readonly string[];
+    readonly independent_shifts: readonly string[];
+    readonly natural_criticals_enabled: boolean;
+    readonly combined_shift_limit:
+      | null
+      | { readonly kind: 'symmetric'; readonly maximum: string }
+      | { readonly kind: 'asymmetric'; readonly lower: string; readonly upper: string };
+  };
+  readonly profile_identity: {
+    readonly namespace: string;
+    readonly identifier: string;
+    readonly version: string;
+  };
+  readonly raw_total: string;
+  readonly net_modifier: string;
+  readonly raw_advantage: string;
+  readonly advantage_state: FourFaam6AdvantageState;
+  readonly advantage_modifier: string;
+  readonly advantage_shift: string;
+  readonly total_modifier: string;
+  readonly modified_total: string;
+  readonly matching_face: string | null;
+  readonly natural_critical_event: FourFaam6NaturalCriticalEvent;
+  readonly orientation: FourFaam6FaceRole | null;
+  readonly initial_tier: FourFaam6Tier;
+  readonly independent_shift: string;
+  readonly combined_shift: string;
+  readonly limited_shift: string;
+  readonly applied_shift: string;
+  readonly final_roller_tier: FourFaam6Tier;
+  readonly tier_index: string;
+  readonly effective_critical_tier: boolean;
+  readonly final_success: boolean;
+  readonly compatibility_effect_tier: FourFaam6Tier;
+  readonly compatibility_effect_index: string;
+  readonly sampling: null | {
+    readonly raw_values: readonly [string, string, string, string];
+    readonly trace: FdnEvaluationTrace;
+    readonly budget_usage: {
+      readonly work_units: string;
+      readonly logical_draws: string;
+      readonly raw_rng_calls: string;
+    };
+    readonly trace_usage: { readonly entries: string };
+  };
+}
+
+export interface FourFaam6Resolution {
+  readonly tierNumber: number;
+  readonly tierIndex: number;
+  readonly directPercentage: bigint;
+  readonly savingThrowPercentage: bigint;
+  readonly details: FourFaam6Details;
+}
+
+/** Sampled 4Faam6 resolution with the exact next RNG state. */
+export interface FourFaam6Roll extends FourFaam6Resolution {
+  readonly snapshot: RngSnapshot;
+}
+
 export interface BudgetUsage {
   readonly work_units: bigint;
   readonly logical_draws: bigint;
@@ -123,6 +233,18 @@ export interface FourFaamDiceEngine {
    * sources above 4096 UTF-8 bytes with no parse span; errors return no next snapshot.
    */
   rollExpression(snapshot: SnapshotInput, source: string): ExpressionRoll;
+  /** Resolve ordered [Gold, White, Black, Red] faces without sampling. */
+  resolveFourFaam6(
+    faces: readonly [number, number, number, number],
+    configuration: FourFaam6Configuration,
+    percentages?: FourFaam6OutcomePercentages,
+  ): FourFaam6Resolution;
+  /** Roll the standard four-d6 pool from explicit snapshot state. */
+  rollFourFaam6(
+    snapshot: SnapshotInput,
+    configuration: FourFaam6Configuration,
+    percentages?: FourFaam6OutcomePercentages,
+  ): FourFaam6Roll;
 }
 
 /**

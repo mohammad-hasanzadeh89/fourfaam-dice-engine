@@ -869,6 +869,32 @@ export async function createFourFaamDiceEngine(source) {
       });
       return expressionRollResponse(result);
     },
+    /** Resolve explicit ordered [Gold, White, Black, Red] faces without sampling. */
+    resolveFourFaam6(faces, configuration, percentages) {
+      const wireRequest = {
+        abi_version: ABI_VERSION,
+        op: 'resolve_fourfaam6',
+        faces: fourfaam6FacesToWire(faces),
+        configuration: fourfaam6ConfigurationToWire(configuration),
+      };
+      if (percentages !== undefined) {
+        wireRequest.percentages = fourfaam6PercentagesToWire(percentages);
+      }
+      return fourfaam6Response(request(wireRequest), false);
+    },
+    /** Sample the standard 4d6 pool from explicit RNG state and return continuation state. */
+    rollFourFaam6(snapshot, configuration, percentages) {
+      const wireRequest = {
+        abi_version: ABI_VERSION,
+        op: 'roll_fourfaam6',
+        snapshot: snapshotInputToWire(snapshot),
+        configuration: fourfaam6ConfigurationToWire(configuration),
+      };
+      if (percentages !== undefined) {
+        wireRequest.percentages = fourfaam6PercentagesToWire(percentages);
+      }
+      return fourfaam6Response(request(wireRequest), true);
+    },
   });
 }
 

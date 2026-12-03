@@ -3,6 +3,11 @@ import {
   toPortableSnapshot,
   type ExactRational,
   type ExpressionRoll,
+  type FourFaam6Configuration,
+  type FourFaam6Details,
+  type FourFaam6OutcomePercentages,
+  type FourFaam6Resolution,
+  type FourFaam6Roll,
   type FdnEvaluationTrace,
   type FdnTraceJsonValue,
   type NumericDiceRoll,
@@ -49,6 +54,52 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const flatTraceEntries: readonly FdnTraceJsonValue[] = trace.entries;
   const parseStartByte: number = expectedSpan.start_byte;
   const parseEndByte: number = expectedSpan.end_byte;
+
+  const fourfaam6Faces: readonly [number, number, number, number] = [3, 2, 2, 5];
+  const fourfaam6Configuration: FourFaam6Configuration = {
+    target_difficulty: 14n,
+    modifiers: [],
+    advantage_sources: [],
+    independent_shifts: [],
+    natural_criticals_enabled: true,
+    combined_shift_limit: null,
+  };
+  const fourfaam6Percentages: FourFaam6OutcomePercentages = {
+    direct: [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n],
+    saving_throw: [8n, 7n, 6n, 5n, 4n, 3n, 2n, 1n],
+  };
+  const manualFourFaam6: FourFaam6Resolution = engine.resolveFourFaam6(
+    fourfaam6Faces,
+    fourfaam6Configuration,
+    fourfaam6Percentages,
+  );
+  const sampledFourFaam6: FourFaam6Roll = engine.rollFourFaam6(
+    imported,
+    fourfaam6Configuration,
+  );
+  const fourfaam6DirectPercentage: bigint = manualFourFaam6.directPercentage;
+  const fourfaam6Tier: number = sampledFourFaam6.tierNumber;
+  const fourfaam6Detail: FourFaam6Details = sampledFourFaam6.details;
+  const fourfaam6RawFace: string = fourfaam6Detail.faces.gold;
+  const fourfaam6TierIndex: string = fourfaam6Detail.tier_index;
+  const fourfaam6Sample: string | undefined = fourfaam6Detail.sampling?.raw_values[0];
+  void [
+    fourfaam6DirectPercentage,
+    fourfaam6Tier,
+    fourfaam6RawFace,
+    fourfaam6TierIndex,
+    fourfaam6Sample,
+  ];
+  // @ts-expect-error Manual resolution has no next snapshot.
+  const manualFourFaam6Snapshot: RngSnapshot = manualFourFaam6.snapshot;
+  // @ts-expect-error Optional percentages reject explicit null.
+  engine.resolveFourFaam6(fourfaam6Faces, fourfaam6Configuration, null);
+  // @ts-expect-error FourFaam6 wide input options use bigint, not Number.
+  engine.resolveFourFaam6(fourfaam6Faces, { ...fourfaam6Configuration, target_difficulty: 14 });
+  // @ts-expect-error Outcome percentage table values use bigint, not Number.
+  engine.resolveFourFaam6(fourfaam6Faces, fourfaam6Configuration, { direct: [1], saving_throw: [] });
+  void manualFourFaam6Snapshot;
+
   void [
     rounded,
     total,
