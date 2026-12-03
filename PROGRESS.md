@@ -297,6 +297,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent reviewer `2336f90f-434b-481` (actual OpenAI `gpt-6-luna`, Max confirmed) closed G1 on `bcdf05a` with no actionable issue, scoped diff clean. Confirmed direct strict native AST decode, bounded text/overflow behavior, default static validation, shared explicit-state evaluator and borrowing. Runtime gates remain coordinator evidence. P08-G1 closes as a prerequisite; public bindings and browser parity remain open.
 
+- From committed `b76992e`, dispatched P08-G2 public AST JS/TS and Node fixtures (`6a68e793-4493-409`) and disjoint P08-G3 Rust-only description/vocabulary contracts (`3f530491-f532-4bc`); both detached worktrees verified. G2 uses reviewed parse/validate/roll and opaque native text, without depending on metadata. G3 uses canonical native metadata and the G1 decoder, without editing host files. Browser/docs and metadata host work wait for their reviewed contracts.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
