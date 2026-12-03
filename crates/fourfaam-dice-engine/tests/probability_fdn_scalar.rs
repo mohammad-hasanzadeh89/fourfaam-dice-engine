@@ -12,7 +12,7 @@ use fourfaam_dice_engine::fdn::{
 };
 use fourfaam_dice_engine::probability::{
     BigInt, ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError, ProbabilityLimits,
-    ProbabilityResource, finite_expression,
+    ProbabilityProgress, ProbabilityResource, finite_expression,
 };
 
 fn q(numerator: impl Into<BigInt>, denominator: impl Into<BigInt>) -> ExactProbability {
@@ -278,6 +278,105 @@ fn scalar_failures_propagate_without_renormalizing_and_all_failure_is_valid() {
         Some(&q(1, 4))
     );
     assert_eq!(propagated.failure_mass(), &q(1, 2));
+}
+
+#[test]
+fn empty_scalar_support_short_circuits_large_sibling_in_either_operand_order() {
+    let failing_faces = PoolFaces::Custom(vec![i128::MAX]);
+    for failure_is_left in [true, false] {
+        let expression = if failure_is_left {
+            binary_pools(
+                2,
+                failing_faces.clone(),
+                BinaryOperator::Add,
+                1,
+                PoolFaces::Standard { sides: 20_000 },
+            )
+        } else {
+            binary_pools(
+                1,
+                PoolFaces::Standard { sides: 20_000 },
+                BinaryOperator::Add,
+                2,
+                failing_faces.clone(),
+            )
+        };
+        let expected = analyze(&expression);
+        assert_eq!(expected.rows().count(), 0);
+        assert_eq!(expected.failure_mass(), &q(1, 1));
+
+        // The cap is exactly the successful eager-child and failure-only
+        // builder work observed above. A large but mathematically irrelevant
+        // sibling must not consume extra scalar-composition operations.
+        let limits = ProbabilityLimits {
+            max_elementary_operations: Some(expected.usage().elementary_operations),
+            ..ProbabilityLimits::default()
+        };
+        let capped = finite_expression(
+            &expression,
+            ExpressionLimits::default(),
+            RoundingConfig::default(),
+            limits,
+            ProbabilityControl::new(),
+        );
+        assert_eq!(capped, Ok(expected));
+    }
+}
+
+#[test]
+fn nonempty_scalar_preflight_precharges_and_checkpoints_before_row_inspection() {
+    let expression = binary_pools(
+        1,
+        PoolFaces::Standard { sides: 2 },
+        BinaryOperator::Add,
+        1,
+        PoolFaces::Standard { sides: 2 },
+    );
+    let single_pool_operations = analyze(&pool_expression(1, PoolFaces::Standard { sides: 2 }))
+        .usage()
+        .elementary_operations;
+    let before_preflight = single_pool_operations * 2 + 1; // both leaves and root visit
+    let combination_count = 4_u64;
+    let scan_rows = 4_u64;
+    let preflight_operations = before_preflight + combination_count * 2 + scan_rows;
+
+    let limits = ProbabilityLimits {
+        max_elementary_operations: Some(preflight_operations - 1),
+        ..ProbabilityLimits::default()
+    };
+    assert!(matches!(
+        finite_expression(
+            &expression,
+            ExpressionLimits::default(),
+            RoundingConfig::default(),
+            limits,
+            ProbabilityControl::new(),
+        ),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::ElementaryOperations,
+            attempted,
+            ..
+        }) if attempted == preflight_operations
+    ));
+
+    let mut observed_operations = None;
+    let mut callback = |progress: ProbabilityProgress| {
+        if progress.usage.elementary_operations >= preflight_operations {
+            observed_operations = Some(progress.usage.elementary_operations);
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let cancelled = finite_expression(
+        &expression,
+        ExpressionLimits::default(),
+        RoundingConfig::default(),
+        ProbabilityLimits::default(),
+        ProbabilityControl::new().with_progress(&mut callback),
+    );
+    assert_eq!(cancelled, Err(ProbabilityError::Cancelled));
+    assert_eq!(observed_operations, Some(preflight_operations));
 }
 
 #[test]
