@@ -322,6 +322,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G4 reviewer `498496d0-0a11-46c` (actual OpenAI `gpt-6-luna`, Max confirmed) passed scoped diff and filed source-derived P2, without running it, claiming `serde_json::Value` cannot describe full-range signed AST payloads. Coordinator ran the exact public-path repro against actual locked offline WASM/Node: parse and validate `170141183460469231731687303715884105727`, then describe successfully returns that exact `nodes[0].data.integer.value` decimal string. Native AST uses `decimal_i128` for these payloads, not JSON `Number`; consistent with independent G3 runtime probes. No source fix or repair attempt consumed; independent fact-check `64a94504-2392-48d` verified detached on `87ba4c9` before closure.
 
+- H2 `20a5a94` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `96298ca1f2b37538a651fbd9038a160ae2bea03d`; only four assigned JS/TS files. Coordinator passed locked offline bare release, syntax and actual Node (all nine operations, exact scale/percent, wide/tiny values, representative arithmetic/shape failures), strict NodeNext TS 5.9.3 and scoped diff (`/tmp/fourfaam-p08h2.d2Bw8t`). H2 independent reviewer `3aceb5cb-dff0-4ec` verified detached on integrated candidate. H2 browser/docs waits until G4 releases `browser-smoke.html`.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
