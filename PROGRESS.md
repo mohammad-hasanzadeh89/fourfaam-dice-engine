@@ -314,6 +314,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent reviewer `35a33077-36a8-475` (actual OpenAI `gpt-6-luna`, Max confirmed) closed G3 on `259fa83`: 24 wrapper tests, fmt/scoped diff, bare release WASM, and independent Node/WASM boundary probes passed. Verified i128 min/max, u64 max, payload distinctions and ordered details; a valid 27,689-byte AST whose description exceeded response capacity yielded structured `resource_limit_exceeded`. No native Serde changes. G4 worker `a6d4f040-257c-422` dispatched on verified detached `2223365` for public metadata JS/TS and Node fixtures only. G4 does not overlap H1 Rust. Actual browser and documentation follow host integration.
 
+- H1 `915acf2` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `30fc6d0b3cfb2aa75e0afc71fb9bdce4cb1428aa`, two assigned wrapper Rust files only. Strict `calculate_exact` delegates checked rational arithmetic/scaling to core, returning reduced unrounded decimal parts; existing rounding untouched. Coordinator passed locked offline workspace tests (27 wrapper), fmt/scoped diff, strict Clippy, release bare WASM and existing Node regression suite (`/tmp/fourfaam-p08h1.LJBY3s`). Existing public Node smoke does not yet call `calculate_exact`. Independent reviewer `98e53348-7334-4a3` verified detached on `30fc6d0`; G4 JS remains separate. Math host implementation follows review and nonoverlapping JS ownership.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
