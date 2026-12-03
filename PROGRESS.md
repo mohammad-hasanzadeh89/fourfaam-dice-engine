@@ -261,6 +261,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Final independent P08-D reviewer `24c706e3-30ee-4dc` (actual OpenAI `gpt-6-luna`, Max confirmed) found no actionable issue on `f512642`. Confirmed canonical standard profile delegation, strict bounded Phase 7 inputs, same final-tier index for both custom tables, explicit state and lossless diagnostic adaptation, plus semantic browser comparison. Scoped diff check passed; execution gates remain the coordinator's integrated runs. D018 closes P08-D only; Phase 8 remains open.
 
+- Dispatched isolated P08-E `b19a3c4b-2cc2-45d` from `1e215cf`, pinned Luna 6 Max with detached checkout verified. Scope: explicit opt-in host Web Crypto, recordable 32-byte seed plus snapshot, checked stream and structured errors, browser and Node replay fixtures. JS/TS/docs only; no WASM ABI/imports, Rust dependency/core change, implicit entropy, insecure fallback, generic profile/notation work, or publication.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
