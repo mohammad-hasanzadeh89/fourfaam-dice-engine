@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Phase 8 browser WASM smoke</title>
+<main id="result" data-result="pending">Running…</main>
+<script type="module">
+  import { createFourFaamDiceEngine } from './index.mjs';
+
+  const result = document.querySelector('#result');
+  const report = async (value) => {
+    result.dataset.result = value.ok ? 'pass' : 'fail';
+    result.textContent = JSON.stringify(value);
+    await fetch('/report', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(value),
+    });
+  };
+
+  try {
+    const response = await fetch('/artifact.wasm');
+    if (!response.ok) throw new Error(`WASM fetch failed: ${response.status}`);
+    const engine = await createFourFaamDiceEngine(new Uint8Array(await response.arrayBuffer()));
+    const exact = engine.roundExact({ numerator: 9007199254740993n, denominator: 1n });
+    const tie = engine.roundExact(
+      { numerator: -5n, denominator: 2n },
+      { mode: 'half_down', convention: 'directional' },
+    );
+    if (exact !== 9007199254740993n || tie !== -3n) {
+      throw new Error(`unexpected exact results: ${exact}, ${tie}`);
+    }
+    await report({ ok: true, abiVersion: engine.abiVersion, exact: exact.toString(), tie: tie.toString() });
+  } catch (error) {
+    await report({ ok: false, error: String(error?.stack ?? error) });
+  }
+</script>
