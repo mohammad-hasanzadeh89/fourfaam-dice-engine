@@ -93,6 +93,69 @@ export interface ExpressionRoll {
   readonly trace: FdnEvaluationTrace;
 }
 
+/** Ordered typed input values accepted by generic FDN profiles. */
+export type ProfileInput =
+  | { readonly integer: bigint }
+  | { readonly integer_list: readonly bigint[] }
+  | { readonly boolean: boolean }
+  | { readonly optional_integer: bigint | null }
+  | {
+      readonly optional_integer_range:
+        | null
+        | { readonly lower: bigint; readonly upper: bigint };
+    };
+
+/** One externally tagged typed profile value with exact wide integers as bigint. */
+export type ProfileEvaluationValue =
+  | { readonly integer: bigint }
+  | { readonly integer_list: readonly bigint[] }
+  | { readonly boolean: boolean }
+  | { readonly optional_integer: bigint | null }
+  | {
+      readonly optional_integer_range:
+        | null
+        | { readonly lower: bigint; readonly upper: bigint };
+    };
+
+/** Caller-owned identity; the u32 version is exactly represented as a Number. */
+export interface ProfileIdentity {
+  readonly namespace: string;
+  readonly identifier: string;
+  readonly version: number;
+}
+
+/** Typed Phase 7 evaluation snapshot, retaining null unevaluated derived slots. */
+export interface ProfileEvaluationSnapshot {
+  /** Engine result schema version; v1 is exposed as the literal number 1. */
+  readonly schema_version: 1;
+  readonly profile_identity: ProfileIdentity;
+  readonly derived_values: readonly (ProfileEvaluationValue | null)[];
+  readonly outputs: readonly ProfileEvaluationValue[];
+  readonly work_units: bigint;
+}
+
+/** Typed sample snapshot with ordered raw values and complete decimal-string FDN traces. */
+export interface ProfileSamplingSnapshot {
+  /** Engine result schema version; v1 is exposed as the literal number 1. */
+  readonly schema_version: 1;
+  readonly profile_identity: ProfileIdentity;
+  readonly raw_values: readonly (readonly bigint[])[];
+  readonly traces: readonly FdnEvaluationTrace[];
+  readonly budget_usage: BudgetUsage;
+  readonly trace_usage: { readonly entries: bigint };
+}
+
+/** Public manual profile result wrapper matching the native `{ evaluation }` shape. */
+export interface ProfileEvaluationResult {
+  readonly evaluation: ProfileEvaluationSnapshot;
+}
+
+/** Public sampled profile result wrapper matching the native wire member names. */
+export interface ProfileRollResult extends ProfileEvaluationResult {
+  readonly sampling: ProfileSamplingSnapshot;
+  readonly snapshot: RngSnapshot;
+}
+
 export type FourFaam6FaceRole = 'gold' | 'white' | 'black' | 'red';
 export type FourFaam6Tier =
   | 'critical_failure'
@@ -254,6 +317,24 @@ export interface FourFaamDiceEngine {
    * sources above 4096 UTF-8 bytes with no parse span; errors return no next snapshot.
    */
   rollExpression(snapshot: SnapshotInput, source: string): ExpressionRoll;
+  /**
+   * Evaluate a native Phase 7 profile definition supplied as unchanged JSON text.
+   * Host preflight limits this primitive string to 32 KiB of UTF-8 before the
+   * normal 64 KiB WASM request envelope is encoded. Accepts at most 64 ordered
+   * inputs, 32 ordered bindings and 256 aggregate input-list/binding values.
+   * Signed i128 values must be bigint. `bindings` follows sample declaration order.
+   */
+  evaluateProfile(
+    profileJson: string,
+    inputs: readonly ProfileInput[],
+    bindings: readonly (readonly bigint[])[],
+  ): ProfileEvaluationResult;
+  /** Sample a native profile from explicit state; failures return no next snapshot. */
+  rollProfile(
+    snapshot: SnapshotInput,
+    profileJson: string,
+    inputs: readonly ProfileInput[],
+  ): ProfileRollResult;
   /** Resolve ordered [Gold, White, Black, Red] faces without sampling. */
   resolveFourFaam6(
     faces: readonly [number, number, number, number],

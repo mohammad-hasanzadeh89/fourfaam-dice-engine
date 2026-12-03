@@ -15,6 +15,12 @@ import {
   type FdnTraceJsonValue,
   type NumericDiceRoll,
   type PortableRngSnapshot,
+  type ProfileEvaluationResult,
+  type ProfileEvaluationSnapshot,
+  type ProfileEvaluationValue,
+  type ProfileInput,
+  type ProfileRollResult,
+  type ProfileSamplingSnapshot,
   type RngSnapshot,
   type RoundingConfig,
   type SourceSpan,
@@ -63,6 +69,54 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const flatTraceEntries: readonly FdnTraceJsonValue[] = trace.entries;
   const parseStartByte: number = expectedSpan.start_byte;
   const parseEndByte: number = expectedSpan.end_byte;
+
+  const profileJson = '{"profile_ir_version":1}';
+  const profileInputs: readonly ProfileInput[] = [
+    { integer: -(1n << 127n) },
+    { integer_list: [1n, -2n] },
+    { boolean: true },
+    { optional_integer: null },
+    { optional_integer_range: null },
+    { optional_integer_range: { lower: -2n, upper: 4n } },
+  ];
+  const orderedBindings: readonly (readonly bigint[])[] = [[3n, 2n], [2n]];
+  const profileEvaluation: ProfileEvaluationResult = engine.evaluateProfile(
+    profileJson,
+    profileInputs,
+    orderedBindings,
+  );
+  const evaluationSnapshot: ProfileEvaluationSnapshot = profileEvaluation.evaluation;
+  const evaluationSchema: 1 = evaluationSnapshot.schema_version;
+  const profileIdentityVersion: number = evaluationSnapshot.profile_identity.version;
+  const profileWork: bigint = evaluationSnapshot.work_units;
+  const unevaluatedDerived: ProfileEvaluationValue | null = evaluationSnapshot.derived_values[0];
+  const profileRoll: ProfileRollResult = engine.rollProfile(imported, profileJson, profileInputs);
+  const profileSampling: ProfileSamplingSnapshot = profileRoll.sampling;
+  const profileRawValue: bigint | undefined = profileSampling.raw_values[0]?.[0];
+  const profileTrace: FdnEvaluationTrace | undefined = profileSampling.traces[0];
+  const profileRawCalls: bigint = profileSampling.budget_usage.raw_rng_calls;
+  const profileTraceEntries: bigint = profileSampling.trace_usage.entries;
+  const profileNextSnapshot: RngSnapshot = profileRoll.snapshot;
+  void [
+    evaluationSchema,
+    profileIdentityVersion,
+    profileWork,
+    unevaluatedDerived,
+    profileRawValue,
+    profileTrace,
+    profileRawCalls,
+    profileTraceEntries,
+    profileNextSnapshot,
+  ];
+  // @ts-expect-error Profile i128 values must remain bigint.
+  engine.evaluateProfile(profileJson, [{ integer: 1 }], []);
+  // @ts-expect-error Integer lists accept readonly bigint arrays only.
+  engine.evaluateProfile(profileJson, [{ integer_list: [1] }], []);
+  // @ts-expect-error A sampled profile result always contains its sampling snapshot.
+  const profileWithoutSampling: ProfileSamplingSnapshot = profileEvaluation.sampling;
+  // @ts-expect-error Result schema version is the exact supported literal 1.
+  const wrongProfileSchema: 2 = evaluationSnapshot.schema_version;
+  void [profileWithoutSampling, wrongProfileSchema];
 
   const fourfaam6Faces: readonly [number, number, number, number] = [3, 2, 2, 5];
   const fourfaam6Configuration: FourFaam6Configuration = {

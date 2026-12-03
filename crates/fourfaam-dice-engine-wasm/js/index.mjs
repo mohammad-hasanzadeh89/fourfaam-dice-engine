@@ -4,6 +4,10 @@ const MAX_LOGICAL_DRAWS = 1_024n;
 const MAX_FDN_SOURCE_BYTES = 4_096;
 const MAX_FDN_LOGICAL_DRAWS = 256n;
 const MAX_FDN_TRACE_ENTRIES = 4_096n;
+const MAX_PROFILE_JSON_BYTES = 32 * 1024;
+const MAX_PROFILE_INPUTS = 64;
+const MAX_PROFILE_BINDINGS = 32;
+const MAX_PROFILE_VALUES = 256;
 const MAX_FOURFAAM6_SOURCE_VALUES = 256;
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
@@ -87,6 +91,26 @@ function preflightFdnSource(source, encoder) {
   }
 }
 
+function preflightProfileJson(profileJson, encoder) {
+  if (typeof profileJson !== 'string') throw new TypeError('profileJson must be a string');
+  // UTF-8 output cannot be shorter than the UTF-16 code-unit count. This guard
+  // bounds the following encodeInto allocation even for adversarial strings.
+  if (profileJson.length > MAX_PROFILE_JSON_BYTES) {
+    throw new FourFaamWasmError(
+      'resource_limit_exceeded',
+      `profileJson exceeds the ${MAX_PROFILE_JSON_BYTES}-byte limit`,
+    );
+  }
+  const bounded = new Uint8Array(MAX_PROFILE_JSON_BYTES + 1);
+  const { read, written } = encoder.encodeInto(profileJson, bounded);
+  if (read !== profileJson.length || written > MAX_PROFILE_JSON_BYTES) {
+    throw new FourFaamWasmError(
+      'resource_limit_exceeded',
+      `profileJson exceeds the ${MAX_PROFILE_JSON_BYTES}-byte UTF-8 limit`,
+    );
+  }
+}
+
 function assertExactKeys(value, expected, label) {
   rejectUnknownKeys(value, expected, label);
   for (const key of expected) {
@@ -94,6 +118,128 @@ function assertExactKeys(value, expected, label) {
       throw new Error(`${label} is missing field ${key}`);
     }
   }
+}
+
+function assertExactOwnKeys(value, expected, label) {
+  const keys = Reflect.ownKeys(value);
+  if (
+    keys.length !== expected.length ||
+    keys.some((key) => typeof key !== 'string' || !expected.includes(key))
+  ) {
+    throw new TypeError(`${label} must contain exactly the fields ${expected.join(', ')}`);
+  }
+  for (const key of expected) {
+    if (!Object.hasOwn(value, key)) throw new TypeError(`${label} is missing field ${key}`);
+  }
+}
+
+function requireDenseArray(value, label) {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index)) throw new TypeError(`${label} must not contain sparse entries`);
+  }
+  return value;
+}
+
+function profileResourceLimit(message) {
+  throw new FourFaamWasmError('resource_limit_exceeded', message);
+}
+
+const PROFILE_INPUT_KINDS = new Set([
+  'integer',
+  'integer_list',
+  'boolean',
+  'optional_integer',
+  'optional_integer_range',
+]);
+
+function profileInputsToWire(value) {
+  if (!Array.isArray(value)) throw new TypeError('inputs must be an array');
+  const inputs = value;
+  if (inputs.length > MAX_PROFILE_INPUTS) {
+    profileResourceLimit(`inputs exceed the ${MAX_PROFILE_INPUTS}-value profile limit`);
+  }
+  requireDenseArray(inputs, 'inputs');
+  const planned = [];
+  let listValues = 0;
+  for (let index = 0; index < inputs.length; index += 1) {
+    const input = requireObject(inputs[index], `inputs[${index}]`);
+    const keys = Reflect.ownKeys(input);
+    if (keys.length !== 1 || typeof keys[0] !== 'string' || !PROFILE_INPUT_KINDS.has(keys[0])) {
+      throw new TypeError(`inputs[${index}] must be a one-key known profile input value`);
+    }
+    const kind = keys[0];
+    assertExactOwnKeys(input, [kind], `inputs[${index}]`);
+    const payload = input[kind];
+    if (kind === 'integer_list') {
+      if (!Array.isArray(payload)) throw new TypeError(`inputs[${index}].integer_list must be an array`);
+      listValues += payload.length;
+      if (listValues > MAX_PROFILE_VALUES) {
+        profileResourceLimit(`aggregate profile input-list values exceed the ${MAX_PROFILE_VALUES}-value limit`);
+      }
+    }
+    planned.push({ kind, payload, index });
+  }
+
+  for (const { kind, payload, index } of planned) {
+    if (kind === 'integer_list') requireDenseArray(payload, `inputs[${index}].integer_list`);
+  }
+  return planned.map(({ kind, payload, index }) => {
+    const label = `inputs[${index}].${kind}`;
+    switch (kind) {
+      case 'integer':
+        return { integer: requireBigInt(payload, label, I128_MIN, I128_MAX) };
+      case 'integer_list':
+        return {
+          integer_list: payload.map((entry, itemIndex) =>
+            requireBigInt(entry, `${label}[${itemIndex}]`, I128_MIN, I128_MAX)),
+        };
+      case 'boolean':
+        if (typeof payload !== 'boolean') throw new TypeError(`${label} must be a boolean`);
+        return { boolean: payload };
+      case 'optional_integer':
+        return {
+          optional_integer: payload === null
+            ? null
+            : requireBigInt(payload, label, I128_MIN, I128_MAX),
+        };
+      case 'optional_integer_range':
+        if (payload === null) return { optional_integer_range: null };
+        {
+          const range = requireObject(payload, label);
+          assertExactOwnKeys(range, ['lower', 'upper'], label);
+          return {
+            optional_integer_range: {
+              lower: requireBigInt(range.lower, `${label}.lower`, I128_MIN, I128_MAX),
+              upper: requireBigInt(range.upper, `${label}.upper`, I128_MIN, I128_MAX),
+            },
+          };
+        }
+      default:
+        throw new TypeError(`inputs[${index}] has an unknown profile input kind`);
+    }
+  });
+}
+
+function profileBindingsToWire(value) {
+  if (!Array.isArray(value)) throw new TypeError('bindings must be an array');
+  const bindings = value;
+  if (bindings.length > MAX_PROFILE_BINDINGS) {
+    profileResourceLimit(`bindings exceed the ${MAX_PROFILE_BINDINGS}-pool profile limit`);
+  }
+  requireDenseArray(bindings, 'bindings');
+  let totalValues = 0;
+  for (let index = 0; index < bindings.length; index += 1) {
+    const values = bindings[index];
+    if (!Array.isArray(values)) throw new TypeError(`bindings[${index}] must be an array`);
+    totalValues += values.length;
+    if (totalValues > MAX_PROFILE_VALUES) {
+      profileResourceLimit(`aggregate profile binding values exceed the ${MAX_PROFILE_VALUES}-value limit`);
+    }
+  }
+  bindings.forEach((values, index) => requireDenseArray(values, `bindings[${index}]`));
+  return bindings.map((values, index) => values.map((entry, valueIndex) =>
+    requireBigInt(entry, `bindings[${index}][${valueIndex}]`, I128_MIN, I128_MAX)));
 }
 
 function requireBigInt(value, label, min, max) {
@@ -742,6 +888,156 @@ function expressionRollResponse(result) {
   });
 }
 
+const PROFILE_VALUE_KINDS = new Set([
+  'integer',
+  'integer_list',
+  'boolean',
+  'optional_integer',
+  'optional_integer_range',
+]);
+
+function profileResultSchemaVersion(value, label) {
+  const version = parseCanonicalUnsigned(value, label, 0xffffn);
+  if (version !== 1n) throw new Error(`${label} is unsupported`);
+  return 1;
+}
+
+function profileIdentityFromWire(value) {
+  const identity = requireObject(value, 'WASM profile identity');
+  assertExactKeys(identity, ['namespace', 'identifier', 'version'], 'WASM profile identity');
+  const version = parseCanonicalUnsigned(identity.version, 'profile_identity.version', 0xffff_ffffn);
+  if (typeof identity.namespace !== 'string' || typeof identity.identifier !== 'string' || version === 0n) {
+    throw new Error('WASM returned an invalid profile identity');
+  }
+  // The documented u32 caller version is exactly representable as a JS Number.
+  return Object.freeze({
+    namespace: identity.namespace,
+    identifier: identity.identifier,
+    version: Number(version),
+  });
+}
+
+function profileValueFromWire(value, label) {
+  const tagged = requireObject(value, label);
+  const keys = Object.keys(tagged);
+  if (keys.length !== 1 || !PROFILE_VALUE_KINDS.has(keys[0])) {
+    throw new Error(`${label} is not a one-key known profile value`);
+  }
+  const kind = keys[0];
+  assertExactKeys(tagged, [kind], label);
+  const payload = tagged[kind];
+  switch (kind) {
+    case 'integer':
+      return Object.freeze({ integer: parseCanonicalSigned(payload, `${label}.integer`, I128_MIN, I128_MAX) });
+    case 'integer_list': {
+      const entries = requireDenseArray(payload, `${label}.integer_list`);
+      return Object.freeze({
+        integer_list: Object.freeze(entries.map((entry, index) =>
+          parseCanonicalSigned(entry, `${label}.integer_list[${index}]`, I128_MIN, I128_MAX))),
+      });
+    }
+    case 'boolean':
+      if (typeof payload !== 'boolean') throw new Error(`${label}.boolean is not a boolean`);
+      return Object.freeze({ boolean: payload });
+    case 'optional_integer':
+      return Object.freeze({
+        optional_integer: payload === null
+          ? null
+          : parseCanonicalSigned(payload, `${label}.optional_integer`, I128_MIN, I128_MAX),
+      });
+    case 'optional_integer_range':
+      if (payload === null) return Object.freeze({ optional_integer_range: null });
+      {
+        const range = requireObject(payload, `${label}.optional_integer_range`);
+        assertExactKeys(range, ['lower', 'upper'], `${label}.optional_integer_range`);
+        return Object.freeze({
+          optional_integer_range: Object.freeze({
+            lower: parseCanonicalSigned(range.lower, `${label}.optional_integer_range.lower`, I128_MIN, I128_MAX),
+            upper: parseCanonicalSigned(range.upper, `${label}.optional_integer_range.upper`, I128_MIN, I128_MAX),
+          }),
+        });
+      }
+    default:
+      throw new Error(`${label} has an unknown profile value kind`);
+  }
+}
+
+function profileEvaluationFromWire(value) {
+  const evaluation = requireObject(value, 'WASM profile evaluation');
+  assertExactKeys(
+    evaluation,
+    ['schema_version', 'profile_identity', 'derived_values', 'outputs', 'work_units'],
+    'WASM profile evaluation',
+  );
+  const schemaVersion = profileResultSchemaVersion(
+    evaluation.schema_version,
+    'profile evaluation.schema_version',
+  );
+  const derivedValues = requireDenseArray(evaluation.derived_values, 'profile evaluation.derived_values');
+  const outputs = requireDenseArray(evaluation.outputs, 'profile evaluation.outputs');
+  return Object.freeze({
+    schema_version: schemaVersion,
+    profile_identity: profileIdentityFromWire(evaluation.profile_identity),
+    derived_values: Object.freeze(derivedValues.map((entry, index) =>
+      entry === null ? null : profileValueFromWire(entry, `profile evaluation.derived_values[${index}]`))),
+    outputs: Object.freeze(outputs.map((entry, index) =>
+      profileValueFromWire(entry, `profile evaluation.outputs[${index}]`))),
+    work_units: parseCanonicalUnsigned(evaluation.work_units, 'profile evaluation.work_units', U64_MAX),
+  });
+}
+
+function profileSamplingFromWire(value) {
+  const sampling = requireObject(value, 'WASM profile sampling');
+  assertExactKeys(
+    sampling,
+    ['schema_version', 'profile_identity', 'raw_values', 'traces', 'budget_usage', 'trace_usage'],
+    'WASM profile sampling',
+  );
+  const schemaVersion = profileResultSchemaVersion(sampling.schema_version, 'profile sampling.schema_version');
+  const rawPools = requireDenseArray(sampling.raw_values, 'profile sampling.raw_values');
+  const rawValues = rawPools.map((pool, poolIndex) => {
+    const values = requireDenseArray(pool, `profile sampling.raw_values[${poolIndex}]`);
+    return Object.freeze(values.map((entry, valueIndex) =>
+      parseCanonicalSigned(entry, `profile sampling.raw_values[${poolIndex}][${valueIndex}]`, I128_MIN, I128_MAX)));
+  });
+  const traces = requireDenseArray(sampling.traces, 'profile sampling.traces').map((entry) =>
+    fdnTraceFromWire(entry).trace);
+  const budgetValue = requireObject(sampling.budget_usage, 'profile sampling.budget_usage');
+  const budgetKeys = ['work_units', 'logical_draws', 'raw_rng_calls'];
+  assertExactKeys(budgetValue, budgetKeys, 'profile sampling.budget_usage');
+  const budgetUsage = Object.freeze(Object.fromEntries(
+    budgetKeys.map((key) => [key, parseCanonicalUnsigned(budgetValue[key], `profile sampling.budget_usage.${key}`, U64_MAX)]),
+  ));
+  const traceUsageValue = requireObject(sampling.trace_usage, 'profile sampling.trace_usage');
+  assertExactKeys(traceUsageValue, ['entries'], 'profile sampling.trace_usage');
+  return Object.freeze({
+    schema_version: schemaVersion,
+    profile_identity: profileIdentityFromWire(sampling.profile_identity),
+    raw_values: Object.freeze(rawValues),
+    traces: Object.freeze(traces),
+    budget_usage: budgetUsage,
+    trace_usage: Object.freeze({
+      entries: parseCanonicalUnsigned(traceUsageValue.entries, 'profile sampling.trace_usage.entries', U64_MAX),
+    }),
+  });
+}
+
+function profileEvaluationResponse(result) {
+  const body = requireObject(result, 'WASM profile evaluation result');
+  assertExactKeys(body, ['evaluation'], 'WASM profile evaluation result');
+  return Object.freeze({ evaluation: profileEvaluationFromWire(body.evaluation) });
+}
+
+function profileRollResponse(result) {
+  const body = requireObject(result, 'WASM profile roll result');
+  assertExactKeys(body, ['evaluation', 'sampling', 'snapshot'], 'WASM profile roll result');
+  return Object.freeze({
+    evaluation: profileEvaluationFromWire(body.evaluation),
+    sampling: profileSamplingFromWire(body.sampling),
+    snapshot: typedSnapshotFromWire(body.snapshot),
+  });
+}
+
 /**
  * Instantiate the host-neutral bare-WASM artifact from bytes or a compiled
  * module. Browser and Node.js callers use the same WebAssembly API and file.
@@ -941,6 +1237,34 @@ export async function createFourFaamDiceEngine(source) {
         source,
       });
       return expressionRollResponse(result);
+    },
+    /** Evaluate an unchanged native Phase 7 profile JSON text with ordered manual bindings. */
+    evaluateProfile(profileJson, inputs, bindings) {
+      preflightProfileJson(profileJson, encoder);
+      const wireInputs = profileInputsToWire(inputs);
+      const wireBindings = profileBindingsToWire(bindings);
+      const result = request({
+        abi_version: ABI_VERSION,
+        op: 'evaluate_profile',
+        profile_json: profileJson,
+        inputs: wireInputs,
+        bindings: wireBindings,
+      });
+      return profileEvaluationResponse(result);
+    },
+    /** Sample a native Phase 7 profile from explicit snapshot state and return continuation state. */
+    rollProfile(snapshot, profileJson, inputs) {
+      preflightProfileJson(profileJson, encoder);
+      const wireSnapshot = snapshotInputToWire(snapshot);
+      const wireInputs = profileInputsToWire(inputs);
+      const result = request({
+        abi_version: ABI_VERSION,
+        op: 'roll_profile',
+        profile_json: profileJson,
+        inputs: wireInputs,
+        snapshot: wireSnapshot,
+      });
+      return profileRollResponse(result);
     },
     /** Resolve explicit ordered [Gold, White, Black, Red] faces without sampling. */
     resolveFourFaam6(faces, configuration, percentages) {
