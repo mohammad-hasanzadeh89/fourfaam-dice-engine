@@ -118,14 +118,24 @@ pub(super) fn analyze_ordered_sum(
 
     let state_memory = ordered_support_memory(&states, tracker)?;
     let denominator_memory = bigint_payload_estimate(denominator.bits())?;
-    tracker.observe_live_memory(
-        raw_memory
-            .checked_add(state_memory)
-            .and_then(|bytes| bytes.checked_add(denominator_memory))
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating final ordered FDN frontier",
-            })?,
+    let final_frontier_memory = raw_memory
+        .checked_add(state_memory)
+        .and_then(|bytes| bytes.checked_add(denominator_memory))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "estimating final ordered FDN frontier",
+        })?;
+    tracker.observe_live_memory(final_frontier_memory)?;
+
+    // The generated PMF builder resets its local live estimate as its input
+    // rows are accumulated. The ordered states and denominator stay captured
+    // by the generator throughout that work, so retain their full live set as
+    // a persistent floor, together with the borrowed raw support.
+    let generated_live_floor = external_memory.checked_add(final_frontier_memory).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "retaining ordered FDN generator inputs",
+        },
     )?;
+    tracker.replace_live_memory_floor(generated_live_floor)?;
 
     let mut index = 0_usize;
     let scored = FinitePmf::try_new_generated_with_tracker(
@@ -165,6 +175,17 @@ pub(super) fn analyze_ordered_sum(
         ExactProbability::zero(),
         tracker,
     )?;
+
+    // The generator (and therefore its captured frontier and denominator) has
+    // been dropped. The raw face support is still borrowed by the outer reroll
+    // analyzer until it drops that support after this call returns.
+    let raw_live_floor =
+        external_memory
+            .checked_add(raw_memory)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "retaining ordered FDN raw input support",
+            })?;
+    tracker.replace_live_memory_floor(raw_live_floor)?;
     Ok(scored)
 }
 

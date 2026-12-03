@@ -491,6 +491,131 @@ fn ordered_reroll_sum_exhaustion_is_a_structured_probability_budget_error() {
 }
 
 #[test]
+fn ordered_reroll_final_pmf_memory_cap_includes_live_frontier() {
+    const FACE_COUNT: usize = 128;
+    const POOL_COUNT: usize = 2;
+
+    let mut faces = (-63_i128..=62).collect::<Vec<_>>();
+    faces.extend([i128::MIN, i128::MAX]);
+    assert_eq!(faces.len(), FACE_COUNT);
+    let expression = pool(
+        u64::try_from(POOL_COUNT).unwrap(),
+        PoolFaces::Custom(faces.clone()),
+        vec![
+            PoolModifier::FaceBound(FaceBound::Minimum(i128::MIN + 1)),
+            PoolModifier::Reroll {
+                mode: RerollMode::Recursive,
+                condition: Condition::equal(i128::MIN),
+            },
+        ],
+    );
+
+    // The bound makes the recursive MIN trigger unreachable, but the mixed
+    // sign support still requires ordered-prefix analysis. There are 128^2
+    // ordered frontier rows; the output PMF builder also retains its raw rows.
+    // Derive a cap from target layouts: it is above the standalone raw-PMF and
+    // ordered-frontier estimates, but below their simultaneous storage estimate.
+    let state_count = FACE_COUNT.checked_mul(FACE_COUNT).unwrap();
+    let denominator_bits = usize::BITS - state_count.leading_zeros();
+    let rational_storage = u64::try_from(core::mem::size_of::<ExactProbability>())
+        .unwrap()
+        .checked_add(2) // payload for the unit numerator
+        .and_then(|bytes| {
+            bytes.checked_add(
+                u64::from(denominator_bits.div_ceil(8))
+                    .checked_mul(2)
+                    .unwrap(),
+            )
+        })
+        .unwrap();
+    let raw_pmf_row =
+        u64::try_from(core::mem::size_of::<(Option<i128>, ExactProbability)>()).unwrap();
+    let frontier_row = u64::try_from(core::mem::size_of::<(Vec<i128>, BigInt)>())
+        .unwrap()
+        .checked_add(
+            u64::try_from(
+                POOL_COUNT
+                    .checked_mul(core::mem::size_of::<i128>())
+                    .unwrap(),
+            )
+            .unwrap(),
+        )
+        .and_then(|bytes| bytes.checked_add(2)) // one-bit state weight payload
+        .unwrap();
+    let cap_per_state = raw_pmf_row
+        .checked_add(rational_storage)
+        .and_then(|bytes| bytes.checked_add(frontier_row / 2))
+        .unwrap();
+    let memory_cap = u64::try_from(state_count)
+        .unwrap()
+        .checked_mul(cap_per_state)
+        .unwrap();
+    // Keep both the exact and capped runs within the same deterministic work envelope.
+    let work_limits = ProbabilityLimits {
+        max_intermediate_states: Some(20_000),
+        max_elementary_operations: Some(10_000_000),
+        ..ProbabilityLimits::default()
+    };
+
+    let exact = analyze_with_limits(
+        &expression,
+        ProbabilityLimits {
+            max_estimated_memory_bytes: None,
+            ..work_limits
+        },
+    )
+    .unwrap();
+    let mut expected = BTreeMap::<i128, u64>::new();
+    let mut failure_weight = 0_u64;
+    for &left in &faces {
+        let left = left.max(i128::MIN + 1);
+        for &right in &faces {
+            let right = right.max(i128::MIN + 1);
+            if let Some(sum) = left.checked_add(right) {
+                *expected.entry(sum).or_default() += 1;
+            } else {
+                failure_weight += 1;
+            }
+        }
+    }
+    let denominator = u64::try_from(state_count).unwrap();
+    assert_eq!(exact.rows().count(), expected.len());
+    for (sum, weight) in expected {
+        assert_eq!(
+            exact.mass_of(&ExactRational::from_integer(sum)),
+            Some(&q(weight, denominator))
+        );
+    }
+    assert_eq!(exact.failure_mass(), &q(failure_weight, denominator));
+
+    let capped = analyze_with_limits(
+        &expression,
+        ProbabilityLimits {
+            max_estimated_memory_bytes: Some(memory_cap),
+            ..work_limits
+        },
+    );
+    assert!(
+        matches!(
+            &capped,
+            Err(ProbabilityError::BudgetExceeded {
+                resource: ProbabilityResource::EstimatedMemoryBytes,
+                limit,
+                attempted,
+            }) if *limit == memory_cap && *attempted > memory_cap
+        ),
+        "memory cap {memory_cap} should reject overlapping ordered storage; observed result: {}",
+        match &capped {
+            Ok(pmf) => format!(
+                "success with peak {} bytes",
+                pmf.usage().peak_estimated_memory_bytes
+            ),
+            Err(error) => format!("{error:?}"),
+        }
+    );
+}
+
+#[test]
 fn reroll_selection_composition_has_a_specific_unsupported_boundary() {
     let expression = pool(
         2,
