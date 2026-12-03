@@ -146,12 +146,24 @@ fn sampled_snapshot_roundtrips_actual_canonical_multi_expression_sampling() {
     let preflight = profile
         .preflight(&inputs, PreflightLimits::default())
         .unwrap();
-    let mut rng = ScriptedRng::new(&[0, 1, 2]);
+    // 0 is rejected by d6's unbiased range reducer; the remaining words are
+    // accepted. This distinguishes raw provider calls from logical die draws.
+    let mut rng = ScriptedRng::new(&[0, 4, u64::MAX, u64::MAX]);
     let sampled = profile::sample(&preflight, &mut rng, EvaluationConfig::default()).unwrap();
-    assert_eq!(rng.calls, 3);
-    assert_eq!(sampled.raw_values(), &[vec![1, 2], vec![3]]);
-    assert_eq!(sampled.traces().len(), 2);
+    assert_eq!(rng.calls, 4);
+    assert_eq!(sampled.raw_values(), &[vec![1, 6], vec![4]]);
     assert_eq!(sampled.budget_usage().logical_draws, 3);
+    assert_eq!(sampled.budget_usage().raw_rng_calls, 4);
+    assert_eq!(
+        sampled.traces()[0].final_value,
+        fourfaam_dice_engine::exact::ExactRational::from_integer(7)
+    );
+    assert_eq!(
+        sampled.traces()[1].final_value,
+        fourfaam_dice_engine::exact::ExactRational::from_integer(4)
+    );
+    assert_eq!(sampled.trace_usage().entries, 10);
+    assert_eq!(sampled.traces().len(), 2);
     assert_eq!(
         sampled.traces()[0].node_evaluations[0]
             .pool
@@ -173,18 +185,98 @@ fn sampled_snapshot_roundtrips_actual_canonical_multi_expression_sampling() {
 
     let snapshot = ProfileSampledSnapshot::capture(&sampled).unwrap();
     assert_eq!(snapshot.profile_identity(), profile.identity());
-    assert_eq!(snapshot.raw_values(), &[vec![1, 2], vec![3]]);
+    assert_eq!(snapshot.raw_values(), &[vec![1, 6], vec![4]]);
     assert_eq!(snapshot.budget_usage(), sampled.budget_usage());
     assert_eq!(snapshot.trace_usage(), sampled.trace_usage());
     assert!(snapshot.trace_usage().entries > 2);
 
     let encoded = serde_json::to_string(&snapshot).unwrap();
     let wire: Value = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(
-        wire["schema_version"],
-        json!(profile::PROFILE_RESULTS_SCHEMA_VERSION)
-    );
-    assert_eq!(wire["raw_values"], json!([["1", "2"], ["3"]]));
+    let expected_trace = |faces, total, samples: Value, active: Value| {
+        json!({
+            "schema_version": 1,
+            "fdn_version": 1,
+            "root": 0,
+            "final_value": {"numerator": total, "denominator": "1"},
+            "entries": [
+                {"node": {
+                    "node": 0,
+                    "operation": "dice_pool",
+                    "value": {"numerator": total, "denominator": "1"},
+                    "reference_count": 0
+                }},
+                {"pool": {
+                    "owner_node": 0,
+                    "face_kind": {"standard": {"sides": faces}},
+                    "reduction": "sum",
+                    "scalar_result": {"numerator": total, "denominator": "1"},
+                    "sample_count": samples.as_array().unwrap().len(),
+                    "modifier_count": 0,
+                    "final_active_count": active.as_array().unwrap().len()
+                }},
+                samples,
+                active
+            ].into_iter().flatten().collect::<Vec<_>>()
+        })
+    };
+    let expected_wire = json!({
+        "schema_version": profile::PROFILE_RESULTS_SCHEMA_VERSION,
+        "profile_identity": {
+            "namespace": "snapshot.tests",
+            "identifier": "two-samples",
+            "version": 3
+        },
+        "raw_values": [["1", "6"], ["4"]],
+        "traces": [
+            expected_trace(
+                6,
+                "7",
+                json!([
+                    {"sample": {
+                        "owner_node": 0, "position": 0, "id": 0, "root_id": 0,
+                        "parent_id": null, "lineage": "initial", "is_initial": true,
+                        "face_index": 0, "sampled_value": "1", "value": "1", "state": "active"
+                    }},
+                    {"sample": {
+                        "owner_node": 0, "position": 1, "id": 1, "root_id": 1,
+                        "parent_id": null, "lineage": "initial", "is_initial": true,
+                        "face_index": 5, "sampled_value": "6", "value": "6", "state": "active"
+                    }}
+                ]),
+                json!([
+                    {"final_snapshot": {
+                        "owner_node": 0, "position": 0, "id": 0, "value": "1"
+                    }},
+                    {"final_snapshot": {
+                        "owner_node": 0, "position": 1, "id": 1, "value": "6"
+                    }}
+                ])
+            ),
+            expected_trace(
+                4,
+                "4",
+                json!([
+                    {"sample": {
+                        "owner_node": 0, "position": 0, "id": 2, "root_id": 2,
+                        "parent_id": null, "lineage": "initial", "is_initial": true,
+                        "face_index": 3, "sampled_value": "4", "value": "4", "state": "active"
+                    }}
+                ]),
+                json!([
+                    {"final_snapshot": {
+                        "owner_node": 0, "position": 0, "id": 2, "value": "4"
+                    }}
+                ])
+            )
+        ],
+        "budget_usage": {
+            "work_units": 22,
+            "logical_draws": 3,
+            "raw_rng_calls": 4
+        },
+        "trace_usage": {"entries": 10}
+    });
+    assert_eq!(wire, expected_wire);
     let decoded: ProfileSampledSnapshot = serde_json::from_value(wire).unwrap();
     assert_eq!(decoded, snapshot);
     assert_eq!(serde_json::to_string(&decoded).unwrap(), encoded);
@@ -223,10 +315,14 @@ fn snapshots_reject_versions_malformed_counts_resource_limits_and_counter_mismat
     let preflight = sampled_profile
         .preflight(&sample_inputs, PreflightLimits::default())
         .unwrap();
-    let mut rng = ScriptedRng::new(&[0, 1, 2]);
+    let mut rng = ScriptedRng::new(&[0, 4, u64::MAX, u64::MAX]);
     let sampled = profile::sample(&preflight, &mut rng, EvaluationConfig::default()).unwrap();
     let sampled_snapshot = ProfileSampledSnapshot::capture(&sampled).unwrap();
     let sampled_base = serde_json::to_value(&sampled_snapshot).unwrap();
+    assert_eq!(
+        serde_json::from_value::<ProfileSampledSnapshot>(sampled_base.clone()).unwrap(),
+        sampled_snapshot
+    );
 
     let mut wrong_sample_version = sampled_base.clone();
     wrong_sample_version["schema_version"] = json!(999);

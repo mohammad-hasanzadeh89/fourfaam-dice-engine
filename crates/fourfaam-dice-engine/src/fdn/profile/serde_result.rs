@@ -975,7 +975,7 @@ impl<'de> DeserializeSeed<'de> for RawPoolSeed {
             enforce_profile_list_ceiling: false,
         }
         .deserialize(deserializer)
-        .and_then(|(values, units)| Ok((values, units + 1)))
+        .map(|(values, units)| (values, units + 1))
     }
 }
 
