@@ -363,6 +363,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E1 independent reviewer `4615150d-26bb-470` (OpenAI `gpt-6-luna`, Max confirmed) on detached `ad62216` passed 8 focused tests and reproduced two budget defects: the zero-byte cap rejected only after a 120-byte node-slot allocation, and repeated full slot/retained-row scans incurred uncharged quadratic work (9,999-node deterministic debug probe: 2.96 s and 129,980 reported operations). Isolated repair worker `eb39f3dd-7ed1-43d` dispatched from `65119bf` for pre-allocation checks, incremental live accounting, regression coverage, fmt/Clippy, and the guide correction. Acceptance remains pending.
 
+- P09-E1-R1 worker reached its turn limit after saving `c707482` (OpenAI `gpt-6-luna`, Max confirmed). Integrated for verification at `45cb47f`; six allowed files only, protected files unchanged. Coordinator fmt/diff, locked/offline workspace and native probability-only/mixed/default-plus-probability/full tests, strict workspace and probability-only/mixed/full Clippy, bare-WASM mixed compile, strict mixed Rustdoc and integrity passed (`/tmp/fourfaam-p09e1-r1.tPBUX8`); 10 focused scalar tests. Coordinator inspection identified public `finite_expression` Rustdoc accidentally attached to private `DistributionSlot`; fix is pending. Independent closure reviewer `46f5fb0f-763a-428` dispatched on `45cb47f`; slice remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
