@@ -141,7 +141,7 @@ impl<'a> From<&'a ProfileIdentity> for IdentityRef<'a> {
     }
 }
 
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum WireInputType {
     Integer,
@@ -149,6 +149,131 @@ enum WireInputType {
     Boolean,
     OptionalInteger,
     OptionalIntegerRange { must_contain_zero: bool },
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WireInputTypeKind {
+    Integer,
+    IntegerList,
+    Boolean,
+    OptionalInteger,
+    OptionalIntegerRange,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum WireInputTypeField {
+    Type,
+    MaxLen,
+    MustContainZero,
+}
+
+struct WireInputTypeVisitor;
+
+impl<'de> Visitor<'de> for WireInputTypeVisitor {
+    type Value = WireInputType;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a type-tagged FDN profile input type")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut kind = None;
+        let mut max_len = None;
+        let mut must_contain_zero = None;
+        while let Some(field) = map.next_key::<WireInputTypeField>()? {
+            match field {
+                WireInputTypeField::Type => {
+                    if kind.is_some() {
+                        return Err(de::Error::duplicate_field("type"));
+                    }
+                    kind = Some(map.next_value::<WireInputTypeKind>()?);
+                }
+                WireInputTypeField::MaxLen => {
+                    if max_len.is_some() {
+                        return Err(de::Error::duplicate_field("max_len"));
+                    }
+                    max_len = Some(map.next_value::<u64>()?);
+                }
+                WireInputTypeField::MustContainZero => {
+                    if must_contain_zero.is_some() {
+                        return Err(de::Error::duplicate_field("must_contain_zero"));
+                    }
+                    must_contain_zero = Some(map.next_value::<bool>()?);
+                }
+            }
+        }
+
+        let kind = kind.ok_or_else(|| de::Error::missing_field("type"))?;
+        let reject_unused = |present, message| {
+            if present {
+                Err(de::Error::custom(message))
+            } else {
+                Ok(())
+            }
+        };
+        Ok(match kind {
+            WireInputTypeKind::Integer => {
+                reject_unused(max_len.is_some(), "max_len is not valid for integer")?;
+                reject_unused(
+                    must_contain_zero.is_some(),
+                    "must_contain_zero is not valid for integer",
+                )?;
+                WireInputType::Integer
+            }
+            WireInputTypeKind::IntegerList => {
+                reject_unused(
+                    must_contain_zero.is_some(),
+                    "must_contain_zero is not valid for integer_list",
+                )?;
+                WireInputType::IntegerList {
+                    max_len: max_len.ok_or_else(|| de::Error::missing_field("max_len"))?,
+                }
+            }
+            WireInputTypeKind::Boolean => {
+                reject_unused(max_len.is_some(), "max_len is not valid for boolean")?;
+                reject_unused(
+                    must_contain_zero.is_some(),
+                    "must_contain_zero is not valid for boolean",
+                )?;
+                WireInputType::Boolean
+            }
+            WireInputTypeKind::OptionalInteger => {
+                reject_unused(
+                    max_len.is_some(),
+                    "max_len is not valid for optional_integer",
+                )?;
+                reject_unused(
+                    must_contain_zero.is_some(),
+                    "must_contain_zero is not valid for optional_integer",
+                )?;
+                WireInputType::OptionalInteger
+            }
+            WireInputTypeKind::OptionalIntegerRange => {
+                reject_unused(
+                    max_len.is_some(),
+                    "max_len is not valid for optional_integer_range",
+                )?;
+                WireInputType::OptionalIntegerRange {
+                    must_contain_zero: must_contain_zero
+                        .ok_or_else(|| de::Error::missing_field("must_contain_zero"))?,
+                }
+            }
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for WireInputType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(WireInputTypeVisitor)
+    }
 }
 
 impl From<InputType> for WireInputType {
@@ -179,13 +304,127 @@ impl From<WireInputType> for InputType {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum WireValueRef {
     Input { slot: u32 },
     SampleList { sample: u32 },
     SampleIndex { sample: u32, index: u64 },
     Derived { slot: u32 },
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WireValueRefKind {
+    Input,
+    SampleList,
+    SampleIndex,
+    Derived,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum WireValueRefField {
+    Type,
+    Slot,
+    Sample,
+    Index,
+}
+
+struct WireValueRefVisitor;
+
+impl<'de> Visitor<'de> for WireValueRefVisitor {
+    type Value = WireValueRef;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a type-tagged FDN profile value reference")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut kind = None;
+        let mut slot = None;
+        let mut sample = None;
+        let mut index = None;
+        while let Some(field) = map.next_key::<WireValueRefField>()? {
+            match field {
+                WireValueRefField::Type => {
+                    if kind.is_some() {
+                        return Err(de::Error::duplicate_field("type"));
+                    }
+                    kind = Some(map.next_value::<WireValueRefKind>()?);
+                }
+                WireValueRefField::Slot => {
+                    if slot.is_some() {
+                        return Err(de::Error::duplicate_field("slot"));
+                    }
+                    slot = Some(map.next_value::<u32>()?);
+                }
+                WireValueRefField::Sample => {
+                    if sample.is_some() {
+                        return Err(de::Error::duplicate_field("sample"));
+                    }
+                    sample = Some(map.next_value::<u32>()?);
+                }
+                WireValueRefField::Index => {
+                    if index.is_some() {
+                        return Err(de::Error::duplicate_field("index"));
+                    }
+                    index = Some(map.next_value::<u64>()?);
+                }
+            }
+        }
+
+        let kind = kind.ok_or_else(|| de::Error::missing_field("type"))?;
+        let reject_unused = |present, message| {
+            if present {
+                Err(de::Error::custom(message))
+            } else {
+                Ok(())
+            }
+        };
+        Ok(match kind {
+            WireValueRefKind::Input => {
+                reject_unused(sample.is_some(), "sample is not valid for input")?;
+                reject_unused(index.is_some(), "index is not valid for input")?;
+                WireValueRef::Input {
+                    slot: slot.ok_or_else(|| de::Error::missing_field("slot"))?,
+                }
+            }
+            WireValueRefKind::SampleList => {
+                reject_unused(slot.is_some(), "slot is not valid for sample_list")?;
+                reject_unused(index.is_some(), "index is not valid for sample_list")?;
+                WireValueRef::SampleList {
+                    sample: sample.ok_or_else(|| de::Error::missing_field("sample"))?,
+                }
+            }
+            WireValueRefKind::SampleIndex => {
+                reject_unused(slot.is_some(), "slot is not valid for sample_index")?;
+                WireValueRef::SampleIndex {
+                    sample: sample.ok_or_else(|| de::Error::missing_field("sample"))?,
+                    index: index.ok_or_else(|| de::Error::missing_field("index"))?,
+                }
+            }
+            WireValueRefKind::Derived => {
+                reject_unused(sample.is_some(), "sample is not valid for derived")?;
+                reject_unused(index.is_some(), "index is not valid for derived")?;
+                WireValueRef::Derived {
+                    slot: slot.ok_or_else(|| de::Error::missing_field("slot"))?,
+                }
+            }
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for WireValueRef {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(WireValueRefVisitor)
+    }
 }
 
 impl From<ValueRef> for WireValueRef {

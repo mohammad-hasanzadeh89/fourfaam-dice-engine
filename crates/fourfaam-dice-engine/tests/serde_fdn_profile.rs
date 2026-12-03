@@ -9,6 +9,7 @@ use fourfaam_dice_engine::fdn::{ExpressionBuilder, PoolFaces, parse};
 use fourfaam_dice_engine::fourfaam6::standard_profile;
 use fourfaam_dice_engine::rng::RawU64Rng;
 use serde_json::{Value, json};
+use std::io::{self, Read};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum OwnedValue {
@@ -365,6 +366,270 @@ fn malformed_ir_references_types_sample_shapes_and_oversize_are_rejected() {
         declarations.insert(index, extra);
     }
     assert!(serde_json::from_value::<Profile>(oversize).is_err());
+}
+
+fn profile_with_input_type(input_type: InputType) -> Profile {
+    let mut builder = ProfileBuilder::new("serde.tests", "typed_input", 1).unwrap();
+    let input = builder.add_input("value", input_type).unwrap();
+    builder.add_output("value", ValueRef::Input(input)).unwrap();
+    builder.build().unwrap()
+}
+
+fn profile_with_value_reference() -> Profile {
+    let mut builder = ProfileBuilder::new("serde.tests", "typed_reference", 1).unwrap();
+    let input = builder.add_input("value", InputType::Integer).unwrap();
+    let sample = builder.add_sample("faces", parse("2d6").unwrap()).unwrap();
+    let derived = builder
+        .add_derived(
+            "total",
+            PureOperation::Sum {
+                values: ValueRef::SampleList(sample),
+            },
+        )
+        .unwrap();
+    builder.add_output("input", ValueRef::Input(input)).unwrap();
+    builder
+        .add_output("sample", ValueRef::SampleList(sample))
+        .unwrap();
+    builder
+        .add_output("face", ValueRef::SampleIndex { sample, index: 1 })
+        .unwrap();
+    builder
+        .add_output("derived", ValueRef::Derived(derived))
+        .unwrap();
+    builder.build().unwrap()
+}
+
+fn replace_once(source: &str, from: &str, to: &str) -> String {
+    assert_eq!(
+        source.matches(from).count(),
+        1,
+        "fixture should be unique: {from}"
+    );
+    source.replacen(from, to, 1)
+}
+
+#[test]
+fn tagged_input_types_and_value_references_keep_exact_wire_variants() {
+    let input_fixtures = [
+        (InputType::Integer, r#"{"type":"integer"}"#),
+        (
+            InputType::IntegerList { max_len: 7 },
+            r#"{"type":"integer_list","max_len":7}"#,
+        ),
+        (InputType::Boolean, r#"{"type":"boolean"}"#),
+        (InputType::OptionalInteger, r#"{"type":"optional_integer"}"#),
+        (
+            InputType::OptionalIntegerRange {
+                must_contain_zero: true,
+            },
+            r#"{"type":"optional_integer_range","must_contain_zero":true}"#,
+        ),
+    ];
+    for (input_type, fixture) in input_fixtures {
+        let profile = profile_with_input_type(input_type);
+        let encoded = serde_json::to_string(&profile).unwrap();
+        assert!(
+            encoded.contains(&format!("\"input_type\":{fixture}")),
+            "{encoded}"
+        );
+        let decoded: Profile = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap(),
+            serde_json::to_value(profile).unwrap()
+        );
+    }
+
+    let profile = profile_with_value_reference();
+    let expected_sources = [
+        r#"{"type":"input","slot":0}"#,
+        r#"{"type":"sample_list","sample":0}"#,
+        r#"{"type":"sample_index","sample":0,"index":1}"#,
+        r#"{"type":"derived","slot":0}"#,
+    ];
+    let encoded = serde_json::to_string(&profile).unwrap();
+    for fixture in expected_sources {
+        assert!(
+            encoded.contains(&format!("\"source\":{fixture}")),
+            "{fixture}: {encoded}"
+        );
+    }
+    let decoded: Profile = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(
+        serde_json::to_value(decoded).unwrap(),
+        serde_json::to_value(profile).unwrap()
+    );
+}
+
+#[test]
+fn tagged_input_types_and_value_references_accept_reordered_fields() {
+    let list_profile = profile_with_input_type(InputType::IntegerList { max_len: 7 });
+    let encoded = serde_json::to_string(&list_profile).unwrap();
+    for reordered in [
+        r#"{"type":"integer_list","max_len":7}"#,
+        r#"{"max_len":7,"type":"integer_list"}"#,
+    ] {
+        let json = replace_once(
+            &encoded,
+            r#""input_type":{"type":"integer_list","max_len":7}"#,
+            &format!("\"input_type\":{reordered}"),
+        );
+        let decoded: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap(),
+            serde_json::to_value(&list_profile).unwrap()
+        );
+    }
+
+    let reference_profile = profile_with_value_reference();
+    let encoded = serde_json::to_string(&reference_profile).unwrap();
+    let canonical = r#""source":{"type":"sample_index","sample":0,"index":1}"#;
+    for reordered in [
+        r#"{"type":"sample_index","sample":0,"index":1}"#,
+        r#"{"sample":0,"type":"sample_index","index":1}"#,
+        r#"{"sample":0,"index":1,"type":"sample_index"}"#,
+    ] {
+        let json = replace_once(&encoded, canonical, &format!("\"source\":{reordered}"));
+        let decoded: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap(),
+            serde_json::to_value(&reference_profile).unwrap()
+        );
+    }
+}
+
+#[test]
+fn tagged_input_types_and_value_references_reject_malformed_fields() {
+    let integer_profile = profile_with_input_type(InputType::Integer);
+    let encoded = serde_json::to_string(&integer_profile).unwrap();
+    for malformed in [
+        r#"{"unknown":0,"type":"integer"}"#,
+        r#"{"type":"integer","type":"integer"}"#,
+        r#"{"type":"integer","max_len":1}"#,
+        r#"{"type":"integer","max_len":"1"}"#,
+        r#"{"type":"not_a_type"}"#,
+        r#"{"max_len":1}"#,
+    ] {
+        let json = replace_once(
+            &encoded,
+            r#""input_type":{"type":"integer"}"#,
+            &format!("\"input_type\":{malformed}"),
+        );
+        assert!(
+            serde_json::from_str::<Profile>(&json).is_err(),
+            "accepted {malformed}"
+        );
+    }
+
+    let list_profile = profile_with_input_type(InputType::IntegerList { max_len: 7 });
+    let encoded = serde_json::to_string(&list_profile).unwrap();
+    for malformed in [
+        r#"{"type":"integer_list"}"#,
+        r#"{"type":"integer_list","max_len":"7"}"#,
+        r#"{"type":"integer_list","max_len":7,"max_len":8}"#,
+        r#"{"type":"integer_list","must_contain_zero":true,"max_len":7}"#,
+    ] {
+        let json = replace_once(
+            &encoded,
+            r#""input_type":{"type":"integer_list","max_len":7}"#,
+            &format!("\"input_type\":{malformed}"),
+        );
+        assert!(
+            serde_json::from_str::<Profile>(&json).is_err(),
+            "accepted {malformed}"
+        );
+    }
+
+    let reference_profile = profile_with_value_reference();
+    let encoded = serde_json::to_string(&reference_profile).unwrap();
+    for malformed in [
+        r#"{"unknown":0,"type":"input","slot":0}"#,
+        r#"{"type":"input","type":"input","slot":0}"#,
+        r#"{"type":"input","slot":0,"slot":1}"#,
+        r#"{"type":"input","slot":"0"}"#,
+        r#"{"type":"input","sample":0,"slot":0}"#,
+        r#"{"slot":0}"#,
+        r#"{"type":"sample_list"}"#,
+        r#"{"type":"sample_index","sample":0}"#,
+        r#"{"type":"sample_index","sample":{},"index":1}"#,
+        r#"{"type":"sample_list","sample":0,"index":1}"#,
+        r#"{"type":"derived","slot":false}"#,
+        r#"{"type":"not_a_reference","slot":0}"#,
+    ] {
+        let json = replace_once(
+            &encoded,
+            r#""source":{"type":"input","slot":0}"#,
+            &format!("\"source\":{malformed}"),
+        );
+        assert!(
+            serde_json::from_str::<Profile>(&json).is_err(),
+            "accepted {malformed}"
+        );
+    }
+}
+
+#[derive(Debug)]
+struct StopAtPaddedValue {
+    bytes: Vec<u8>,
+    position: usize,
+    gate: usize,
+    attempted_padded_value: bool,
+}
+
+impl Read for StopAtPaddedValue {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        if self.position >= self.gate {
+            self.attempted_padded_value = true;
+            return Err(io::Error::other("padded unknown value was read"));
+        }
+        let available = (self.gate - self.position).min(self.bytes.len() - self.position);
+        let count = output.len().min(available);
+        output[..count].copy_from_slice(&self.bytes[self.position..self.position + count]);
+        self.position += count;
+        Ok(count)
+    }
+}
+
+fn assert_unknown_value_is_not_visited(json: String) {
+    let marker = b"\"pad\":\"";
+    let value_start = json.find("\"pad\":\"").unwrap() + marker.len();
+    let mut reader = StopAtPaddedValue {
+        bytes: json.into_bytes(),
+        position: 0,
+        gate: value_start,
+        attempted_padded_value: false,
+    };
+    let error = serde_json::from_reader::<_, Profile>(&mut reader).unwrap_err();
+    assert!(error.to_string().contains("pad"), "{error}");
+    assert!(
+        !reader.attempted_padded_value,
+        "deserializer read the padded unknown value before rejecting its key"
+    );
+}
+
+#[test]
+fn public_profile_decode_rejects_unknown_keys_before_visiting_padded_values() {
+    let padding = "\\u0061".repeat(250_000);
+
+    let input_profile = profile_with_input_type(InputType::Integer);
+    let input_json = serde_json::to_string(&input_profile).unwrap();
+    let padded_input_type =
+        format!("\"input_type\":{{\"pad\":\"{padding}\",\"type\":\"integer\"}}");
+    assert_unknown_value_is_not_visited(replace_once(
+        &input_json,
+        r#""input_type":{"type":"integer"}"#,
+        &padded_input_type,
+    ));
+
+    let reference_profile = profile_with_value_reference();
+    let reference_json = serde_json::to_string(&reference_profile).unwrap();
+    let padded_value_ref =
+        format!("\"source\":{{\"pad\":\"{padding}\",\"type\":\"input\",\"slot\":0}}");
+    assert_unknown_value_is_not_visited(replace_once(
+        &reference_json,
+        r#""source":{"type":"input","slot":0}"#,
+        &padded_value_ref,
+    ));
 }
 
 #[test]
