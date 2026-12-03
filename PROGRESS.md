@@ -409,6 +409,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2C2 independent tests `1319992` (worker `74dd40ea-35e1-499`, OpenAI `gpt-6-luna`, Max confirmed) integrated for verification at `a62c096`. The oracle distinguishes creation-order checked failure mass `7/8` from retained-position/IID `23/32`; a second ordered fixture checks a structured distribution-entry cap. Baseline focused tests: eight pass, two fail with the expected missing ordered implementation. Coordinator strict mixed Clippy found two new test helper `too_many_arguments` errors. Test-only R1 `9c6e8855-7dd6-492` dispatched to fix the lint without suppression and preserve the original delayed cancellation regression; the original source lane remains separate.
 
+- P09-E2C2 test-only repair `ae1b695` (worker `9c6e8855-7dd6-492`, OpenAI `gpt-6-luna`, Max confirmed) integrated at `5f17b71`. Refactored the oracle without lint suppression, restored cancellation after 12 callbacks, and checked all five uncapped oracle rows and `318/729` failure mass in the cap fixture. Coordinator fmt, diff and strict no-default mixed test Clippy passed. Worker baseline verification still has eight passing and two expected red ordered tests pending the source lane.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
