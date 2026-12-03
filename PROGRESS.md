@@ -403,6 +403,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - R2 source `7c88e6a` (worker `81dffc21-2922-429`, OpenAI `gpt-6-luna`, Max confirmed) integrated with the test lane at candidate `1cc9afe3ce127605f47e9f84925f2c84bf132486`. Distinct-entry checks now follow aggregation initially and after transforms; modifier/support work is metered, reroll clone/candidate/remap capacity and overlap are reconciled, and the borrowed count probability stays in the live-memory floor until dropped. Coordinator gates passed: fmt/diff/protected-file checks, locked/offline workspace tests and strict Clippy, package-isolated probability-only and mixed tests/Clippy (9 reroll, 6 bounds, 12 scalar, 8 selection), default-plus-probability and full tests/Clippy, three bare WASM compile configurations, and strict mixed Rustdoc. Logs: `/tmp/fourfaam-p09e2c1-r2.EhUX4N`. Independent review `8d2b49fe-c64a-4d2` dispatched at the committed candidate; no slice acceptance yet.
 
+- Closed P09-E2C1 at verified candidate `1cc9afe`, D030. Independent reviewer `8d2b49fe-c64a-4d2` (OpenAI `gpt-6-luna`, Max confirmed) submitted a scoped closure report at the turn limit: 9/9 reroll tests passed without skips, fmt and strict mixed package Clippy passed, and no concrete defect found in the transform or budget audit. The reviewer did not run workspace or actual WASM runtime checks; coordinator workspace and bare WASM compile checks are recorded above. Next: P09-E2C2 checked sums in active creation order; Phase 9 remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
