@@ -295,6 +295,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G1 repair 1 `b089c22` (actual OpenAI `gpt-6-luna`, Max confirmed) merged as `bcdf05a602877be2959a41b746492c0553304c60`: typed visitor shortens the borrow and the decoder uses a compact error enum for strict Clippy. Coordinator passed fmt, scoped diff, locked offline workspace tests (20 wrapper, both AST tests passed), strict workspace Clippy, release bare WASM and existing Node regression suite (`/tmp/fourfaam-p08g1-r1.msPepd`). Existing public Node suite does not call AST routes yet. Independent reviewer `36197d09-8e02-453` dispatched and detached checkout verified at `bcdf05a`. Actual OpenAI `gpt-6-luna`, Max confirmed; invocation ended in `UND_ERR_CONNECT_TIMEOUT` after tool calls but without a disposition. Transport-only retry `2336f90f-434b-481` verified detached on `e169e7f` (same candidate + progress notes).
 
+- Independent reviewer `2336f90f-434b-481` (actual OpenAI `gpt-6-luna`, Max confirmed) closed G1 on `bcdf05a` with no actionable issue, scoped diff clean. Confirmed direct strict native AST decode, bounded text/overflow behavior, default static validation, shared explicit-state evaluator and borrowing. Runtime gates remain coordinator evidence. P08-G1 closes as a prerequisite; public bindings and browser parity remain open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
