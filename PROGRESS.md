@@ -190,6 +190,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P07-F worker `57946724-b0d6-494` (isolated Luna 6 Max metadata confirmed) reached its turn limit. Saved `7b25195` passed scoped diff checks and was integrated at `a93e17c` for repair, not acceptance. Coordinator reproduced 2/4 focused locked offline tests (exit 101): the nested trace visitor rejects emitted lowercase `root`/`entries`, and the two-expression fixture overlooks that raw word zero is rejected by d6 sampling. Its private limited-entry reader also finishes decoding the first over-budget typed entry before rejecting. Assigned targeted repair 1 (`b635ae12-461d-46f`, detached isolated checkout verified) to fix nested wire decoding and first-over-headroom admission, assert exact real multi-expression RNG consumption, finish docs, and run focused gates. P07-G repair remains independent and active.
 
+- P07-G repair 1 `10272e1` integrated at `fc21337` (worker `4ff1aa97-c17f-403`, isolated Luna 6 Max metadata confirmed). Checks ordered initial samples and final trace total against the snapshot, rejects an independently valid trace from a different roll, fixes contradictory test mutations/imports and documents the wire. Scoped diff/fmt, 8/8 focused locked offline tests and bare WASM compile passed with no defaults + `serde,expressions`. Combined strict Clippy reports only a pending P07-F `bind_instead_of_map` lint, sent to the active F repair worker. Assigned isolated Luna 6 Max reviewer `32c46ef4-ed27-4b4` on `fc21337`, detached checkout verified. No Phase 7 acceptance yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
