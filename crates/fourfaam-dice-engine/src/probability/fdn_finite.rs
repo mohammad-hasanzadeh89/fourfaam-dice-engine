@@ -1,5 +1,5 @@
 //! Exact finite scalar FDN analysis over canonical pools with unmodified leaves,
-//! face bounds, and terminal success/failure counting.
+//! face bounds, keep/drop selection, and terminal success/failure counting.
 //!
 //! Scalar operators use the same checked value helpers as runtime evaluation,
 //! and each expression node retains its actual failure mass rather than
@@ -43,9 +43,9 @@ struct DistributionSlot {
 /// roll to finish.
 ///
 /// Finite unmodified standard, percentile, Fate, and custom numeric pools are
-/// supported, together with per-face `mi`/`ma` bounds, terminal success/failure
-/// counts, scalar arithmetic, and fixed functions. Other pool modifiers return
-/// a structured `Unsupported` error; unbounded explosions have a specific error
+/// supported, together with per-face `mi`/`ma` bounds, keep/drop selection,
+/// terminal success/failure counts, scalar arithmetic, and fixed functions.
+/// Other pool modifiers return a structured `Unsupported` error; unbounded explosions have a specific error
 /// because a finite PMF cannot represent their infinite support. Checked pool
 /// sum or scalar-operator runtime failures remain explicit `failure_mass`,
 /// without renormalization. Invalid ASTs, unsupported mechanics, and probability
@@ -64,9 +64,9 @@ pub fn finite_expression(
     expression
         .validate(expression_limits)
         .map_err(ProbabilityError::Expression)?;
-    reject_pool_modifiers(expression)?;
 
     let mut tracker = ProbabilityTracker::new(limits, control)?;
+    reject_pool_modifiers(expression, &mut tracker)?;
     let node_count = expression.nodes().len();
     let requested_slots_memory = vector_storage_estimate::<DistributionSlot>(node_count)?;
     tracker.preflight_working_memory(requested_slots_memory)?;
@@ -253,12 +253,19 @@ pub fn finite_expression(
 /// Keep validation failures, modifier analysis limits, and probability budgets
 /// separate: the complete AST is validated before supported modifier shapes are
 /// recognized here.
-fn reject_pool_modifiers(expression: &Expression) -> Result<(), ProbabilityError> {
+fn reject_pool_modifiers(
+    expression: &Expression,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
     for node in expression.nodes() {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
         let ScalarNode::DicePool(pool) = node else {
             continue;
         };
         for (index, modifier) in pool.modifiers.iter().enumerate() {
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
             match modifier {
                 PoolModifier::FaceBound(_)
                 | PoolModifier::KeepHighest(_)
@@ -297,15 +304,23 @@ fn analyze_pool(
     if pool.modifiers.is_empty() {
         return analyze_unmodified_pool(pool, slots_memory, retained_pmf_memory, tracker);
     }
-    if pool.modifiers.iter().any(|modifier| {
-        matches!(
-            modifier,
+    let mut has_selection = false;
+    let mut count_condition = None;
+    for modifier in &pool.modifiers {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        match modifier {
             PoolModifier::KeepHighest(_)
-                | PoolModifier::KeepLowest(_)
-                | PoolModifier::DropHighest(_)
-                | PoolModifier::DropLowest(_)
-        )
-    }) {
+            | PoolModifier::KeepLowest(_)
+            | PoolModifier::DropHighest(_)
+            | PoolModifier::DropLowest(_) => has_selection = true,
+            PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {
+                count_condition = Some(*condition);
+            }
+            _ => {}
+        }
+    }
+    if has_selection {
         return super::fdn_selection::analyze_pool(
             pool,
             slots_memory,
@@ -313,12 +328,7 @@ fn analyze_pool(
             tracker,
         );
     }
-    if let Some(condition) = pool.modifiers.iter().find_map(|modifier| match modifier {
-        PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {
-            Some(*condition)
-        }
-        _ => None,
-    }) {
+    if let Some(condition) = count_condition {
         return analyze_counted_pool(pool, condition, slots_memory, retained_pmf_memory, tracker);
     }
     analyze_bounded_pool_sum(pool, slots_memory, retained_pmf_memory, tracker)
@@ -331,18 +341,24 @@ fn analyze_bounded_pool_sum(
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
     let (face_count, face_count_usize) = physical_face_count(&pool.faces)?;
-    let bound_count = pool
-        .modifiers
-        .iter()
-        .filter(|modifier| matches!(modifier, PoolModifier::FaceBound(_)))
-        .count();
-    let bound_work = u64::try_from(bound_count)
-        .ok()
-        .and_then(|bounds| bounds.checked_mul(face_count))
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "precharging FDN face-bound transforms",
-        })?;
-    tracker.charge_operations(bound_work)?;
+    let mut modifier_count = 0_u64;
+    for _modifier in &pool.modifiers {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        modifier_count =
+            modifier_count
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting FDN pool modifiers",
+                })?;
+    }
+    let modifier_work =
+        modifier_count
+            .checked_mul(face_count)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "precharging FDN face-bound transforms",
+            })?;
+    tracker.charge_operations(modifier_work)?;
     let transform = |value, tracker: &mut ProbabilityTracker<'_>| {
         apply_face_bounds(value, &pool.modifiers, tracker)
     };
@@ -449,15 +465,23 @@ fn count_matching_slots(
         u64::try_from(face_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting FDN physical slots to u64",
         })?;
-    let work_per_slot = modifiers
-        .iter()
-        .filter(|modifier| matches!(modifier, PoolModifier::FaceBound(_)))
-        .count()
-        .checked_add(1)
-        .and_then(|count| u64::try_from(count).ok())
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "counting FDN condition scan work",
-        })?;
+    let mut modifier_count = 0_u64;
+    for _modifier in modifiers {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        modifier_count =
+            modifier_count
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting FDN condition modifiers",
+                })?;
+    }
+    let work_per_slot =
+        modifier_count
+            .checked_add(2)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "counting FDN condition scan work",
+            })?;
     tracker.charge_operations(physical_slots.checked_mul(work_per_slot).ok_or(
         ProbabilityError::ArithmeticOverflow {
             operation: "precharging FDN condition scan",
@@ -486,9 +510,9 @@ fn apply_face_bounds(
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<i128, ProbabilityError> {
     for modifier in modifiers {
+        tracker.checkpoint()?;
         match modifier {
             PoolModifier::FaceBound(bound) => {
-                tracker.checkpoint()?;
                 value = match bound {
                     FaceBound::Minimum(minimum) => value.max(*minimum),
                     FaceBound::Maximum(maximum) => value.min(*maximum),

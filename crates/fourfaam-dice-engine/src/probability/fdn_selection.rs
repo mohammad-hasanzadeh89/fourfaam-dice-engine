@@ -23,13 +23,18 @@ pub(super) fn analyze_pool(
     retained_pmf_memory: u64,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
-    let first_selection = pool
-        .modifiers
-        .iter()
-        .position(is_selection)
-        .ok_or(ProbabilityError::AnalysisInvariant {
-            description: "selection analyzer received a pool without selection",
-        })?;
+    let mut first_selection = None;
+    for (index, modifier) in pool.modifiers.iter().enumerate() {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        if is_selection(modifier) {
+            first_selection = Some(index);
+            break;
+        }
+    }
+    let first_selection = first_selection.ok_or(ProbabilityError::AnalysisInvariant {
+        description: "selection analyzer received a pool without selection",
+    })?;
     let categories = collect_categories(pool, &pool.modifiers[..first_selection], tracker)?;
     let base_memory = slots_memory.checked_add(retained_pmf_memory).ok_or(
         ProbabilityError::ArithmeticOverflow {
@@ -47,12 +52,7 @@ pub(super) fn analyze_pool(
 
     tracker.replace_live_memory_floor(base_memory)?;
     if order_independent {
-        let pmf = analyze_histograms(
-            pool,
-            categories,
-            first_selection,
-            tracker,
-        )?;
+        let pmf = analyze_histograms(pool, categories, first_selection, tracker)?;
         tracker.replace_live_memory_floor(base_memory)?;
         Ok(pmf)
     } else {
@@ -83,11 +83,10 @@ fn collect_categories(
         .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "converting FDN selection face count to u64",
         })?;
-    let face_count = usize::try_from(face_count_u64).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+    let face_count =
+        usize::try_from(face_count_u64).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting FDN selection face count to usize",
-        }
-    })?;
+        })?;
     let values = match &pool.faces {
         PoolFaces::Standard { sides } => collect_categories_from_values(
             (1..=*sides).map(i128::from),
@@ -95,18 +94,12 @@ fn collect_categories(
             prefix_bounds,
             tracker,
         )?,
-        PoolFaces::Percentile => collect_categories_from_values(
-            1_i128..=100_i128,
-            face_count,
-            prefix_bounds,
-            tracker,
-        )?,
-        PoolFaces::Fate => collect_categories_from_values(
-            [-1_i128, 0, 1],
-            face_count,
-            prefix_bounds,
-            tracker,
-        )?,
+        PoolFaces::Percentile => {
+            collect_categories_from_values(1_i128..=100_i128, face_count, prefix_bounds, tracker)?
+        }
+        PoolFaces::Fate => {
+            collect_categories_from_values([-1_i128, 0, 1], face_count, prefix_bounds, tracker)?
+        }
         PoolFaces::Custom(values) => collect_categories_from_values(
             values.iter().copied(),
             face_count,
@@ -129,16 +122,14 @@ fn collect_categories_from_values(
         });
     }
     tracker.check_intermediate_states(face_count)?;
-    let face_count_u64 = u64::try_from(face_count).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+    let face_count_u64 =
+        u64::try_from(face_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting FDN selection face count to u64",
-        }
-    })?;
-    let bounds_per_face = u64::try_from(prefix_bounds.len()).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+        })?;
+    let bounds_per_face =
+        u64::try_from(prefix_bounds.len()).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "counting FDN selection prefix bounds",
-        }
-    })?;
+        })?;
     tracker.charge_operations(
         face_count_u64
             .checked_mul(bounds_per_face.checked_add(1).ok_or(
@@ -191,12 +182,11 @@ fn collect_categories_from_values(
         tracker.charge_operations(1)?;
         let (value, multiplicity) = categories[read];
         if write > 0 && categories[write - 1].0 == value {
-            categories[write - 1].1 = categories[write - 1]
-                .1
-                .checked_add(multiplicity)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
+            categories[write - 1].1 = categories[write - 1].1.checked_add(multiplicity).ok_or(
+                ProbabilityError::ArithmeticOverflow {
                     operation: "aggregating FDN physical selection slots",
-                })?;
+                },
+            )?;
         } else {
             categories[write] = (value, multiplicity);
             write += 1;
@@ -221,16 +211,16 @@ fn sum_is_order_independent(
 ) -> Result<bool, ProbabilityError> {
     let mut active = pool.count;
     for modifier in &pool.modifiers[first_selection..] {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
         if let Some(requested) = selection_count(modifier) {
             active = match modifier {
                 PoolModifier::KeepHighest(_) | PoolModifier::KeepLowest(_) => requested,
-                PoolModifier::DropHighest(_) | PoolModifier::DropLowest(_) => {
-                    active.checked_sub(requested).ok_or(
-                        ProbabilityError::AnalysisInvariant {
-                            description: "validated FDN selection underflowed active pool size",
-                        },
-                    )?
-                }
+                PoolModifier::DropHighest(_) | PoolModifier::DropLowest(_) => active
+                    .checked_sub(requested)
+                    .ok_or(ProbabilityError::AnalysisInvariant {
+                        description: "validated FDN selection underflowed active pool size",
+                    })?,
                 _ => active,
             };
         }
@@ -245,9 +235,9 @@ fn sum_is_order_independent(
         tracker.charge_operations(1)?;
         let mut value = *initial;
         for modifier in &pool.modifiers[first_selection..] {
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
             if let PoolModifier::FaceBound(bound) = modifier {
-                tracker.checkpoint()?;
-                tracker.charge_operations(1)?;
                 value = match bound {
                     FaceBound::Minimum(bound) => value.max(*bound),
                     FaceBound::Maximum(bound) => value.min(*bound),
@@ -260,12 +250,8 @@ fn sum_is_order_independent(
     let active = i128::from(active);
     let max_positive = maximum.max(0);
     let min_negative = minimum.min(0);
-    let positive_safe = max_positive
-        .checked_mul(active)
-        .is_some_and(|sum| sum <= i128::MAX);
-    let negative_safe = min_negative
-        .checked_mul(active)
-        .is_some_and(|sum| sum >= i128::MIN);
+    let positive_safe = max_positive.checked_mul(active).is_some();
+    let negative_safe = min_negative.checked_mul(active).is_some();
     Ok(positive_safe && negative_safe)
 }
 
@@ -309,17 +295,23 @@ fn analyze_histograms(
             collection: "FDN selection histogram",
         })?;
     let scratch_memory = vector_storage_estimate::<u64>(allocations.capacity())?
-        .checked_add(vector_storage_estimate::<(i128, u64)>(histogram.capacity())?)
+        .checked_add(vector_storage_estimate::<(i128, u64)>(
+            histogram.capacity(),
+        )?)
         .and_then(|memory| memory.checked_add(category_memory))
         .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "estimating FDN histogram selection memory",
         })?;
     tracker.observe_live_memory(scratch_memory)?;
-    let denominator = bigint_power(u64::from(pool.faces.face_count().ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "converting FDN physical face count for histogram denominator",
-        },
-    )?), pool.count, tracker)?;
+    let denominator = bigint_power(
+        pool.faces
+            .face_count()
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "converting FDN physical face count for histogram denominator",
+            })?,
+        pool.count,
+        tracker,
+    )?;
     let denominator_memory = bigint_payload_estimate(denominator.bits())?;
     tracker.observe_live_memory(scratch_memory.checked_add(denominator_memory).ok_or(
         ProbabilityError::ArithmeticOverflow {
@@ -347,26 +339,30 @@ fn analyze_histograms(
     let mut outcomes_payload_memory = 0_u64;
     while let Some((outcome, weight)) = rows.next_row(tracker)? {
         let incoming_payload = bigint_payload_estimate(weight.bits())?;
-        let next_length = weighted_outcomes.len().checked_add(1).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "counting FDN histogram result rows",
-            },
-        )?;
+        let next_length =
+            weighted_outcomes
+                .len()
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting FDN histogram result rows",
+                })?;
         tracker.check_intermediate_states(next_length)?;
         if next_length > weighted_outcomes.capacity() {
             let target = if weighted_outcomes.capacity() == 0 {
                 4
             } else {
-                weighted_outcomes.capacity().checked_mul(2).unwrap_or(next_length).max(next_length)
+                weighted_outcomes
+                    .capacity()
+                    .checked_mul(2)
+                    .unwrap_or(next_length)
+                    .max(next_length)
             };
             let requested = vector_storage_estimate::<(i128, BigInt)>(target)?;
-            tracker.preflight_working_memory(
-                requested.checked_add(incoming_payload).ok_or(
-                    ProbabilityError::ArithmeticOverflow {
-                        operation: "preflighting FDN histogram outcome storage",
-                    },
-                )?,
-            )?;
+            tracker.preflight_working_memory(requested.checked_add(incoming_payload).ok_or(
+                ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting FDN histogram outcome storage",
+                },
+            )?)?;
             weighted_outcomes
                 .try_reserve_exact(target - weighted_outcomes.len())
                 .map_err(|_| ProbabilityError::AllocationFailed {
@@ -392,9 +388,8 @@ fn analyze_histograms(
         )?;
         weighted_outcomes.push((outcome, weight));
     }
-    let denominator = rows.denominator.clone();
+    let denominator = core::mem::replace(&mut rows.denominator, BigInt::zero());
     let denominator_bytes = bigint_payload_estimate(denominator.bits())?;
-    tracker.preflight_working_memory(denominator_bytes)?;
     drop(rows);
     fallible_sort_by(
         &mut weighted_outcomes,
@@ -487,11 +482,12 @@ impl HistogramRows<'_> {
             weight = bigint_multiply(&weight, &ways, tracker)?;
             let slot_ways = bigint_power(*physical_weight, *selected, tracker)?;
             weight = bigint_multiply(&weight, &slot_ways, tracker)?;
-            remaining = remaining.checked_sub(*selected).ok_or(
-                ProbabilityError::AnalysisInvariant {
-                    description: "FDN histogram remaining-dice count underflowed",
-                },
-            )?;
+            remaining =
+                remaining
+                    .checked_sub(*selected)
+                    .ok_or(ProbabilityError::AnalysisInvariant {
+                        description: "FDN histogram remaining-dice count underflowed",
+                    })?;
             if index + 1 == self.categories.len() && remaining != 0 {
                 return Err(ProbabilityError::AnalysisInvariant {
                     description: "FDN histogram does not allocate every die",
@@ -616,23 +612,24 @@ fn advance_composition(
         for count in allocations.iter().take(index) {
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
-            prefix = prefix.checked_add(*count).ok_or(
-                ProbabilityError::ArithmeticOverflow {
-                    operation: "advancing FDN histogram composition",
-                },
-            )?;
-        }
-        let maximum = total.checked_sub(prefix).ok_or(
-            ProbabilityError::AnalysisInvariant {
-                description: "FDN histogram composition prefix exceeds total",
-            },
-        )?;
-        if allocations[index] < maximum {
-            allocations[index] = allocations[index]
-                .checked_add(1)
+            prefix = prefix
+                .checked_add(*count)
                 .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "incrementing FDN histogram composition",
+                    operation: "advancing FDN histogram composition",
                 })?;
+        }
+        let maximum = total
+            .checked_sub(prefix)
+            .ok_or(ProbabilityError::AnalysisInvariant {
+                description: "FDN histogram composition prefix exceeds total",
+            })?;
+        if allocations[index] < maximum {
+            allocations[index] =
+                allocations[index]
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "incrementing FDN histogram composition",
+                    })?;
             let prefix_end = allocations.len() - 1;
             for count in allocations.iter_mut().take(prefix_end).skip(index + 1) {
                 tracker.checkpoint()?;
@@ -643,17 +640,19 @@ fn advance_composition(
             for count in allocations.iter().take(prefix_end) {
                 tracker.checkpoint()?;
                 tracker.charge_operations(1)?;
-                prefix = prefix.checked_add(*count).ok_or(
-                    ProbabilityError::ArithmeticOverflow {
-                        operation: "resetting FDN histogram composition suffix",
-                    },
-                )?;
+                prefix =
+                    prefix
+                        .checked_add(*count)
+                        .ok_or(ProbabilityError::ArithmeticOverflow {
+                            operation: "resetting FDN histogram composition suffix",
+                        })?;
             }
-            allocations[allocations.len() - 1] = total.checked_sub(prefix).ok_or(
-                ProbabilityError::AnalysisInvariant {
-                    description: "FDN histogram suffix exceeds total dice",
-                },
-            )?;
+            allocations[allocations.len() - 1] =
+                total
+                    .checked_sub(prefix)
+                    .ok_or(ProbabilityError::AnalysisInvariant {
+                        description: "FDN histogram suffix exceeds total dice",
+                    })?;
             return Ok(());
         }
     }
@@ -667,6 +666,8 @@ fn apply_histogram_modifiers(
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<i128, ProbabilityError> {
     for modifier in modifiers {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
         match modifier {
             PoolModifier::FaceBound(bound) => {
                 for (value, _) in histogram.iter_mut() {
@@ -719,16 +720,17 @@ fn apply_histogram_modifiers(
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
         let frequency = i128::from(*frequency);
-        let contribution = value.checked_mul(frequency).ok_or(
-            ProbabilityError::AnalysisInvariant {
-                description: "proved-safe FDN histogram contribution overflowed",
-            },
-        )?;
-        sum = sum.checked_add(contribution).ok_or(
-            ProbabilityError::AnalysisInvariant {
+        let contribution =
+            value
+                .checked_mul(frequency)
+                .ok_or(ProbabilityError::AnalysisInvariant {
+                    description: "proved-safe FDN histogram contribution overflowed",
+                })?;
+        sum = sum
+            .checked_add(contribution)
+            .ok_or(ProbabilityError::AnalysisInvariant {
                 description: "proved-safe FDN histogram sum overflowed",
-            },
-        )?;
+            })?;
     }
     Ok(sum)
 }
@@ -747,12 +749,11 @@ fn compact_histogram(
             continue;
         }
         if write > 0 && histogram[write - 1].0 == value {
-            histogram[write - 1].1 = histogram[write - 1]
-                .1
-                .checked_add(count)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
+            histogram[write - 1].1 = histogram[write - 1].1.checked_add(count).ok_or(
+                ProbabilityError::ArithmeticOverflow {
                     operation: "aggregating bounded FDN selection histogram",
-                })?;
+                },
+            )?;
         } else {
             histogram[write] = (value, count);
             write += 1;
@@ -780,24 +781,28 @@ fn select_histogram(
     for (_, count) in histogram.iter() {
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
-        active = active.checked_add(*count).ok_or(
-            ProbabilityError::ArithmeticOverflow {
+        active = active
+            .checked_add(*count)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
                 operation: "counting active FDN selection histogram values",
-            },
-        )?;
+            })?;
     }
     let (remove_low, remove_high) = match selection {
         Selection::KeepHighest => (
-            active.checked_sub(requested).ok_or(ProbabilityError::AnalysisInvariant {
-                description: "validated FDN keep-highest exceeds active histogram",
-            })?,
+            active
+                .checked_sub(requested)
+                .ok_or(ProbabilityError::AnalysisInvariant {
+                    description: "validated FDN keep-highest exceeds active histogram",
+                })?,
             0,
         ),
         Selection::KeepLowest => (
             0,
-            active.checked_sub(requested).ok_or(ProbabilityError::AnalysisInvariant {
-                description: "validated FDN keep-lowest exceeds active histogram",
-            })?,
+            active
+                .checked_sub(requested)
+                .ok_or(ProbabilityError::AnalysisInvariant {
+                    description: "validated FDN keep-lowest exceeds active histogram",
+                })?,
         ),
         Selection::DropHighest => (0, requested),
         Selection::DropLowest => (requested, 0),
@@ -890,12 +895,12 @@ fn bigint_multiply(
 ) -> Result<BigInt, ProbabilityError> {
     tracker.checkpoint()?;
     tracker.charge_operations(1)?;
-    let bits = left
-        .bits()
-        .checked_add(right.bits())
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "preflighting FDN selection integer multiplication",
-        })?;
+    let bits =
+        left.bits()
+            .checked_add(right.bits())
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "preflighting FDN selection integer multiplication",
+            })?;
     tracker.check_bits(bits)?;
     let scratch = bigint_payload_estimate(bits)?.checked_mul(3).ok_or(
         ProbabilityError::ArithmeticOverflow {
@@ -915,13 +920,11 @@ fn bigint_add(
 ) -> Result<BigInt, ProbabilityError> {
     tracker.checkpoint()?;
     tracker.charge_operations(1)?;
-    let bits = left
-        .bits()
-        .max(right.bits())
-        .checked_add(1)
-        .ok_or(ProbabilityError::ArithmeticOverflow {
+    let bits = left.bits().max(right.bits()).checked_add(1).ok_or(
+        ProbabilityError::ArithmeticOverflow {
             operation: "preflighting FDN selection integer addition",
-        })?;
+        },
+    )?;
     tracker.check_bits(bits)?;
     tracker.preflight_working_memory(bigint_payload_estimate(bits)?.checked_mul(2).ok_or(
         ProbabilityError::ArithmeticOverflow {
@@ -945,11 +948,13 @@ fn bigint_divide_exact_u64(
     }
     tracker.checkpoint()?;
     tracker.charge_operations(1)?;
-    tracker.preflight_working_memory(bigint_payload_estimate(value.bits())?.checked_mul(2).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "estimating FDN histogram exact division scratch",
-        },
-    )?)?;
+    tracker.preflight_working_memory(
+        bigint_payload_estimate(value.bits())?
+            .checked_mul(2)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating FDN histogram exact division scratch",
+            })?,
+    )?;
     let result = value / BigInt::from(divisor);
     tracker.check_bits(result.bits())?;
     Ok(result)
@@ -963,6 +968,18 @@ fn analyze_ordered_states(
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
     let category_memory = vector_storage_estimate::<(i128, u64)>(categories.capacity())?;
     tracker.observe_live_memory(category_memory)?;
+    let mut maximum_multiplicity = 0_u64;
+    for (_, multiplicity) in &categories {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        maximum_multiplicity = maximum_multiplicity.max(*multiplicity);
+    }
+    if maximum_multiplicity == 0 {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "ordered FDN selection has no physical multiplicities",
+        });
+    }
+    let maximum_multiplicity_bits = u64::from(u64::BITS - maximum_multiplicity.leading_zeros());
     let initial_memory = vector_storage_estimate::<OrderedState>(1)?
         .checked_add(bigint_payload_estimate(1)?)
         .ok_or(ProbabilityError::ArithmeticOverflow {
@@ -989,27 +1006,24 @@ fn analyze_ordered_states(
 
     for _ in 0..pool.count {
         tracker.checkpoint()?;
-        let pair_count = states
-            .len()
-            .checked_mul(categories.len())
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "counting ordered FDN selection transitions",
-            })?;
-        tracker.check_intermediate_states(pair_count)?;
-        let pair_count_u64 = u64::try_from(pair_count).map_err(|_| {
+        let pair_count = states.len().checked_mul(categories.len()).ok_or(
             ProbabilityError::ArithmeticOverflow {
+                operation: "counting ordered FDN selection transitions",
+            },
+        )?;
+        tracker.check_intermediate_states(pair_count)?;
+        let pair_count_u64 =
+            u64::try_from(pair_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
                 operation: "converting ordered FDN selection transition count",
-            }
-        })?;
+            })?;
         tracker.charge_operations(pair_count_u64)?;
-        let next_length = states
-            .first()
-            .map_or(1, |state| state.values.len().checked_add(1).unwrap_or(usize::MAX));
-        if next_length == usize::MAX {
-            return Err(ProbabilityError::ArithmeticOverflow {
-                operation: "growing ordered FDN selection history",
-            });
+        let next_length = match states.first() {
+            Some(state) => state.values.len().checked_add(1),
+            None => Some(1),
         }
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "growing ordered FDN selection history",
+        })?;
         let next_length_bytes = vector_storage_estimate::<i128>(next_length)?;
         let mut maximum_weight_bits = 1_u64;
         for state in &states {
@@ -1017,8 +1031,11 @@ fn analyze_ordered_states(
             tracker.charge_operations(1)?;
             maximum_weight_bits = maximum_weight_bits.max(state.weight.bits());
         }
+        // Adding operand widths conservatively bounds a product; the one-bit
+        // width of singleton multiplicities avoids charging as if every face
+        // had a full-width u64 multiplicity.
         let maximum_weight_bits = maximum_weight_bits
-            .checked_add(u64::from(u64::BITS))
+            .checked_add(maximum_multiplicity_bits)
             .ok_or(ProbabilityError::ArithmeticOverflow {
                 operation: "preflighting ordered FDN selection history weights",
             })?;
@@ -1026,26 +1043,23 @@ fn analyze_ordered_states(
         let projected_each = next_length_bytes
             .checked_add(bigint_payload_estimate(maximum_weight_bits)?)
             .and_then(|bytes| {
-                bytes.checked_add(
-                    u64::try_from(core::mem::size_of::<OrderedState>())
-                        .ok()?,
-                )
+                bytes.checked_add(u64::try_from(core::mem::size_of::<OrderedState>()).ok()?)
             })
             .ok_or(ProbabilityError::ArithmeticOverflow {
                 operation: "estimating ordered FDN selection candidates",
             })?;
-        let projected = projected_each
-            .checked_mul(pair_count_u64)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
+        let projected = projected_each.checked_mul(pair_count_u64).ok_or(
+            ProbabilityError::ArithmeticOverflow {
                 operation: "estimating ordered FDN selection candidate storage",
-            })?;
+            },
+        )?;
         tracker.preflight_working_memory(projected)?;
         let mut candidates = Vec::new();
-        candidates
-            .try_reserve_exact(pair_count)
-            .map_err(|_| ProbabilityError::AllocationFailed {
+        candidates.try_reserve_exact(pair_count).map_err(|_| {
+            ProbabilityError::AllocationFailed {
                 collection: "ordered FDN selection candidate states",
-            })?;
+            }
+        })?;
         let mut candidate_memory = vector_storage_estimate::<OrderedState>(candidates.capacity())?;
         tracker.observe_live_memory(
             category_memory
@@ -1059,20 +1073,29 @@ fn analyze_ordered_states(
         for state in &states {
             for (face_value, face_multiplicity) in &categories {
                 tracker.checkpoint()?;
+                let copied_length = u64::try_from(state.values.len()).map_err(|_| {
+                    ProbabilityError::ArithmeticOverflow {
+                        operation: "counting ordered FDN history copy work",
+                    }
+                })?;
+                tracker.charge_operations(copied_length)?;
                 let mut values = Vec::new();
-                values
-                    .try_reserve_exact(next_length)
-                    .map_err(|_| ProbabilityError::AllocationFailed {
+                values.try_reserve_exact(next_length).map_err(|_| {
+                    ProbabilityError::AllocationFailed {
                         collection: "ordered FDN selection history values",
-                    })?;
-                values.extend_from_slice(&state.values);
+                    }
+                })?;
+                for value in &state.values {
+                    tracker.checkpoint()?;
+                    values.push(*value);
+                }
                 values.push(*face_value);
                 let values_memory = vector_storage_estimate::<i128>(values.capacity())?;
-                candidate_memory = candidate_memory
-                    .checked_add(values_memory)
-                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                candidate_memory = candidate_memory.checked_add(values_memory).ok_or(
+                    ProbabilityError::ArithmeticOverflow {
                         operation: "counting ordered FDN candidate values",
-                    })?;
+                    },
+                )?;
                 tracker.observe_live_memory(
                     category_memory
                         .checked_add(state_memory)
@@ -1084,11 +1107,11 @@ fn analyze_ordered_states(
                 let factor = BigInt::from(*face_multiplicity);
                 let weight = bigint_multiply(&state.weight, &factor, tracker)?;
                 let weight_memory = bigint_payload_estimate(weight.bits())?;
-                candidate_memory = candidate_memory
-                    .checked_add(weight_memory)
-                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                candidate_memory = candidate_memory.checked_add(weight_memory).ok_or(
+                    ProbabilityError::ArithmeticOverflow {
                         operation: "counting ordered FDN candidate storage",
-                    })?;
+                    },
+                )?;
                 tracker.observe_live_memory(
                     category_memory
                         .checked_add(state_memory)
@@ -1148,33 +1171,34 @@ fn analyze_ordered_states(
         }
     }
     let denominator = bigint_power(
-        pool.faces.face_count().ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "converting FDN physical face count for ordered denominator",
-        })?,
+        pool.faces
+            .face_count()
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "converting FDN physical face count for ordered denominator",
+            })?,
         pool.count,
         tracker,
     )?;
+    let denominator_memory = bigint_payload_estimate(denominator.bits())?;
+    let failure_weight_memory = bigint_payload_estimate(failure_weight.bits())?;
+    tracker.preflight_working_memory(denominator_memory)?;
     let failure_mass = ExactProbability::new_raw(failure_weight, denominator.clone());
-    let denominator_bits = denominator.bits();
-    let denominator_memory = bigint_payload_estimate(denominator_bits)?;
-    tracker.observe_live_memory(
-        category_memory
-            .checked_add(state_memory)
-            .and_then(|memory| memory.checked_add(scratch_memory))
-            .and_then(|memory| memory.checked_add(denominator_memory))
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating ordered FDN selection PMF input",
-            })?,
-    )?;
-
-    let base_memory = tracker.live_memory_floor();
+    let failure_mass_memory = failure_weight_memory
+        .checked_add(denominator_memory)
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "estimating ordered FDN failure mass",
+        })?;
     let input_memory = category_memory
         .checked_add(state_memory)
         .and_then(|memory| memory.checked_add(scratch_memory))
         .and_then(|memory| memory.checked_add(denominator_memory))
+        .and_then(|memory| memory.checked_add(failure_mass_memory))
         .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "retaining ordered FDN inputs during PMF construction",
+            operation: "estimating ordered FDN selection PMF input",
         })?;
+    tracker.observe_live_memory(input_memory)?;
+
+    let base_memory = tracker.live_memory_floor();
     tracker.set_live_memory_floor(base_memory.checked_add(input_memory).ok_or(
         ProbabilityError::ArithmeticOverflow {
             operation: "retaining ordered FDN inputs during PMF construction",
@@ -1209,11 +1233,12 @@ impl IntegerWeightedRows<'_> {
         let Some((outcome, weight)) = self.outcomes.get(self.index) else {
             return Ok(None);
         };
-        self.index = self.index.checked_add(1).ok_or(
-            ProbabilityError::ArithmeticOverflow {
+        self.index = self
+            .index
+            .checked_add(1)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
                 operation: "advancing aggregated FDN histogram outcomes",
-            },
-        )?;
+            })?;
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
         let mass_memory = bigint_payload_estimate(weight.bits())?
@@ -1288,21 +1313,18 @@ fn sort_ordered_states(
                 .ok_or(ProbabilityError::ArithmeticOverflow {
                     operation: "indexing ordered FDN selection sort",
                 })?;
-            let right = left.checked_add(1).ok_or(
-                ProbabilityError::ArithmeticOverflow {
+            let right = left
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
                     operation: "indexing ordered FDN selection sort",
-                },
-            )?;
+                })?;
             let mut larger = left;
             if right < end
-                && compare_ordered_states(&values[left], &values[right], tracker)?
-                    == Ordering::Less
+                && compare_ordered_states(&values[left], &values[right], tracker)? == Ordering::Less
             {
                 larger = right;
             }
-            if compare_ordered_states(&values[root], &values[larger], tracker)?
-                != Ordering::Less
-            {
+            if compare_ordered_states(&values[root], &values[larger], tracker)? != Ordering::Less {
                 break;
             }
             values.swap(root, larger);
@@ -1335,11 +1357,8 @@ fn aggregate_ordered_states(
             false
         };
         if duplicate {
-            states[write - 1].weight = bigint_add(
-                &states[write - 1].weight,
-                &states[read].weight,
-                tracker,
-            )?;
+            states[write - 1].weight =
+                bigint_add(&states[write - 1].weight, &states[read].weight, tracker)?;
         } else {
             if write != read {
                 states.swap(write, read);
@@ -1361,11 +1380,10 @@ impl OrderedSelectionScratch {
         maximum_count: u64,
         tracker: &mut ProbabilityTracker<'_>,
     ) -> Result<Self, ProbabilityError> {
-        let maximum_count = usize::try_from(maximum_count).map_err(|_| {
-            ProbabilityError::ArithmeticOverflow {
+        let maximum_count =
+            usize::try_from(maximum_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
                 operation: "converting ordered FDN selection scratch length",
-            }
-        })?;
+            })?;
         tracker.check_intermediate_states(maximum_count)?;
         let requested = vector_storage_estimate::<usize>(maximum_count)?
             .checked_add(vector_storage_estimate::<u8>(maximum_count)?)
@@ -1374,18 +1392,18 @@ impl OrderedSelectionScratch {
             })?;
         tracker.preflight_working_memory(requested)?;
         let mut indices = Vec::new();
-        indices
-            .try_reserve_exact(maximum_count)
-            .map_err(|_| ProbabilityError::AllocationFailed {
+        indices.try_reserve_exact(maximum_count).map_err(|_| {
+            ProbabilityError::AllocationFailed {
                 collection: "ordered FDN selection indices",
-            })?;
+            }
+        })?;
         indices.resize(maximum_count, 0);
         let mut dropped = Vec::new();
-        dropped
-            .try_reserve_exact(maximum_count)
-            .map_err(|_| ProbabilityError::AllocationFailed {
+        dropped.try_reserve_exact(maximum_count).map_err(|_| {
+            ProbabilityError::AllocationFailed {
                 collection: "ordered FDN selection flags",
-            })?;
+            }
+        })?;
         dropped.resize(maximum_count, 0);
         Ok(Self { indices, dropped })
     }
@@ -1406,6 +1424,8 @@ fn apply_ordered_modifiers(
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<Option<i128>, ProbabilityError> {
     for modifier in modifiers {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
         match modifier {
             PoolModifier::FaceBound(bound) => {
                 for value in values.iter_mut() {
@@ -1435,11 +1455,12 @@ fn apply_ordered_modifiers(
                     tracker.checkpoint()?;
                     tracker.charge_operations(1)?;
                     if condition.comparison.matches(*value, condition.value) {
-                        count = count.checked_add(1).ok_or(
-                            ProbabilityError::ArithmeticOverflow {
-                                operation: "counting ordered FDN selection matches",
-                            },
-                        )?;
+                        count =
+                            count
+                                .checked_add(1)
+                                .ok_or(ProbabilityError::ArithmeticOverflow {
+                                    operation: "counting ordered FDN selection matches",
+                                })?;
                     }
                 }
                 return Ok(Some(i128::from(count)));
@@ -1470,16 +1491,14 @@ fn apply_ordered_selection(
     scratch: &mut OrderedSelectionScratch,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<(), ProbabilityError> {
-    let active_count = u64::try_from(values.len()).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+    let active_count =
+        u64::try_from(values.len()).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting ordered FDN active selection size",
-        }
-    })?;
-    let requested = usize::try_from(requested).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+        })?;
+    let requested =
+        usize::try_from(requested).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting ordered FDN selection request",
-        }
-    })?;
+        })?;
     if requested > values.len() || values.len() > scratch.indices.len() {
         return Err(ProbabilityError::AnalysisInvariant {
             description: "validated ordered FDN selection exceeds scratch or active size",
@@ -1490,11 +1509,13 @@ fn apply_ordered_selection(
         Selection::KeepHighest | Selection::KeepLowest => values.len() - requested,
         Selection::DropHighest | Selection::DropLowest => requested,
     };
-    let keep_count = values.len().checked_sub(drop_count).ok_or(
-        ProbabilityError::AnalysisInvariant {
-            description: "ordered FDN selection survivor count underflowed",
-        },
-    )?;
+    let keep_count =
+        values
+            .len()
+            .checked_sub(drop_count)
+            .ok_or(ProbabilityError::AnalysisInvariant {
+                description: "ordered FDN selection survivor count underflowed",
+            })?;
     tracker.charge_operations(active_count)?;
     for (index, position) in scratch.indices.iter_mut().take(values.len()).enumerate() {
         tracker.checkpoint()?;
@@ -1517,10 +1538,20 @@ fn apply_ordered_selection(
         )?;
     }
     let drop_from_ranked = matches!(selection, Selection::DropHighest | Selection::DropLowest);
-    for (rank, position) in scratch.indices.iter().copied().take(values.len()).enumerate() {
+    for (rank, position) in scratch
+        .indices
+        .iter()
+        .copied()
+        .take(values.len())
+        .enumerate()
+    {
         tracker.checkpoint()?;
         let selected = rank < select_count;
-        let is_dropped = if drop_from_ranked { selected } else { !selected };
+        let is_dropped = if drop_from_ranked {
+            selected
+        } else {
+            !selected
+        };
         scratch.dropped[position] = u8::from(is_dropped);
     }
     let mut write = 0_usize;
@@ -1553,11 +1584,12 @@ impl OrderedRows<'_> {
         tracker: &mut ProbabilityTracker<'_>,
     ) -> Result<Option<(ExactRational, ExactProbability)>, ProbabilityError> {
         while let Some(state) = self.states.get(self.index) {
-            self.index = self.index.checked_add(1).ok_or(
-                ProbabilityError::ArithmeticOverflow {
+            self.index = self
+                .index
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
                     operation: "advancing ordered FDN selection PMF rows",
-                },
-            )?;
+                })?;
             tracker.checkpoint()?;
             let Some(outcome) = state.outcome else {
                 continue;

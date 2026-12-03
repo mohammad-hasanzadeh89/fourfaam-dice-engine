@@ -335,7 +335,7 @@ fn nonempty_scalar_preflight_precharges_and_checkpoints_before_row_inspection() 
     let single_pool_operations = analyze(&pool_expression(1, PoolFaces::Standard { sides: 2 }))
         .usage()
         .elementary_operations;
-    let before_preflight = single_pool_operations * 2 + 1; // both leaves and root visit
+    let before_preflight = single_pool_operations * 2 + 2; // two pools plus root validation/visit
     let combination_count = 4_u64;
     let scan_rows = 4_u64;
     let preflight_operations = before_preflight + combination_count * 2 + scan_rows;
@@ -635,7 +635,10 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
         .pool(
             2,
             PoolFaces::Standard { sides: 6 },
-            vec![PoolModifier::KeepHighest(1)],
+            vec![PoolModifier::Explode {
+                condition: None,
+                max_extra_rolls: Some(1),
+            }],
         )
         .unwrap();
     let expression = builder.build(pool).unwrap();
@@ -704,7 +707,10 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
                 2,
                 PoolFaces::Standard { sides: 6 },
                 vec![
-                    PoolModifier::KeepHighest(1),
+                    PoolModifier::Explode {
+                        condition: None,
+                        max_extra_rolls: Some(1),
+                    },
                     PoolModifier::Explode {
                         condition: None,
                         max_extra_rolls: None,

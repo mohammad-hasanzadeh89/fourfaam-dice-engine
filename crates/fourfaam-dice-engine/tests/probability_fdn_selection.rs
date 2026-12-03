@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
+use fourfaam_dice_engine::RawU64Rng;
 use fourfaam_dice_engine::exact::{ExactRational, RoundingConfig};
 use fourfaam_dice_engine::fdn::{
     Comparison, Condition, EvaluationConfig, Expression, ExpressionBuilder, ExpressionLimits,
@@ -12,7 +13,6 @@ use fourfaam_dice_engine::probability::{
     BigInt, ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError, ProbabilityLimits,
     ProbabilityResource, finite_expression,
 };
-use fourfaam_dice_engine::RawU64Rng;
 
 fn q(numerator: impl Into<BigInt>, denominator: impl Into<BigInt>) -> ExactProbability {
     ExactProbability::new(numerator.into(), denominator.into())
@@ -72,17 +72,18 @@ fn runtime_outcome(expression: &Expression, indices: &[usize], face_count: usize
         })
 }
 
-fn reference_outcome(
-    mut values: Vec<i128>,
-    modifiers: &[PoolModifier],
-) -> Option<i128> {
+fn reference_outcome(mut values: Vec<i128>, modifiers: &[PoolModifier]) -> Option<i128> {
     for modifier in modifiers {
         match modifier {
             PoolModifier::FaceBound(FaceBound::Minimum(minimum)) => {
-                values.iter_mut().for_each(|value| *value = (*value).max(*minimum));
+                values
+                    .iter_mut()
+                    .for_each(|value| *value = (*value).max(*minimum));
             }
             PoolModifier::FaceBound(FaceBound::Maximum(maximum)) => {
-                values.iter_mut().for_each(|value| *value = (*value).min(*maximum));
+                values
+                    .iter_mut()
+                    .for_each(|value| *value = (*value).min(*maximum));
             }
             PoolModifier::KeepHighest(requested)
             | PoolModifier::KeepLowest(requested)
@@ -106,11 +107,7 @@ fn reference_outcome(
                     modifier,
                     PoolModifier::KeepHighest(_) | PoolModifier::KeepLowest(_)
                 );
-                let selected_count = if keep {
-                    requested
-                } else {
-                    requested
-                };
+                let selected_count = if keep { requested } else { requested };
                 let mut dropped = vec![false; values.len()];
                 for (rank, position) in ranked.into_iter().enumerate() {
                     let selected = rank < selected_count;
@@ -160,7 +157,10 @@ fn assert_matches_ordered_slots(
         }
         let values = indices.iter().map(|index| face_values[*index]).collect();
         let reference = reference_outcome(values, &modifiers);
-        assert_eq!(runtime_outcome(&expression, &indices, face_values.len()), reference);
+        assert_eq!(
+            runtime_outcome(&expression, &indices, face_values.len()),
+            reference
+        );
         if let Some(outcome) = reference {
             *expected.entry(outcome).or_default() += 1;
         } else {
@@ -203,8 +203,14 @@ fn normative_keep_highest_and_keep_lowest_expectations_match() {
     assert_eq!(expectation(&low), q(11_347, 1_296));
     assert_eq!(high.failure_mass(), &q(0, 1));
     assert_eq!(low.failure_mass(), &q(0, 1));
-    assert_eq!(high.rows().next().unwrap().0, &ExactRational::from_integer(3));
-    assert_eq!(high.rows().next_back().unwrap().0, &ExactRational::from_integer(18));
+    assert_eq!(
+        high.rows().next().unwrap().0,
+        &ExactRational::from_integer(3)
+    );
+    assert_eq!(
+        high.rows().next_back().unwrap().0,
+        &ExactRational::from_integer(18)
+    );
 }
 
 #[test]
@@ -216,7 +222,10 @@ fn all_selection_kinds_compose_with_bounds_counts_and_tied_custom_faces() {
         PoolModifier::DropHighest(1),
         PoolModifier::DropLowest(1),
     ] {
-        let count_modifier = if matches!(selection, PoolModifier::KeepHighest(_) | PoolModifier::DropLowest(_)) {
+        let count_modifier = if matches!(
+            selection,
+            PoolModifier::KeepHighest(_) | PoolModifier::DropLowest(_)
+        ) {
             PoolModifier::CountSuccess(condition)
         } else {
             PoolModifier::CountFailure(condition)
@@ -256,6 +265,114 @@ fn order_sensitive_checked_prefix_overflow_is_preserved_as_failure_mass() {
     );
     assert!(pmf.failure_mass() > &q(0, 1));
     assert!(pmf.failure_mass() < &q(1, 1));
+}
+
+#[test]
+fn empty_active_selection_modifier_dispatch_is_budgeted_and_cancellable() {
+    let one_modifier = make_pool(1, vec![1], vec![PoolModifier::KeepHighest(0)]);
+    let many_modifiers = make_pool(1, vec![1], vec![PoolModifier::KeepHighest(0); 1_000]);
+    let small = analyze(&one_modifier);
+    let large = analyze(&many_modifiers);
+    assert_eq!(small.rows().count(), 1);
+    assert_eq!(large.rows().count(), 1);
+    assert_eq!(
+        small.rows().next().unwrap().0,
+        large.rows().next().unwrap().0
+    );
+    assert_eq!(small.failure_mass(), large.failure_mass());
+    assert!(large.usage().elementary_operations > small.usage().elementary_operations);
+
+    let limits = ProbabilityLimits {
+        max_elementary_operations: Some(small.usage().elementary_operations),
+        ..ProbabilityLimits::default()
+    };
+    assert!(matches!(
+        finite_expression(
+            &many_modifiers,
+            ExpressionLimits::default(),
+            RoundingConfig::default(),
+            limits,
+            ProbabilityControl::new(),
+        ),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::ElementaryOperations,
+            ..
+        })
+    ));
+
+    let mut checkpoints = 0;
+    let mut cancel = |_progress| {
+        checkpoints += 1;
+        if checkpoints == 20 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    assert_eq!(
+        finite_expression(
+            &many_modifiers,
+            ExpressionLimits::default(),
+            RoundingConfig::default(),
+            ProbabilityLimits::default(),
+            ProbabilityControl::new().with_progress(&mut cancel),
+        ),
+        Err(ProbabilityError::Cancelled)
+    );
+    assert_eq!(checkpoints, 20);
+}
+
+#[test]
+fn ordered_frontier_uses_physical_multiplicity_width_for_bit_preflight() {
+    let expression = make_pool(
+        4,
+        vec![i128::MAX, 1, -1, -2],
+        vec![PoolModifier::KeepHighest(3)],
+    );
+    let default = analyze(&expression);
+    assert_eq!(default.failure_mass(), &q(107, 256));
+
+    for bit_limit in [17, 9] {
+        let pmf = finite_expression(
+            &expression,
+            ExpressionLimits::default(),
+            RoundingConfig::default(),
+            ProbabilityLimits {
+                max_numerator_denominator_bits: Some(bit_limit),
+                ..ProbabilityLimits::default()
+            },
+            ProbabilityControl::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            pmf.rows()
+                .map(|(outcome, mass)| (outcome.numerator(), mass.clone()))
+                .collect::<Vec<_>>(),
+            default
+                .rows()
+                .map(|(outcome, mass)| (outcome.numerator(), mass.clone()))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(pmf.failure_mass(), &q(107, 256));
+    }
+
+    assert!(matches!(
+        finite_expression(
+            &expression,
+            ExpressionLimits::default(),
+            RoundingConfig::default(),
+            ProbabilityLimits {
+                max_numerator_denominator_bits: Some(8),
+                ..ProbabilityLimits::default()
+            },
+            ProbabilityControl::new(),
+        ),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::IntegerBits,
+            limit: 8,
+            attempted: 9,
+        })
+    ));
 }
 
 #[test]
@@ -309,7 +426,10 @@ fn selection_analysis_shares_work_memory_and_cancellation_limits() {
 
     let memory_limits = ProbabilityLimits {
         max_estimated_memory_bytes: Some(
-            baseline.usage().peak_estimated_memory_bytes.saturating_sub(1),
+            baseline
+                .usage()
+                .peak_estimated_memory_bytes
+                .saturating_sub(1),
         ),
         ..ProbabilityLimits::default()
     };
