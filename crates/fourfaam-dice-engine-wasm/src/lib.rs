@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::io::{self, Write};
 
+mod exact_math;
 mod expression_ast;
 mod expression_metadata;
 mod profile;
@@ -272,6 +273,7 @@ impl<'de> Deserialize<'de> for RequiredNullableString {
 #[serde(untagged)]
 enum Response {
     RoundSuccess(RoundSuccessResponse),
+    ExactSuccess(ExactSuccessResponse),
     SnapshotSuccess(SnapshotSuccessResponse),
     DiceSuccess(DiceSuccessResponse),
     FormatExpressionSuccess(FormatExpressionSuccessResponse),
@@ -291,6 +293,13 @@ struct RoundSuccessResponse {
     abi_version: u32,
     ok: bool,
     result: RoundedResult,
+}
+
+#[derive(Serialize)]
+struct ExactSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: RationalResult,
 }
 
 #[derive(Serialize)]
@@ -549,6 +558,7 @@ fn execute_json(input: &[u8]) -> Response {
 
     match request.op.as_str() {
         "round_exact" => execute_round_exact(input),
+        "calculate_exact" => exact_math::execute(input),
         "create_snapshot" => execute_create_snapshot(input),
         "validate_snapshot" => execute_validate_snapshot(input),
         "roll_dice" => execute_roll_dice(input),
@@ -1621,6 +1631,18 @@ mod tests {
         })
     }
 
+    fn exact_rational(numerator: &str, denominator: &str) -> Value {
+        json!({"numerator": numerator, "denominator": denominator})
+    }
+
+    fn calculate_exact_request(calculation: Value) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "calculate_exact",
+            "calculation": calculation,
+        })
+    }
+
     fn roll_request(snapshot: Value, count: &str, sides: &str) -> Value {
         json!({
             "abi_version": 1,
@@ -1780,6 +1802,192 @@ mod tests {
         ] {
             assert_eq!(response(invalid)["ok"], false);
         }
+    }
+
+    #[test]
+    fn calculate_exact_supports_checked_signed_full_width_rationals() {
+        let minimum = i128::MIN.to_string();
+        let maximum = i128::MAX.to_string();
+        let maximum_denominator = u128::MAX.to_string();
+        let cases = [
+            (
+                json!({"add": {
+                    "left": exact_rational(&minimum, "1"),
+                    "right": exact_rational(&maximum, "1"),
+                }}),
+                "-1",
+                "1",
+            ),
+            (
+                json!({"multiply": {
+                    "left": exact_rational(&maximum, "2"),
+                    "right": exact_rational("2", "3"),
+                }}),
+                maximum.as_str(),
+                "3",
+            ),
+            (
+                json!({"add": {
+                    "left": exact_rational("-5", "6"),
+                    "right": exact_rational("1", "3"),
+                }}),
+                "-1",
+                "2",
+            ),
+            (
+                json!({"subtract": {
+                    "left": exact_rational("-1", "3"),
+                    "right": exact_rational("-5", "6"),
+                }}),
+                "1",
+                "2",
+            ),
+            (
+                json!({"divide": {
+                    "left": exact_rational("3", "7"),
+                    "right": exact_rational("-9", "14"),
+                }}),
+                "-2",
+                "3",
+            ),
+            (
+                json!({"remainder": {
+                    "left": exact_rational("-17", "3"),
+                    "right": exact_rational("2", "1"),
+                }}),
+                "-5",
+                "3",
+            ),
+            (
+                json!({"absolute": {"value": exact_rational("-9", "4")}}),
+                "9",
+                "4",
+            ),
+            (
+                json!({"absolute": {
+                    "value": exact_rational("1", &maximum_denominator),
+                }}),
+                "1",
+                maximum_denominator.as_str(),
+            ),
+            (
+                json!({"scale": {
+                    "value": exact_rational("3", "7"),
+                    "multiplier": exact_rational("7", "9"),
+                }}),
+                "1",
+                "3",
+            ),
+            (
+                json!({"scale_percent": {
+                    "value": exact_rational("10", "1"),
+                    "percentage": "75",
+                }}),
+                "15",
+                "2",
+            ),
+            (
+                json!({"scale_percent": {
+                    "value": exact_rational("2", "3"),
+                    "percentage": "-150",
+                }}),
+                "-1",
+                "1",
+            ),
+        ];
+        for (calculation, numerator, denominator) in cases {
+            let output = response(calculate_exact_request(calculation));
+            assert_eq!(output["ok"], true, "response: {output}");
+            assert_eq!(output["result"]["numerator"], numerator);
+            assert_eq!(output["result"]["denominator"], denominator);
+        }
+
+        let negated = response(calculate_exact_request(json!({
+            "negate": {"value": exact_rational("-17", "5")}
+        })));
+        assert_eq!(negated["result"]["numerator"], "17");
+        assert_eq!(negated["result"]["denominator"], "5");
+    }
+
+    #[test]
+    fn calculate_exact_reports_zero_division_and_arithmetic_overflow() {
+        for calculation in [
+            json!({"divide": {
+                "left": exact_rational("1", "1"),
+                "right": exact_rational("0", "1"),
+            }}),
+            json!({"remainder": {
+                "left": exact_rational("1", "1"),
+                "right": exact_rational("0", "1"),
+            }}),
+        ] {
+            let output = response(calculate_exact_request(calculation));
+            assert_eq!(output["error"]["code"], "division_by_zero");
+        }
+
+        let overflows = [
+            json!({"add": {
+                "left": exact_rational(&i128::MAX.to_string(), "1"),
+                "right": exact_rational("1", "1"),
+            }}),
+            json!({"multiply": {
+                "left": exact_rational(&i128::MAX.to_string(), "1"),
+                "right": exact_rational("2", "1"),
+            }}),
+            json!({"negate": {"value": exact_rational(&i128::MIN.to_string(), "1")}}),
+            json!({"absolute": {"value": exact_rational(&i128::MIN.to_string(), "1")}}),
+        ];
+        for calculation in overflows {
+            let output = response(calculate_exact_request(calculation));
+            assert_eq!(output["error"]["code"], "arithmetic_overflow");
+        }
+    }
+
+    #[test]
+    fn calculate_exact_rejects_noncanonical_rationals_and_strict_schema_violations() {
+        for value in [
+            exact_rational("-0", "1"),
+            exact_rational("01", "1"),
+            exact_rational("1", "02"),
+            exact_rational("1", "0"),
+            exact_rational("2", "4"),
+            exact_rational("0", "2"),
+            exact_rational("170141183460469231731687303715884105728", "1"),
+        ] {
+            let output = response(calculate_exact_request(json!({
+                "negate": {"value": value}
+            })));
+            assert_eq!(output["error"]["code"], "invalid_rational", "{output}");
+        }
+
+        let invalid_percentage = response(calculate_exact_request(json!({
+            "scale_percent": {
+                "value": exact_rational("1", "1"),
+                "percentage": "-0",
+            }
+        })));
+        assert_eq!(invalid_percentage["error"]["code"], "invalid_rational");
+
+        for invalid in [
+            json!({"abi_version":1,"op":"calculate_exact","calculation":{"subtract":{"left":exact_rational("1","1"),"right":exact_rational("1","1"),"extra":true}}}),
+            json!({"abi_version":1,"op":"calculate_exact","calculation":{"unknown":{"value":exact_rational("1","1")}}}),
+            json!({"abi_version":1,"op":"calculate_exact","calculation":{"negate":{"value":exact_rational("1","1")},"absolute":{"value":exact_rational("1","1")}}}),
+            json!({"abi_version":1,"op":"calculate_exact","calculation":{"negate":{"value":exact_rational("1","1")}},"extra":true}),
+        ] {
+            assert_eq!(response(invalid)["error"]["code"], "invalid_request");
+        }
+
+        let duplicate_nested_rational_field = br#"{"abi_version":1,"op":"calculate_exact","calculation":{"add":{"left":{"numerator":"1","numerator":"2","denominator":"1"},"right":{"numerator":"3","denominator":"1"}}}}"#;
+        let output = response_raw(duplicate_nested_rational_field);
+        assert_eq!(output["error"]["code"], "invalid_request");
+
+        let duplicate_calculation_field = br#"{"abi_version":1,"op":"calculate_exact","calculation":{"negate":{"value":{"numerator":"1","denominator":"1"}}},"calculation":{"negate":{"value":{"numerator":"2","denominator":"1"}}}}"#;
+        let output = response_raw(duplicate_calculation_field);
+        assert_eq!(output["error"]["code"], "invalid_request");
+
+        let duplicate_operation_key = br#"{"abi_version":1,"op":"calculate_exact","calculation":{"negate":{"value":{"numerator":"1","denominator":"1"}},"negate":{"value":{"numerator":"2","denominator":"1"}}}}"#;
+        let output = response_raw(duplicate_operation_key);
+        assert_eq!(output["error"]["code"], "invalid_request");
     }
 
     #[test]
