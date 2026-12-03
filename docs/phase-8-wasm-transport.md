@@ -50,16 +50,27 @@ host should serialize requests to a given instance. The module has no request
 cancellation or ambient services.
 
 The strict JSON envelope is versioned independently from native Serde DTOs.
-Every request field is required, unknown fields and unknown operation/mode
-values are rejected, and malformed UTF-8/JSON, noncanonical decimal strings,
-zero denominators, out-of-range values and unsupported versions produce a
-bounded JSON error with a stable `code` and message. Input and output never
-silently truncate. The only implemented operation is `round_exact`; its input
-is an `i128` numerator string, positive `u128` denominator string, core rounding
-mode/convention, and required nullable `minimum_magnitude` (`null` or a
-canonical unsigned `u128` decimal string). Output is a canonical decimal string
-for the rounded `i128`. Exact arithmetic and tie behavior delegate to core
-`ExactRational` and `RoundingConfig`; no float conversion is performed.
+Every request field is required except where an operation explicitly documents a
+host helper default; unknown fields and unknown operation/mode values are
+rejected, and malformed UTF-8/JSON, noncanonical decimal strings, zero
+denominators, out-of-range values and unsupported versions produce a bounded
+JSON error with a stable `code` and message. Input and output never silently
+truncate. ABI v1 keeps the original flat `round_exact` request/response: its
+input is an `i128` numerator string, positive `u128` denominator string, core
+rounding mode/convention, and required nullable `minimum_magnitude` (`null` or
+a canonical unsigned `u128` decimal string). Output is a canonical decimal
+string for the rounded `i128`. Exact arithmetic and tie behavior delegate to
+core `ExactRational` and `RoundingConfig`; no float conversion is performed.
+
+The initial explicit-state dice routes are `create_snapshot`,
+`validate_snapshot`, and `roll_dice`; their schemas, TypeScript types,
+precision-preserving outputs, deterministic vectors, and resource boundaries
+are documented in [Phase 8-B dice state](phase-8-wasm-dice-state.md). Snapshot
+fields retain the existing Phase 7 native Serde schema. Dice counts, sides,
+values, totals, streams, positions, and returned budget counters use canonical
+decimal strings at the JSON boundary; the JS API exposes wide values as
+`bigint`. Each roll restores only the supplied snapshot into a local provider
+and returns its next typed snapshot, with no global or cross-call RNG state.
 
 ## JavaScript and precision boundary
 
@@ -78,22 +89,21 @@ and accepts all modes, conventions, and the optional minimum policy.
 
 Core native Serde wire remains unchanged. Some Phase 7 DTOs encode `u64` as
 JSON integer tokens (for example limits and budget counters); passing these
-through `JSON.parse` and `Number` would lose values above `2^53 - 1`. The
-wrapper's downstream adapter plan is to define typed wrapper DTOs that decode
-those fields into Rust integer types and expose them to JS as bigint; where a
-JSON-compatible string boundary is needed, adapt the wrapper DTO to canonical
-decimal strings **before** handing data to JavaScript. Never parse native wide
-Serde integers through a JS number, mutate core wire contracts, or guess from a
-lossy parsed value. Phase 7 decimal-string rational and snapshot fields already
-retain precision. This foundation implements only the exact-rounding slice,
-not the broader snapshot/request adapters.
+through `JSON.parse` and `Number` would lose values above `2^53 - 1`. The dice
+state adapter emits recorded `BudgetUsage` counters as canonical decimal
+strings and converts them to JS `bigint`. Never parse native wide Serde
+integers through a JS number, mutate core wire contracts, or guess from a lossy
+parsed value. Phase 7 snapshot stream/position fields already use decimal
+strings and are passed through the existing core snapshot decoder/validator.
 
 ## Verification boundary
 
 `js/node-smoke.mjs` exercises the compiled bare-WASM module in Node, including
 no imports, ABI/version and buffer checks, structured malformed/oversize input
 errors, exact values above `2^53`, positive/negative ties, minimum magnitude,
-and zero. `js/index.mjs` is written for browser and Node parity, but this initial
-slice is not a claim that the full Phase 8 browser API or all supported browser
-versions have been verified. See the implementation test report for the actual
-runtime checks performed.
+portable snapshot round-trip, independent dice golden/continuation vectors,
+stream separation, extreme sides, wide positions/totals/counters, and resource
+limits. `js/index.mjs` is host-neutral ESM for browser and Node, but the P08-B
+state API has not been exercised in a real browser runtime. See
+`docs/phase-8-wasm-dice-state.md` for the focused contract and current
+verification boundary.

@@ -10,6 +10,6 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-fourfaam-dice-engine = { path = "../fourfaam-dice-engine", default-features = false, features = ["std", "serde"] }
+fourfaam-dice-engine = { path = "../fourfaam-dice-engine", default-features = false, features = ["std", "serde", "chacha8"] }
 serde = { version = "=1.0.229", default-features = false, features = ["alloc", "derive"] }
 serde_json = "=1.0.154"

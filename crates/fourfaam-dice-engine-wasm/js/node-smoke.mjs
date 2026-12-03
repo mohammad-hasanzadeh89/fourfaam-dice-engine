@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createFourFaamDiceEngine } from './index.mjs';
+import {
+  createFourFaamDiceEngine,
+  FourFaamWasmError,
+  toPortableSnapshot,
+} from './index.mjs';
 
 const wasmPath = process.argv[2];
 if (!wasmPath) {
@@ -101,4 +105,103 @@ assert.throws(
   () => engine.roundExact({ numerator: 9_007_199_254_740_993, denominator: 1n }),
   TypeError,
 );
-console.log('PASS bare WASM ABI v1, strict errors, bounds, bigint precision, exact rounding');
+
+const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
+const initial = engine.createSnapshot(seed);
+assert.deepEqual(Array.from(initial.seed), Array.from(seed));
+assert.equal(initial.stream, 0n);
+assert.equal(initial.word_position, 0n);
+
+// Independent raw ChaCha8 vectors in docs/phase-1-rng-vectors.md, combined
+// with the separately specified sampling-v1 multiply-high mapping, give these
+// exact native/WASM dice values and continuation.
+const first = engine.rollDice(initial, 4n, 6n);
+assert.deepEqual(first.values, [3n, 2n, 2n, 5n]);
+const secondInstance = await createFourFaamDiceEngine(module);
+assert.deepEqual(secondInstance.rollDice(initial, 4n, 6n).values, first.values);
+assert.equal(first.total, 12n);
+assert.equal(first.snapshot.word_position, 8n);
+assert.deepEqual(first.usage, {
+  work_units: 4n,
+  logical_draws: 4n,
+  raw_rng_calls: 4n,
+});
+const continuation = engine.rollDice(first.snapshot, 2n, 6n);
+assert.deepEqual(continuation.values, [2n, 6n]);
+assert.equal(continuation.snapshot.word_position, 12n);
+
+// Identical raw seed and operation sequence use distinct numeric streams.
+const highStream = 0xfedcba9876543210n;
+const otherStream = engine.createSnapshot(seed, highStream);
+assert.equal(otherStream.stream, highStream);
+assert.deepEqual(engine.rollDice(otherStream, 4n, 6n).values, [4n, 6n, 5n, 4n]);
+assert.notDeepEqual(engine.rollDice(initial, 4n, 6n).values, engine.rollDice(otherStream, 4n, 6n).values);
+
+// The Phase 7 portable JSON shape round-trips decimal u64/u128 fields exactly.
+const portable = toPortableSnapshot({
+  schema_version: 1,
+  rng_version: 1,
+  sampling_version: 1,
+  seed,
+  stream: (1n << 64n) - 1n,
+  word_position: (1n << 68n) - 1n,
+});
+assert.equal(portable.stream, '18446744073709551615');
+assert.equal(portable.word_position, '295147905179352825855');
+const imported = engine.validateSnapshot(JSON.parse(JSON.stringify(portable)));
+assert.equal(imported.stream, (1n << 64n) - 1n);
+assert.equal(imported.word_position, (1n << 68n) - 1n);
+assert.deepEqual(Array.from(imported.seed), Array.from(seed));
+const wrapped = engine.rollDice(imported, 1n, 6n);
+assert.equal(wrapped.snapshot.word_position, 1n);
+
+// Full u64 sides, a >u64 exact sum, and all counters use bigint at the host.
+const wideRoll = engine.rollDice(initial, 1024n, (1n << 64n) - 1n);
+assert.equal(wideRoll.values.length, 1024);
+assert.ok(wideRoll.values.every((value) => typeof value === 'bigint'));
+assert.ok(wideRoll.total > (1n << 64n));
+assert.equal(typeof wideRoll.total, 'bigint');
+assert.deepEqual(wideRoll.usage, {
+  work_units: 1024n,
+  logical_draws: 1024n,
+  raw_rng_calls: 1024n,
+});
+assert.equal(wideRoll.snapshot.word_position, 2048n);
+
+for (const malformedSnapshot of [
+  { ...portable, rng_version: 2 },
+  { ...portable, word_position: (1n << 68n).toString() },
+]) {
+  assert.throws(
+    () => engine.validateSnapshot(malformedSnapshot),
+    (error) => error instanceof FourFaamWasmError && error.code === 'invalid_snapshot',
+  );
+}
+assert.throws(() => engine.rollDice(initial, 1025n, 6n), RangeError);
+const rawResourceLimit = rawRequest(JSON.stringify({
+  abi_version: 1,
+  op: 'roll_dice',
+  snapshot: toPortableSnapshot(initial),
+  count: '1025',
+  sides: '6',
+}));
+assert.equal(rawResourceLimit.ok, false);
+assert.equal(rawResourceLimit.error.code, 'resource_limit_exceeded');
+assert.throws(() => engine.createSnapshot(new Uint8Array(31)), RangeError);
+assert.throws(() => engine.createSnapshot(seed, 1), TypeError);
+assert.throws(() => engine.rollDice(initial, 1, 6n), TypeError);
+assert.throws(
+  () => engine.validateSnapshot({ ...initial, typo: 1 }),
+  TypeError,
+);
+
+const rawInvalidSnapshot = rawRequest(
+  `{"abi_version":1,"op":"validate_snapshot","snapshot":{"schema_version":1,"rng_version":1,"sampling_version":1,"seed":[${Array.from(seed)}],"stream":"0","word_position":"295147905179352825856"}}`,
+);
+assert.equal(rawInvalidSnapshot.ok, false);
+assert.equal(rawInvalidSnapshot.error.code, 'invalid_snapshot');
+
+// Stateless calls are replayable even after a failing request.
+const repeated = engine.rollDice(initial, 4n, 6n);
+assert.deepEqual(repeated.values, first.values);
+console.log('PASS bare WASM ABI v1, deterministic dice/snapshots, continuation, precision, limits');
