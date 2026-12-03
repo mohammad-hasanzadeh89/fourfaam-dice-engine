@@ -10,6 +10,8 @@
 use std::cell::RefCell;
 use std::io::{self, Write};
 
+mod profile;
+
 use fourfaam_dice_engine::exact::{
     ExactRational, RoundingConfig, RoundingConvention, RoundingMode,
 };
@@ -230,6 +232,7 @@ enum Response {
     ExpressionSuccess(ExpressionSuccessResponse),
     FourFaam6ResolveSuccess(FourFaam6ResolveSuccessResponse),
     FourFaam6RollSuccess(FourFaam6RollSuccessResponse),
+    ProfileSuccess(ProfileSuccessResponse),
     Failure(FailureResponse),
 }
 
@@ -321,6 +324,13 @@ struct FourFaam6RollSuccessResponse {
     abi_version: u32,
     ok: bool,
     result: FourFaam6RollResult,
+}
+
+#[derive(Serialize)]
+struct ProfileSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: serde_json::Value,
 }
 
 #[derive(Serialize)]
@@ -460,6 +470,8 @@ fn execute_json(input: &[u8]) -> Response {
         "roll_expression" => execute_roll_expression(input),
         "resolve_fourfaam6" => execute_resolve_fourfaam6(input),
         "roll_fourfaam6" => execute_roll_fourfaam6(input),
+        "evaluate_profile" => execute_profile(input, false),
+        "roll_profile" => execute_profile(input, true),
         _ => Response::failure(
             "unknown_operation",
             "operation is not supported by ABI version 1",
@@ -810,6 +822,22 @@ fn execute_roll_expression(input: &[u8]) -> Response {
     })
 }
 
+fn execute_profile(input: &[u8], sampled: bool) -> Response {
+    let result = if sampled {
+        profile::roll(input)
+    } else {
+        profile::evaluate(input)
+    };
+    match result {
+        Ok(result) => Response::ProfileSuccess(ProfileSuccessResponse {
+            abi_version: ABI_VERSION,
+            ok: true,
+            result,
+        }),
+        Err(error) => Response::failure(error.code, error.message),
+    }
+}
+
 fn execute_resolve_fourfaam6(input: &[u8]) -> Response {
     let request: ResolveFourFaam6Request<'_> = match decode_request(input) {
         Ok(request) => request,
@@ -1124,6 +1152,16 @@ impl Buffers {
                 let resource_limit = Response::failure(
                     "resource_limit_exceeded",
                     "FDN response exceeds the fixed ABI response-byte limit",
+                );
+                match self.encode_response(&resource_limit) {
+                    Ok(encoded_len) => self.output_len = encoded_len,
+                    Err(_) => self.write_fallback(),
+                }
+            }
+            Err(_) if matches!(response, Response::ProfileSuccess(_)) => {
+                let resource_limit = Response::failure(
+                    "resource_limit_exceeded",
+                    "profile response exceeds the fixed ABI response-byte limit",
                 );
                 match self.encode_response(&resource_limit) {
                     Ok(encoded_len) => self.output_len = encoded_len,
