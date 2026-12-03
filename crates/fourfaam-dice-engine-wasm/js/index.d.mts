@@ -48,6 +48,36 @@ export interface NumericDiceRoll {
   readonly usage: BudgetUsage;
 }
 
+/** JSON-compatible immutable values used inside the lossless flat FDN trace. */
+export type FdnTraceJsonValue =
+  | null
+  | boolean
+  | string
+  | readonly FdnTraceJsonValue[]
+  | { readonly [key: string]: FdnTraceJsonValue };
+
+/**
+ * Phase 7 native flat trace envelope adapted losslessly for JavaScript.
+ * Every integer token, including versions and structural IDs, is a canonical
+ * decimal string; exact rational fields remain canonical decimal strings.
+ */
+export interface FdnEvaluationTrace {
+  readonly schema_version: string;
+  readonly fdn_version: string;
+  readonly root: string;
+  readonly final_value: { readonly numerator: string; readonly denominator: string };
+  readonly entries: readonly FdnTraceJsonValue[];
+}
+
+/** Exact FDN v1 result; unlike the trace, primary rational/counter fields are bigint. */
+export interface ExpressionRoll {
+  readonly value: ExactRational;
+  readonly snapshot: RngSnapshot;
+  readonly budget_usage: BudgetUsage;
+  readonly trace_usage: { readonly entries: bigint };
+  readonly trace: FdnEvaluationTrace;
+}
+
 export interface BudgetUsage {
   readonly work_units: bigint;
   readonly logical_draws: bigint;
@@ -55,9 +85,18 @@ export interface BudgetUsage {
 }
 
 /** Structured error returned by a failed request in the versioned WASM protocol. */
+export interface SourceSpan {
+  /** Inclusive UTF-8 byte offset in the original FDN source. */
+  readonly start_byte: number;
+  /** Exclusive UTF-8 byte offset in the original FDN source. */
+  readonly end_byte: number;
+}
+
 export class FourFaamWasmError extends Error {
-  constructor(code: string, message: string);
+  constructor(code: string, message: string, span?: SourceSpan);
   readonly code: string;
+  /** Present for FDN parse errors; coordinates refer to UTF-8 source bytes. */
+  readonly span?: SourceSpan;
 }
 
 /**
@@ -73,6 +112,13 @@ export interface FourFaamDiceEngine {
   validateSnapshot(snapshot: SnapshotInput): RngSnapshot;
   /** Roll 1..=1024 dice with full-u64 sides and explicit, immutable input state. */
   rollDice(snapshot: SnapshotInput, count: bigint, sides: bigint): NumericDiceRoll;
+  /** Parse and canonically format FDN v1 without consuming random state. */
+  formatExpression(source: string): string;
+  /**
+   * Evaluate FDN v1 with core default bounds, a 256-draw / 4096-trace-entry
+   * web policy, and default Half Up / magnitude rounding. Errors return no next snapshot.
+   */
+  rollExpression(snapshot: SnapshotInput, source: string): ExpressionRoll;
 }
 
 /**

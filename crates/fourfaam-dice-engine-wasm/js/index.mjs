@@ -1,6 +1,8 @@
 const ABI_VERSION = 1;
 const MAX_INPUT_BYTES = 65_536;
 const MAX_LOGICAL_DRAWS = 1_024n;
+const MAX_FDN_LOGICAL_DRAWS = 256n;
+const MAX_FDN_TRACE_ENTRIES = 4_096n;
 const I128_MIN = -(1n << 127n);
 const I128_MAX = (1n << 127n) - 1n;
 const U64_MAX = (1n << 64n) - 1n;
@@ -27,10 +29,11 @@ const SNAPSHOT_KEYS = [
 
 /** An error returned by the versioned WASM transport. */
 export class FourFaamWasmError extends Error {
-  constructor(code, message) {
+  constructor(code, message, span = undefined) {
     super(message);
     this.name = 'FourFaamWasmError';
     this.code = code;
+    if (span !== undefined) this.span = Object.freeze(span);
   }
 }
 
@@ -83,7 +86,8 @@ function responseError(response) {
   try {
     assertExactKeys(response, ['abi_version', 'ok', 'error'], 'WASM error response');
     const error = requireObject(response.error, 'WASM error');
-    assertExactKeys(error, ['code', 'message'], 'WASM error');
+    const spanPresent = Object.hasOwn(error, 'span');
+    assertExactKeys(error, spanPresent ? ['code', 'message', 'span'] : ['code', 'message'], 'WASM error');
     if (
       response.abi_version !== ABI_VERSION ||
       response.ok !== false ||
@@ -92,7 +96,21 @@ function responseError(response) {
     ) {
       throw new Error('invalid error fields');
     }
-    throw new FourFaamWasmError(error.code, error.message);
+    let span;
+    if (spanPresent) {
+      const value = requireObject(error.span, 'WASM error span');
+      assertExactKeys(value, ['start_byte', 'end_byte'], 'WASM error span');
+      if (
+        !Number.isSafeInteger(value.start_byte) ||
+        !Number.isSafeInteger(value.end_byte) ||
+        value.start_byte < 0 ||
+        value.end_byte < value.start_byte
+      ) {
+        throw new Error('invalid error span fields');
+      }
+      span = { start_byte: value.start_byte, end_byte: value.end_byte };
+    }
+    throw new FourFaamWasmError(error.code, error.message, span);
   } catch (error) {
     if (error instanceof FourFaamWasmError) throw error;
     throw new Error('WASM returned an invalid version 1 error response');
@@ -275,6 +293,134 @@ function rollResponse(result, count, sides) {
   return Object.freeze({ values: Object.freeze(values), total, snapshot, usage: Object.freeze(usage) });
 }
 
+function parseCanonicalSigned(value, label, min, max) {
+  if (
+    typeof value !== 'string' ||
+    !/^(?:0|-[1-9][0-9]*|[1-9][0-9]*)$/.test(value)
+  ) {
+    throw new Error(`${label} is not a canonical signed decimal string`);
+  }
+  const parsed = BigInt(value);
+  if (parsed < min || parsed > max) throw new Error(`${label} exceeds its supported range`);
+  return parsed;
+}
+
+function greatestCommonDivisor(left, right) {
+  let a = left < 0n ? -left : left;
+  let b = right;
+  while (b !== 0n) [a, b] = [b, a % b];
+  return a;
+}
+
+function exactRationalFromWire(value, label) {
+  const rational = requireObject(value, label);
+  assertExactKeys(rational, ['numerator', 'denominator'], label);
+  const numerator = parseCanonicalSigned(rational.numerator, `${label}.numerator`, I128_MIN, I128_MAX);
+  const denominator = parseCanonicalUnsigned(rational.denominator, `${label}.denominator`, U128_MAX);
+  if (denominator === 0n || greatestCommonDivisor(numerator, denominator) !== 1n) {
+    throw new Error(`${label} is not a canonical reduced rational`);
+  }
+  return Object.freeze({ numerator, denominator });
+}
+
+const FDN_TRACE_ENTRY_KINDS = new Set([
+  'node',
+  'node_reference',
+  'pool',
+  'sample',
+  'modifier',
+  'modifier_snapshot',
+  'modifier_identity',
+  'final_snapshot',
+]);
+
+function assertLosslessTraceJson(value, label) {
+  if (typeof value === 'number') throw new Error(`${label} contains an unconverted JSON number`);
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (Array.isArray(value)) {
+    for (const item of value) assertLosslessTraceJson(item, label);
+    return;
+  }
+  const object = requireObject(value, label);
+  for (const item of Object.values(object)) assertLosslessTraceJson(item, label);
+}
+
+function freezeTraceJson(value) {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const item of Object.values(value)) freezeTraceJson(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function fdnTraceFromWire(value) {
+  const trace = requireObject(value, 'WASM FDN trace');
+  assertExactKeys(trace, ['schema_version', 'fdn_version', 'root', 'final_value', 'entries'], 'WASM FDN trace');
+  if (
+    parseCanonicalUnsigned(trace.schema_version, 'trace.schema_version', 0xffffn) !== 1n ||
+    parseCanonicalUnsigned(trace.fdn_version, 'trace.fdn_version', 0xffffn) !== 1n
+  ) {
+    throw new Error('WASM FDN trace version is unsupported');
+  }
+  parseCanonicalUnsigned(trace.root, 'trace.root', 0xffff_ffffn);
+  const finalValue = exactRationalFromWire(trace.final_value, 'trace.final_value');
+  if (!Array.isArray(trace.entries) || trace.entries.length > Number(MAX_FDN_TRACE_ENTRIES)) {
+    throw new Error('WASM FDN trace entries exceed the web trace limit');
+  }
+  for (const [index, entryValue] of trace.entries.entries()) {
+    const entry = requireObject(entryValue, `trace.entries[${index}]`);
+    const keys = Object.keys(entry);
+    if (keys.length !== 1 || !FDN_TRACE_ENTRY_KINDS.has(keys[0])) {
+      throw new Error(`WASM returned an invalid FDN trace entry at index ${index}`);
+    }
+  }
+  assertLosslessTraceJson(trace.entries, 'WASM FDN trace');
+  freezeTraceJson(trace);
+  return { trace, finalValue };
+}
+
+function expressionRollResponse(result) {
+  const body = requireObject(result, 'WASM FDN result');
+  assertExactKeys(
+    body,
+    ['schema_version', 'fdn_version', 'value', 'snapshot', 'budget_usage', 'trace_usage', 'trace'],
+    'WASM FDN result',
+  );
+  if (body.schema_version !== 1 || body.fdn_version !== 1) {
+    throw new Error('WASM FDN result version is unsupported');
+  }
+  const value = exactRationalFromWire(body.value, 'FDN value');
+  const snapshot = typedSnapshotFromWire(body.snapshot);
+  const budgetValue = requireObject(body.budget_usage, 'WASM FDN budget usage');
+  const budgetKeys = ['work_units', 'logical_draws', 'raw_rng_calls'];
+  assertExactKeys(budgetValue, budgetKeys, 'WASM FDN budget usage');
+  const budgetUsage = Object.fromEntries(
+    budgetKeys.map((key) => [key, parseCanonicalUnsigned(budgetValue[key], `budget_usage.${key}`, U64_MAX)]),
+  );
+  if (budgetUsage.logical_draws > MAX_FDN_LOGICAL_DRAWS) {
+    throw new Error('WASM FDN draw usage exceeds the web draw limit');
+  }
+  const traceUsageValue = requireObject(body.trace_usage, 'WASM FDN trace usage');
+  assertExactKeys(traceUsageValue, ['entries'], 'WASM FDN trace usage');
+  const traceUsage = Object.freeze({
+    entries: parseCanonicalUnsigned(traceUsageValue.entries, 'trace_usage.entries', MAX_FDN_TRACE_ENTRIES),
+  });
+  const { trace, finalValue } = fdnTraceFromWire(body.trace);
+  if (
+    value.numerator !== finalValue.numerator ||
+    value.denominator !== finalValue.denominator
+  ) {
+    throw new Error('WASM FDN result and trace final value disagree');
+  }
+  return Object.freeze({
+    value,
+    snapshot,
+    budget_usage: Object.freeze(budgetUsage),
+    trace_usage: traceUsage,
+    trace,
+  });
+}
+
 /**
  * Instantiate the host-neutral bare-WASM artifact from bytes or a compiled
  * module. Browser and Node.js callers use the same WebAssembly API and file.
@@ -431,6 +577,27 @@ export async function createFourFaamDiceEngine(source) {
         sides: sidesText,
       });
       return rollResponse(result, count, sides);
+    },
+    /** Parse an FDN v1 expression and return its canonical core-formatted notation. */
+    formatExpression(source) {
+      if (typeof source !== 'string') throw new TypeError('source must be a string');
+      const result = request({ abi_version: ABI_VERSION, op: 'format_expression', source });
+      const body = requireObject(result, 'WASM FDN format result');
+      assertExactKeys(body, ['canonical'], 'WASM FDN format result');
+      if (typeof body.canonical !== 'string') throw new Error('WASM returned a non-string canonical expression');
+      return body.canonical;
+    },
+    /** Roll FDN with explicit snapshot state; failures return no advanced snapshot. */
+    rollExpression(snapshot, source) {
+      if (typeof source !== 'string') throw new TypeError('source must be a string');
+      const wireSnapshot = snapshotInputToWire(snapshot);
+      const result = request({
+        abi_version: ABI_VERSION,
+        op: 'roll_expression',
+        snapshot: wireSnapshot,
+        source,
+      });
+      return expressionRollResponse(result);
     },
   });
 }
