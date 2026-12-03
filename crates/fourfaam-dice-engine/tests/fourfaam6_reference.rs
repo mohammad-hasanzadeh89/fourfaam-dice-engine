@@ -263,6 +263,134 @@ fn advantage_source_cancellation_is_summed_before_the_five_state_cap() {
     }
 }
 
+const EXACT_ROLL_DENOMINATOR: u32 = 1_296;
+const DEFAULT_DIRECT_PERCENT: [i32; 8] = [30, 45, 60, 75, 90, 100, 120, 150];
+const DEFAULT_SAVE_PERCENT: [i32; 8] = [150, 120, 100, 90, 75, 60, 45, 30];
+const CUSTOM_DIRECT_PERCENT: [i32; 8] = [-37, 0, 123, -5, 200, 17, -80, 46];
+const CUSTOM_SAVE_PERCENT: [i32; 8] = [91, -120, 0, 44, -33, 180, 7, -4];
+
+/// Exact phase-9 reference facts, independent of any production statistics API.
+/// Natural-event rows are Critical Failure, no natural critical, Critical Success;
+/// tier columns are final roller tiers 1 through 8. Expected values are sums of
+/// integer percentage weights over every raw slot, with denominator 1,296.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ExactAnalysisFixture {
+    denominator: u32,
+    natural_event_by_final_tier: [[u32; 8]; 3],
+    default_direct_percent_numerator: i64,
+    default_save_percent_numerator: i64,
+    custom_direct_percent_numerator: i64,
+    custom_save_percent_numerator: i64,
+}
+
+fn exact_analysis_fixture(
+    td: i32,
+    modifiers: &[i32],
+    advantage_sources: &[i32],
+    independent_shifts: &[i32],
+    natural_criticals_enabled: bool,
+    combined_shift_limit: Option<(i32, i32)>,
+) -> ExactAnalysisFixture {
+    let mut fixture = ExactAnalysisFixture {
+        denominator: EXACT_ROLL_DENOMINATOR,
+        natural_event_by_final_tier: [[0; 8]; 3],
+        default_direct_percent_numerator: 0,
+        default_save_percent_numerator: 0,
+        custom_direct_percent_numerator: 0,
+        custom_save_percent_numerator: 0,
+    };
+
+    for gold in 1_u8..=6 {
+        for white in 1_u8..=6 {
+            for black in 1_u8..=6 {
+                for red in 1_u8..=6 {
+                    let result = resolve(
+                        [gold, white, black, red],
+                        td,
+                        modifiers,
+                        advantage_sources,
+                        independent_shifts,
+                        natural_criticals_enabled,
+                        combined_shift_limit,
+                    );
+                    let tier_index = usize::from(result.final_tier - 1);
+                    let event_row = match result.natural_critical {
+                        -1 => 0,
+                        0 => 1,
+                        1 => 2,
+                        event => panic!("unexpected natural critical event {event}"),
+                    };
+                    fixture.natural_event_by_final_tier[event_row][tier_index] += 1;
+                    fixture.default_direct_percent_numerator +=
+                        i64::from(DEFAULT_DIRECT_PERCENT[tier_index]);
+                    fixture.default_save_percent_numerator +=
+                        i64::from(DEFAULT_SAVE_PERCENT[tier_index]);
+                    fixture.custom_direct_percent_numerator +=
+                        i64::from(CUSTOM_DIRECT_PERCENT[tier_index]);
+                    fixture.custom_save_percent_numerator +=
+                        i64::from(CUSTOM_SAVE_PERCENT[tier_index]);
+                }
+            }
+        }
+    }
+
+    fixture
+}
+
+#[test]
+fn exact_analysis_fixture_tracks_natural_events_final_tiers_and_table_expectations() {
+    // Double advantage adds a tier shift after the roll is resolved. Thus the
+    // natural critical event rows must remain distinct from final critical tiers.
+    let fixture = exact_analysis_fixture(14, &[], &[2], &[], true, None);
+    assert_eq!(fixture.denominator, EXACT_ROLL_DENOMINATOR);
+    assert_eq!(
+        fixture.natural_event_by_final_tier,
+        [
+            [0, 63, 0, 0, 0, 0, 0, 0],
+            [0, 0, 93, 88, 83, 306, 302, 298],
+            [0, 0, 0, 0, 0, 0, 0, 63],
+        ]
+    );
+
+    let final_tier_counts: [u32; 8] = core::array::from_fn(|tier| {
+        fixture
+            .natural_event_by_final_tier
+            .iter()
+            .map(|row| row[tier])
+            .sum()
+    });
+    // Published §6.1 double-advantage marginal, also checked by the existing
+    // advantage reference test; this projection calibrates the new joint rows.
+    assert_eq!(final_tier_counts, [0, 63, 93, 88, 83, 306, 302, 361]);
+
+    // Natural criticals and effective critical tiers are not interchangeable:
+    // 63 natural failures shift to tier 2, while 298 noncritical rolls reach tier 8.
+    assert_eq!(fixture.natural_event_by_final_tier[0][1], 63);
+    assert_eq!(fixture.natural_event_by_final_tier[1][7], 298);
+    assert_eq!(fixture.natural_event_by_final_tier[2][7], 63);
+
+    // These are exact sums of integer percentage weights, not rounded decimal means.
+    assert_eq!(fixture.default_direct_percent_numerator, 143_475);
+    assert_eq!(fixture.default_save_percent_numerator, 73_785);
+    assert_eq!(fixture.custom_direct_percent_numerator, 25_247);
+    assert_eq!(fixture.custom_save_percent_numerator, 49_323);
+
+    // Saving-table values are roller-tier indexed, not compatibility effect-tier
+    // reversed. This custom nonmonotonic/signed table yields a distinct reverse sum.
+    let reversed_save_numerator: i64 = final_tier_counts
+        .iter()
+        .enumerate()
+        .map(|(tier_index, &count)| {
+            i64::from(count) * i64::from(CUSTOM_SAVE_PERCENT[7 - tier_index])
+        })
+        .sum();
+    assert_eq!(reversed_save_numerator, 14_540);
+    assert_ne!(
+        fixture.custom_save_percent_numerator,
+        reversed_save_numerator
+    );
+}
+
 #[test]
 fn helper_implements_direct_ordinal_tiers_for_failure_and_success() {
     // Direct role-to-tier expectations: G/W/B map to 4/3/2 on failure and
