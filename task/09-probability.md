@@ -21,7 +21,9 @@ Apply AGENTS.md and §14.3. Delegate implementation and independent verification
   - **P09-E2C**: Add once-only and terminating recursive rerolls. Treat recursive results as the conditional distribution of nonmatching physical slots, not a capped history; a kept original value and a replacement have different active positions.
     - **P09-E2C1**: Fixed-cardinality reroll/bound/count and order-independent sums; closed at `1cc9afe`.
     - **P09-E2C2**: Ordered fallback for checked sums without selection; closed at `633a071`. Retains creation order of untouched dice followed by replacement survivors in current trigger order. Existing count/safe-sum paths remain.
-    - **P09-E2C3**: Extend ordered analysis to reroll/selection compositions, preserving tie and active creation order.
-  - **P09-E2 remainder**: Add bounded explosions and complete valid compositions. Explosion extras append in chain order after the original roots and remain individual dice. Keep optimized reductions where sound; use budgeted ordered-state aggregation where order matters. Then link supported analytical infinite FDN queries.
+    - **P09-E2C3**: Ordered reroll/selection compositions; closed at `f53524f`.
+  - **P09-E2D**: Bounded explosions. Extras append in chain order after the original roots and remain individual dice. Keep optimized reductions where sound; use budgeted ordered-state aggregation where order matters.
+    - **P09-E2D1**: One bounded explosion stage with face bounds, optional terminal count, and checked sums; reject other explosion compositions explicitly.
+    - **P09-E2D2**: Complete finite compositions (repeated bounded explosions, reroll and selection with variable active cardinality). Then link supported analytical infinite FDN queries.
 - **Profiles**: Preserve ordered raw bindings through the pure evaluator. Use independent 4Faam6 reference counts and test independent direct/save numeric mappings; report unsupported generic profile queries explicitly.
 - **Interchange and gates**: Add precise native Serde and official JS/TS transport after the core interfaces settle. Verify mixed feature configurations, native/WASM parity, actual Node/browser behavior, budgets and provisional defaults via benchmarks. Do not claim process-wide memory bounds or browser cancellation without the required application mechanism.
