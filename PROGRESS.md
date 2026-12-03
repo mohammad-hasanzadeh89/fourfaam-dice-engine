@@ -253,6 +253,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent reviewer `18a6d5e0-9202-434` (actual OpenAI `gpt-6-luna`, Max confirmed) hit a provider connection timeout before returning a report. Retried as `7de391d9-6640-46c`, pinned Luna 6 Max with detached checkout at `b6f4252` (progress-only delta from `7430478`), instructed to review the same candidate. This is a review transport retry, not an implementation repair. The browser fixture and binding note remain queued.
 
+- Retry `7de391d9-6640-46c` hit another provider connection timeout with zero tool calls. Submitted brief transport-only retry `9aa0e803-2887-4d0`, pinned Luna 6 Max, detached at `0f17757` (progress-only delta); review still targets `7430478`. No review outcome or usage exhaustion is inferred from either timeout.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
