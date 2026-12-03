@@ -377,6 +377,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P09-E2A reviewer `38b88c9f-b347-45e` (OpenAI `gpt-6-luna`, Max confirmed) found no concrete behavioral defect by static inspection, but reached the turn limit before running requested tests. Noted a fixed-size one-row allocation before the deterministic count's PMF memory check; not an input-scaled allocation or a budget bypass. Independent focused runtime verification `3a5947b3-dfd7-4e4` dispatched from source-identical `4851e06`; P09-E2A remains open pending results. Clarified the next ordered selection slice in `task/09-probability.md`.
 
+- Independent P09-E2A runtime reviewer `3a5947b3-dfd7-4e4` (OpenAI `gpt-6-luna`, Max confirmed) on detached source-identical `4851e06` passed 6 focused bounds/count and 12 scalar tests. Independent offline scratch probe `/tmp/p09-e2a-probe.XYIAcA` enumerated all 16 raw-slot pairs for `2d[-2,-2,1,3]mi0ma2cs>=1`, with runtime counts 4/8/4 and exact masses 1/4, 1/2, 1/4. The initial scratch `--locked` invocation lacked a lockfile; its offline rerun succeeded and did not touch repository dependencies. No blocker found; P09-E2A closed at `545cf02`, see D028. Phase 9 remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
