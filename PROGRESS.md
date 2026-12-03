@@ -273,6 +273,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent reviewer `228eef2d-da89-409` (actual OpenAI `gpt-6-luna`, Max confirmed) found no concrete route defect on `de751dd`; passed all four focused locked offline profile tests and scoped diff check. Confirmed direct native JSON text decode, canonical preflight/binding/sampling, diagnostic bounds, explicit local RNG and decimal adaptation. P08-F1 is complete as a prerequisite, not a phase acceptance; public host routes and real browser/Node profile parity remain open.
 
+- Dispatched P08-F2 JS/TS and Node fixture worker `2b8d980e-a048-463` at clean committed `0eeb15a`; verified its detached worktree starts there. Browser parity and contract documentation follow once the host shape is committed.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
