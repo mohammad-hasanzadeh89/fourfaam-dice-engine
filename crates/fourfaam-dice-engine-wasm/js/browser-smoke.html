@@ -3,7 +3,11 @@
 <title>Phase 8 browser WASM smoke</title>
 <main id="result" data-result="pending">Running…</main>
 <script type="module">
-  import { createFourFaamDiceEngine } from './index.mjs';
+  import {
+    createFourFaamDiceEngine,
+    FourFaamWasmError,
+    toPortableSnapshot,
+  } from './index.mjs';
 
   const result = document.querySelector('#result');
   const report = async (value) => {
@@ -113,6 +117,120 @@
     );
     if (fdnContinuation.snapshot.word_position !== 16n) {
       throw new Error('FDN continuation snapshot mismatch');
+    }
+
+    // This native Phase 7 JSON text is intentionally passed through unchanged:
+    // parsing and re-stringifying in JS could lose wide JSON integers.
+    const nativeProfileJson = `{
+      "profile_ir_version": 1,
+      "identity": {"namespace": "transport.tests", "identifier": "ordered-pools", "version": 7},
+      "limits": {
+        "max_inputs": 32, "max_samples": 8, "max_derived": 256, "max_outputs": 64,
+        "max_list_length": 1024, "max_sample_values": 4096,
+        "max_input_list_values": 4096, "max_work_units": 100000
+      },
+      "declarations": [
+        {"input": {"name": "wide", "input_type": {"type": "integer"}}},
+        {"sample": {"name": "first", "expression": {
+          "schema_version": 1, "fdn_version": 1, "root": 0,
+          "entries": [{"node": {"id": 0, "kind": {
+            "dice_pool": {"count": 2, "faces": {"standard": {"sides": 6}}}
+          }}}]
+        }}},
+        {"sample": {"name": "second", "expression": {
+          "schema_version": 1, "fdn_version": 1, "root": 0,
+          "entries": [{"node": {"id": 0, "kind": {
+            "dice_pool": {"count": 1, "faces": {"standard": {"sides": 4}}}
+          }}}]
+        }}},
+        {"derived": {"name": "total", "operation": {
+          "sum": {"values": {"type": "sample_list", "sample": 0}}
+        }}},
+        {"output": {"name": "first", "source": {"type": "sample_list", "sample": 0}}},
+        {"output": {"name": "second", "source": {"type": "sample_list", "sample": 1}}},
+        {"output": {"name": "total", "source": {"type": "derived", "slot": 0}}},
+        {"output": {"name": "wide", "source": {"type": "input", "slot": 0}}}
+      ]
+    }`;
+    const profileInputs = [{ integer: -(1n << 127n) }];
+    const profileSnapshotBefore = JSON.stringify(toPortableSnapshot(initial));
+    const profileRoll = engine.rollProfile(initial, nativeProfileJson, profileInputs);
+    equalJson(profileRoll.sampling.raw_values, [[3n, 2n], [2n]], 'profile ordered samples');
+    equalJson(profileRoll.evaluation.derived_values, [{ integer: 5n }], 'profile derived total');
+    equalJson(profileRoll.evaluation.outputs, [
+      { integer_list: [3n, 2n] },
+      { integer_list: [2n] },
+      { integer: 5n },
+      { integer: -(1n << 127n) },
+    ], 'profile outputs and exact i128 minimum');
+    equalJson(profileRoll.evaluation.profile_identity, {
+      namespace: 'transport.tests', identifier: 'ordered-pools', version: 7,
+    }, 'profile identity');
+    if (
+      profileRoll.evaluation.schema_version !== 1 ||
+      typeof profileRoll.evaluation.profile_identity.version !== 'number' ||
+      !Number.isSafeInteger(profileRoll.evaluation.profile_identity.version) ||
+      typeof profileRoll.evaluation.work_units !== 'bigint' ||
+      typeof profileRoll.sampling.budget_usage.logical_draws !== 'bigint' ||
+      typeof profileRoll.sampling.trace_usage.entries !== 'bigint' ||
+      profileRoll.snapshot.word_position !== 6n
+    ) {
+      throw new Error('profile diagnostic types or initial snapshot mismatch');
+    }
+    assertTraceHasNoNumbers(profileRoll.sampling.traces);
+    if (
+      profileRoll.sampling.traces[0].schema_version !== '1' ||
+      profileRoll.sampling.traces[0].fdn_version !== '1'
+    ) {
+      throw new Error('profile FDN trace versions must remain decimal strings');
+    }
+
+    // Compare the typed manual and sampled evaluation semantically, not by
+    // object insertion order. The exact i128 minimum remains bigint throughout.
+    const manualProfile = engine.evaluateProfile(
+      nativeProfileJson,
+      profileInputs,
+      profileRoll.sampling.raw_values,
+    );
+    equalJson(manualProfile.evaluation, profileRoll.evaluation, 'manual/sample profile evaluation');
+
+    // Both replay from explicit state and continuation are deterministic. The
+    // caller's starting snapshot is never advanced or mutated by a roll.
+    const profileReplay = engine.rollProfile(initial, nativeProfileJson, profileInputs);
+    equalJson(profileReplay, profileRoll, 'profile replay');
+    const profileContinuation = engine.rollProfile(
+      profileRoll.snapshot,
+      nativeProfileJson,
+      profileInputs,
+    );
+    const profileContinuationReplay = engine.rollProfile(
+      profileRoll.snapshot,
+      nativeProfileJson,
+      profileInputs,
+    );
+    equalJson(profileContinuation, profileContinuationReplay, 'profile continuation replay');
+    equalJson(
+      profileContinuation.sampling.raw_values,
+      [[5n, 2n], [4n]],
+      'profile continuation samples',
+    );
+    if (profileContinuation.snapshot.word_position !== 12n) {
+      throw new Error('profile continuation snapshot mismatch');
+    }
+
+    let profileErrorCode;
+    try {
+      engine.rollProfile(initial, nativeProfileJson, [{ boolean: true }]);
+    } catch (error) {
+      if (!(error instanceof FourFaamWasmError) || error.code !== 'invalid_inputs') throw error;
+      if (Object.hasOwn(error, 'snapshot')) throw new Error('failed profile call returned state');
+      profileErrorCode = error.code;
+    }
+    if (profileErrorCode !== 'invalid_inputs') {
+      throw new Error('wrong profile input tag did not report invalid_inputs');
+    }
+    if (JSON.stringify(toPortableSnapshot(initial)) !== profileSnapshotBefore) {
+      throw new Error('profile calls mutated their caller-owned input snapshot');
     }
 
     // Exercise an integer beyond JavaScript's safe Number range in the trace.
@@ -228,6 +346,14 @@
         .filter((entry) => 'sample' in entry)
         .map((entry) => entry.sample.sampled_value),
       fdnContinuationWordPosition: fdnContinuation.snapshot.word_position.toString(),
+      profileSampleCounts: profileRoll.sampling.raw_values.map((values) => values.length),
+      profileSampleTotals: profileRoll.sampling.raw_values.map((values) =>
+        values.reduce((total, value) => total + value, 0n).toString()),
+      profileDerivedTotal: profileRoll.evaluation.derived_values[0].integer.toString(),
+      profileWordPosition: profileRoll.snapshot.word_position.toString(),
+      profileContinuationWordPosition: profileContinuation.snapshot.word_position.toString(),
+      profileReplay: true,
+      profileErrorCode,
       wideSides: pool.face_kind.standard.sides,
       wideSampledValue: wideSample,
       fourfaam6Tier: fourfaam6Manual.tierNumber,
@@ -258,6 +384,13 @@
       fdnWordPosition: '12',
       fdnContinuationSamples: ['4', '6'],
       fdnContinuationWordPosition: '16',
+      profileSampleCounts: [2, 1],
+      profileSampleTotals: ['5', '2'],
+      profileDerivedTotal: '5',
+      profileWordPosition: '6',
+      profileContinuationWordPosition: '12',
+      profileReplay: true,
+      profileErrorCode: 'invalid_inputs',
       wideSides: '18446744073709551615',
       wideSampledValue: '7686257455104398656',
       fourfaam6Tier: 4,
