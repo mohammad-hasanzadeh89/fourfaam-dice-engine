@@ -93,6 +93,11 @@ there is no additional undocumented workload cutoff. BigInt's allocator
 failure behavior is controlled by the dependency and cannot be converted into
 an engine `AllocationFailed` for scalar limb allocations.
 
+Canonical zero results follow the same result-budget contract: they check the
+zero numerator (0 bits) and canonical denominator (1 bit), charge one elementary
+operation for minimal canonical-rational work, and preflight the exact rational
+output-storage estimate before constructing the result.
+
 Callbacks run synchronously in the calling thread. On bare synchronous WASM,
 a main-thread message cannot service cancellation until the call yields; an
 application requiring responsive cancellation must arrange its own worker or

@@ -70,7 +70,7 @@ impl ExplodingStandardDie {
         let side_count = u128::from(self.sides);
         let remainder = outcome % side_count;
         if remainder == 0 {
-            return Ok(ExactProbability::zero());
+            return checked_zero(&mut tracker);
         }
 
         let explosions = outcome / side_count;
@@ -98,7 +98,7 @@ impl ExplodingStandardDie {
         let mut tracker = ProbabilityTracker::new(limits, control)?;
         tracker.checkpoint()?;
         if at_most == 0 {
-            return Ok(ExactProbability::zero());
+            return checked_zero(&mut tracker);
         }
 
         let side_count = u128::from(self.sides);
@@ -181,6 +181,27 @@ impl ExplodingStandardDie {
             &mut tracker,
         )
     }
+}
+
+fn checked_zero(
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<ExactProbability, ProbabilityError> {
+    const NUMERATOR_BITS: u64 = 0;
+    const DENOMINATOR_BITS: u64 = 1;
+
+    tracker.check_bits(NUMERATOR_BITS)?;
+    tracker.check_bits(DENOMINATOR_BITS)?;
+    // Canonical zero construction is the one-unit minimum of rational
+    // normalization work, matching the checked nonzero-result path.
+    tracker.charge_operations(1)?;
+    let result_memory = rational_storage_estimate(NUMERATOR_BITS, DENOMINATOR_BITS)?;
+    tracker.preflight_working_memory(result_memory)?;
+    tracker.checkpoint()?;
+
+    let result = ExactProbability::zero();
+    tracker.check_rational(&result)?;
+    tracker.observe_live_memory(result_memory)?;
+    Ok(result)
 }
 
 fn checked_power(
