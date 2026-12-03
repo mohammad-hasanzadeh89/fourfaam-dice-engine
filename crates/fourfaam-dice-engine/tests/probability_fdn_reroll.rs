@@ -1,6 +1,6 @@
 #![cfg(all(feature = "probability", feature = "expressions"))]
 
-use std::ops::ControlFlow;
+use std::{collections::BTreeMap, ops::ControlFlow};
 
 use fourfaam_dice_engine::BigInt;
 use fourfaam_dice_engine::exact::{ExactRational, RoundingConfig};
@@ -10,7 +10,7 @@ use fourfaam_dice_engine::fdn::{
 };
 use fourfaam_dice_engine::probability::{
     ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError, ProbabilityLimits,
-    ProbabilityResource, finite_expression,
+    ProbabilityProgress, ProbabilityResource, finite_expression,
 };
 
 fn q(numerator: impl Into<BigInt>, denominator: impl Into<BigInt>) -> ExactProbability {
@@ -44,6 +44,162 @@ fn expectation(pmf: &FinitePmf<ExactRational>) -> ExactProbability {
     pmf.rows().fold(q(0, 1), |sum, (value, mass)| {
         sum + ExactProbability::from_integer(BigInt::from(value.numerator())) * mass
     })
+}
+
+#[derive(Clone, Copy)]
+enum BruteRerollOrder {
+    CreationId,
+    RetainPositions,
+}
+
+struct BruteForceSumPmf {
+    successful_weights: BTreeMap<i128, u64>,
+    failure_weight: u64,
+    denominator: u64,
+}
+
+/// Exhaustively enumerate each physical initial face and replacement face.
+/// The common denominator is `face_count^(2 * dice_count)`; each path with k
+/// triggers receives weight `face_count^(dice_count - k)`. This deliberately
+/// models individual paths rather than using the production support reducer.
+fn brute_force_once_reroll_sums(
+    faces: &[i128],
+    dice_count: usize,
+    trigger: i128,
+    order: BruteRerollOrder,
+) -> BruteForceSumPmf {
+    fn replacements(
+        faces: &[i128],
+        trigger: i128,
+        trigger_slots: &[usize],
+        initial: &[i128],
+        replacement_values: &mut [i128],
+        replacement_index: usize,
+        order: BruteRerollOrder,
+        path_weight: u64,
+        successful_weights: &mut BTreeMap<i128, u64>,
+        failure_weight: &mut u64,
+    ) {
+        if replacement_index < replacement_values.len() {
+            for &face in faces {
+                replacement_values[replacement_index] = face;
+                replacements(
+                    faces,
+                    trigger,
+                    trigger_slots,
+                    initial,
+                    replacement_values,
+                    replacement_index + 1,
+                    order,
+                    path_weight,
+                    successful_weights,
+                    failure_weight,
+                );
+            }
+            return;
+        }
+
+        let active = match order {
+            BruteRerollOrder::CreationId => initial
+                .iter()
+                .copied()
+                .filter(|value| *value != trigger)
+                .chain(replacement_values.iter().copied())
+                .collect::<Vec<_>>(),
+            BruteRerollOrder::RetainPositions => {
+                let mut values = initial.to_vec();
+                for (&slot, replacement) in trigger_slots.iter().zip(replacement_values) {
+                    values[slot] = *replacement;
+                }
+                values
+            }
+        };
+
+        let mut sum = 0_i128;
+        for value in active {
+            let Some(next_sum) = sum.checked_add(value) else {
+                *failure_weight += path_weight;
+                return;
+            };
+            sum = next_sum;
+        }
+        *successful_weights.entry(sum).or_default() += path_weight;
+    }
+
+    fn initial_faces(
+        faces: &[i128],
+        trigger: i128,
+        initial: &mut [i128],
+        index: usize,
+        face_count: u64,
+        order: BruteRerollOrder,
+        successful_weights: &mut BTreeMap<i128, u64>,
+        failure_weight: &mut u64,
+    ) {
+        if index < initial.len() {
+            for &face in faces {
+                initial[index] = face;
+                initial_faces(
+                    faces,
+                    trigger,
+                    initial,
+                    index + 1,
+                    face_count,
+                    order,
+                    successful_weights,
+                    failure_weight,
+                );
+            }
+            return;
+        }
+
+        let trigger_slots = initial
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &value)| (value == trigger).then_some(slot))
+            .collect::<Vec<_>>();
+        let weight_exponent = u32::try_from(initial.len() - trigger_slots.len()).unwrap();
+        let path_weight = face_count.pow(weight_exponent);
+        let mut replacement_values = vec![0_i128; trigger_slots.len()];
+        replacements(
+            faces,
+            trigger,
+            &trigger_slots,
+            initial,
+            &mut replacement_values,
+            0,
+            order,
+            path_weight,
+            successful_weights,
+            failure_weight,
+        );
+    }
+
+    assert!(!faces.is_empty());
+    let face_count = u64::try_from(faces.len()).unwrap();
+    let exponent = u32::try_from(dice_count.checked_mul(2).unwrap()).unwrap();
+    let denominator = face_count.pow(exponent);
+    let mut successful_weights = BTreeMap::new();
+    let mut failure_weight = 0;
+    initial_faces(
+        faces,
+        trigger,
+        &mut vec![0_i128; dice_count],
+        0,
+        face_count,
+        order,
+        &mut successful_weights,
+        &mut failure_weight,
+    );
+    assert_eq!(
+        successful_weights.values().copied().sum::<u64>() + failure_weight,
+        denominator
+    );
+    BruteForceSumPmf {
+        successful_weights,
+        failure_weight,
+        denominator,
+    }
 }
 
 #[test]
@@ -258,27 +414,80 @@ fn nonnegative_reroll_sum_retains_checked_overflow_as_failure_mass() {
 }
 
 #[test]
-fn mixed_sign_wide_reroll_sum_refuses_creation_order_iid_reduction() {
+fn mixed_sign_wide_reroll_sum_matches_creation_id_brute_force_oracle() {
+    let faces = [i128::MAX, i128::MIN];
+    let trigger = i128::MIN;
+    let ordered = brute_force_once_reroll_sums(&faces, 3, trigger, BruteRerollOrder::CreationId);
+    // Runtime rerolls retain untouched original IDs first, then append each
+    // replacement in trigger order. Exhaustive physical-slot enumeration gives
+    // 8 successful paths and 56 checked-prefix failures out of 64.
+    assert_eq!(ordered.denominator, 64);
+    assert_eq!(
+        ordered.successful_weights,
+        BTreeMap::from([(i128::MAX - 1, 8)])
+    );
+    assert_eq!(ordered.failure_weight, 56);
+
+    let retained =
+        brute_force_once_reroll_sums(&faces, 3, trigger, BruteRerollOrder::RetainPositions);
+    // Retaining positions is also the tempting IID-per-slot reduction here:
+    // each final slot is MAX with probability 3/4 and MIN with probability
+    // 1/4. It has a different prefix failure mass (46/64 = 23/32).
+    assert_eq!(retained.denominator, 64);
+    assert_eq!(
+        retained.successful_weights,
+        BTreeMap::from([(i128::MAX - 1, 18)])
+    );
+    assert_eq!(retained.failure_weight, 46);
+
     let expression = pool(
         3,
-        PoolFaces::Custom(vec![i128::MAX, -i128::MAX, 0]),
+        PoolFaces::Custom(faces.to_vec()),
         vec![PoolModifier::Reroll {
             mode: RerollMode::Once,
-            condition: Condition::equal(0),
+            condition: Condition::equal(trigger),
         }],
     );
+    let pmf = analyze(&expression);
+    let only_success = ExactRational::from_integer(i128::MAX - 1);
+    assert_eq!(pmf.rows().count(), 1);
+    assert_eq!(pmf.mass_of(&only_success), Some(&q(1, 8)));
+    assert_eq!(pmf.failure_mass(), &q(7, 8));
+}
+
+#[test]
+fn ordered_reroll_sum_exhaustion_is_a_structured_probability_budget_error() {
+    let faces = [i128::MAX, i128::MIN, 0];
+    let oracle = brute_force_once_reroll_sums(&faces, 3, i128::MIN, BruteRerollOrder::CreationId);
+    assert_eq!(oracle.successful_weights.len(), 5);
+    let expression = pool(
+        3,
+        PoolFaces::Custom(faces.to_vec()),
+        vec![PoolModifier::Reroll {
+            mode: RerollMode::Once,
+            condition: Condition::equal(i128::MIN),
+        }],
+    );
+    // The raw and transformed face supports each contain three values. A cap
+    // of three therefore passes those inputs but exhausts when the ordered
+    // checked-sum distribution grows beyond them. Match the stable resource /
+    // limit relationship, not an implementation-specific attempted count.
     assert!(matches!(
         finite_expression(
             &expression,
             ExpressionLimits::default(),
             RoundingConfig::default(),
-            ProbabilityLimits::default(),
+            ProbabilityLimits {
+                max_distribution_entries: Some(3),
+                ..ProbabilityLimits::default()
+            },
             ProbabilityControl::new(),
         ),
-        Err(ProbabilityError::Unsupported {
-            capability: "order-sensitive FDN reroll sums",
-            ..
-        })
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::DistributionEntries,
+            limit: 3,
+            attempted,
+        }) if attempted > 3
     ));
 }
 
@@ -375,10 +584,10 @@ fn reroll_analysis_uses_shared_state_memory_work_and_cancellation_limits() {
         })
     ));
 
-    let mut checkpoints = 0;
-    let mut cancel_after_progress = |_progress| {
-        checkpoints += 1;
-        if checkpoints >= 12 {
+    let mut cancelled_after_work = false;
+    let mut cancel_after_progress = |progress: ProbabilityProgress| {
+        if progress.usage.elementary_operations > 0 {
+            cancelled_after_work = true;
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
@@ -395,5 +604,5 @@ fn reroll_analysis_uses_shared_state_memory_work_and_cancellation_limits() {
         ),
         Err(ProbabilityError::Cancelled)
     ));
-    assert!(checkpoints >= 12);
+    assert!(cancelled_after_work);
 }
