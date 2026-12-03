@@ -393,6 +393,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P09-E2B reviewer `bae54812-f71d-487` (OpenAI `gpt-6-luna`, Max confirmed) on detached `a9af0b2` found no blocker. Both repair commits were present. The 26 focused mixed-feature tests, 2 probability-only divisible/nondivisible addition tests, and fmt passed. Inspected metered empty dispatch/ordered copy, actual multiplicity, and preflight/checkpointed exact scaling. Tests directly establish cap 16 succeeds with failure mass 107/256 and cap 8 rejects; cap 9 was verified on the prior coordinator run and not separately rerun by reviewer. P09-E2B closed at `a9af0b2`; see D029. Phase 9 remains open.
 
+- P09-E2C1 worker `85e24e98-c3b2-45c` dispatched from clean `c244069` for fixed-cardinality reroll/bound/count paths and order-independent checked sums. Ordered fallback and reroll/selection compositions remain for a subsequent slice; no analytical infinite or transport work started here.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
