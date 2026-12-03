@@ -269,6 +269,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Dispatched isolated P08-F1 `3a676835-6d96-4fe` from `38d90ae`, pinned Luna 6 Max, detached checkout verified. First generic-profile slice is Rust routes/tests only: strict native definition JSON text, typed ordered manual inputs/bindings or explicit snapshot sampling, canonical preflight/evaluation, bounded complete diagnostic DTOs. Public JS/TS and host fixtures are dependent follow-up after the Rust route contract is committed/verified. No source spec, core, dependency or existing ABI shape changes; no probability.
 
+- P08-F1 worker hit its turn limit after completing the scoped source/test files. Actual OpenAI `gpt-6-luna`, Max confirmed; worker `45f7f62` integrated at `de751dd34c2ab07284986c7bb46a3c90b5d0037b`. Coordinator passed fmt, scoped diff, locked offline workspace tests (18 wrapper, including four focused profile cases), strict workspace Clippy, release bare WASM and existing Node regression smoke (`/tmp/fourfaam-p08f1.7lDGkG`). Existing Node suite does not call the new routes yet. Independent reviewer `228eef2d-da89-409` on `de751dd`, detached checkout verified. The Rust contract remains a candidate pending independent disposition; next JS/TS/browser work depends on it.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
