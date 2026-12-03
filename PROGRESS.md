@@ -267,6 +267,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent reviewer `644d3f64-1856-497` (actual OpenAI `gpt-6-luna`, Max confirmed) found no substantive issue on `f538c4c`: 32-byte provider contract and receiver, validation before provider access, separate seed copies, and failure/replay semantics. Node syntax and scoped diff checks passed; integrated runtime/TS evidence above stands. D019 closes P08-E only. Generic profile bindings and remaining notation/math work are still open.
 
+- Dispatched isolated P08-F1 `3a676835-6d96-4fe` from `38d90ae`, pinned Luna 6 Max, detached checkout verified. First generic-profile slice is Rust routes/tests only: strict native definition JSON text, typed ordered manual inputs/bindings or explicit snapshot sampling, canonical preflight/evaluation, bounded complete diagnostic DTOs. Public JS/TS and host fixtures are dependent follow-up after the Rust route contract is committed/verified. No source spec, core, dependency or existing ABI shape changes; no probability.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
