@@ -8,16 +8,25 @@ export interface ExactRational {
 }
 
 /** One strict externally tagged exact operation; all rational fields use bigint. */
-export type ExactCalculation =
-  | { readonly add: { readonly left: ExactRational; readonly right: ExactRational } }
-  | { readonly subtract: { readonly left: ExactRational; readonly right: ExactRational } }
-  | { readonly multiply: { readonly left: ExactRational; readonly right: ExactRational } }
-  | { readonly divide: { readonly left: ExactRational; readonly right: ExactRational } }
-  | { readonly remainder: { readonly left: ExactRational; readonly right: ExactRational } }
-  | { readonly negate: { readonly value: ExactRational } }
-  | { readonly absolute: { readonly value: ExactRational } }
-  | { readonly scale: { readonly value: ExactRational; readonly multiplier: ExactRational } }
-  | { readonly scale_percent: { readonly value: ExactRational; readonly percentage: bigint } };
+type ExactCalculationPayloadByTag = {
+  readonly add: { readonly left: ExactRational; readonly right: ExactRational };
+  readonly subtract: { readonly left: ExactRational; readonly right: ExactRational };
+  readonly multiply: { readonly left: ExactRational; readonly right: ExactRational };
+  readonly divide: { readonly left: ExactRational; readonly right: ExactRational };
+  readonly remainder: { readonly left: ExactRational; readonly right: ExactRational };
+  readonly negate: { readonly value: ExactRational };
+  readonly absolute: { readonly value: ExactRational };
+  readonly scale: { readonly value: ExactRational; readonly multiplier: ExactRational };
+  readonly scale_percent: { readonly value: ExactRational; readonly percentage: bigint };
+};
+
+// Optional never fields make each known tag exclusive even after assignment to a variable.
+// Without exactOptionalPropertyTypes, another tag may still be set to undefined; runtime rejects it.
+export type ExactCalculation = {
+  [Tag in keyof ExactCalculationPayloadByTag]:
+    { readonly [Key in Tag]: ExactCalculationPayloadByTag[Tag] } &
+    { readonly [Key in Exclude<keyof ExactCalculationPayloadByTag, Tag>]?: never };
+}[keyof ExactCalculationPayloadByTag];
 
 /** Generic exact rounding policy. Omitted values use Half Up / magnitude / no minimum. */
 export interface RoundingConfig {
