@@ -2,11 +2,11 @@
 
 use core::{mem::size_of, ops::ControlFlow};
 
-use num_rational::BigRational;
 use super::{
     ProbabilityControl, ProbabilityError, ProbabilityLimits, ProbabilityProgress,
     ProbabilityResource, ProbabilityUsage,
 };
+use num_rational::BigRational;
 
 /// One operation-local accounting tracker shared by probability algorithms.
 ///
@@ -49,21 +49,23 @@ impl<'a> ProbabilityTracker<'a> {
     pub(crate) fn checkpoint(&mut self) -> Result<(), ProbabilityError> {
         if let (Some(limit), Some(start)) = (self.limits.max_elapsed, self.start_tick_ns) {
             let now = self.control.read_clock()?;
-            let elapsed = now.checked_sub(start).ok_or(ProbabilityError::InvalidInput {
-                field: "monotonic_clock",
-                reason: super::ProbabilityInvalidInput::ClockWentBackwards,
-            })?;
+            let elapsed = now
+                .checked_sub(start)
+                .ok_or(ProbabilityError::InvalidInput {
+                    field: "monotonic_clock",
+                    reason: super::ProbabilityInvalidInput::ClockWentBackwards,
+                })?;
             if u128::from(elapsed) >= limit.as_nanos() {
                 return Err(ProbabilityError::TimedOut);
             }
         }
 
-        self.checkpoint_count = self
-            .checkpoint_count
-            .checked_add(1)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "counting probability checkpoints",
-            })?;
+        self.checkpoint_count =
+            self.checkpoint_count
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting probability checkpoints",
+                })?;
         if let Some(callback) = self.control.progress.as_deref_mut()
             && let ControlFlow::Break(()) = callback(ProbabilityProgress {
                 checkpoint: self.checkpoint_count,
@@ -84,8 +86,7 @@ impl<'a> ProbabilityTracker<'a> {
             self.limits.max_distribution_entries,
             ProbabilityResource::DistributionEntries,
             |usage, attempted| {
-                usage.peak_distribution_entries =
-                    usage.peak_distribution_entries.max(attempted);
+                usage.peak_distribution_entries = usage.peak_distribution_entries.max(attempted);
             },
         )
     }
@@ -99,8 +100,7 @@ impl<'a> ProbabilityTracker<'a> {
             self.limits.max_intermediate_states,
             ProbabilityResource::IntermediateStates,
             |usage, attempted| {
-                usage.peak_intermediate_states =
-                    usage.peak_intermediate_states.max(attempted);
+                usage.peak_intermediate_states = usage.peak_intermediate_states.max(attempted);
             },
         )
     }
@@ -122,13 +122,11 @@ impl<'a> ProbabilityTracker<'a> {
 
     /// Charge one deterministic engine-level elementary operation.
     pub(crate) fn charge_operations(&mut self, count: u64) -> Result<(), ProbabilityError> {
-        let attempted = self
-            .usage
-            .elementary_operations
-            .checked_add(count)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
+        let attempted = self.usage.elementary_operations.checked_add(count).ok_or(
+            ProbabilityError::ArithmeticOverflow {
                 operation: "incrementing the probability operation counter",
-            })?;
+            },
+        )?;
         check_cap(
             ProbabilityResource::ElementaryOperations,
             self.limits.max_elementary_operations,
@@ -142,6 +140,12 @@ impl<'a> ProbabilityTracker<'a> {
         &self,
         value: &BigRational,
     ) -> Result<(u64, u64), ProbabilityError> {
+        if value.denom().bits() == 0 {
+            return Err(ProbabilityError::InvalidInput {
+                field: "rational",
+                reason: super::ProbabilityInvalidInput::ZeroDenominator,
+            });
+        }
         let numerator_bits = value.numer().bits();
         let denominator_bits = value.denom().bits();
         self.check_bits(numerator_bits)?;
@@ -184,10 +188,8 @@ impl<'a> ProbabilityTracker<'a> {
             self.limits.max_estimated_memory_bytes,
             attempted,
         )?;
-        self.usage.peak_estimated_memory_bytes = self
-            .usage
-            .peak_estimated_memory_bytes
-            .max(attempted);
+        self.usage.peak_estimated_memory_bytes =
+            self.usage.peak_estimated_memory_bytes.max(attempted);
         Ok(())
     }
 }
@@ -226,7 +228,7 @@ fn check_cap(
 
 /// Conservative storage estimate for one exact fraction's BigInt payloads.
 ///
-/// The estimate includes twice the payload size to allow for vector capacity
+/// The estimate includes twice the payload size to allow for integer capacity
 /// slack, plus the inline `BigRational` representation. It is an engine policy
 /// estimate, not an allocator or process-memory measurement.
 pub(crate) fn rational_storage_estimate(
@@ -262,21 +264,18 @@ pub(crate) fn bigint_payload_estimate(bits: u64) -> Result<u64, ProbabilityError
         })
 }
 
-pub(crate) fn vector_storage_estimate<T>(count: usize) -> Result<u64, ProbabilityError> {
-    let inline = u64::try_from(size_of::<T>()).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+/// Estimate the inline storage for a vector at its supplied capacity.
+pub(crate) fn vector_storage_estimate<T>(capacity: usize) -> Result<u64, ProbabilityError> {
+    let inline =
+        u64::try_from(size_of::<T>()).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting vector element size to u64",
-        }
+        })?;
+    let capacity = u64::try_from(capacity).map_err(|_| ProbabilityError::ArithmeticOverflow {
+        operation: "converting vector capacity to u64",
     })?;
-    let count = u64::try_from(count).map_err(|_| ProbabilityError::ArithmeticOverflow {
-        operation: "converting vector length to u64",
-    })?;
-    // Account for up to 2x geometric capacity growth, not just length.
-    count
+    capacity
         .checked_mul(inline)
-        .and_then(|bytes| bytes.checked_mul(2))
         .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "estimating probability vector storage",
         })
 }
-

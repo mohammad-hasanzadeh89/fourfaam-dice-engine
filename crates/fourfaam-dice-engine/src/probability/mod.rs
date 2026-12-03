@@ -5,16 +5,14 @@
 //! `std`, FDN expressions, 4Faam6, and Serde. It provides resource accounting,
 //! exact fraction aliases, and a validated immutable finite probability mass
 //! function (PMF); domain-specific dice solvers are intentionally a later
-//! extension.
+//! extension. Budgets are deterministic estimates, not process-wide hard caps;
+//! callbacks and `Ord` implementations execute synchronously on the caller's
+//! thread and their arbitrary latency cannot be bounded by the engine.
 
 mod budget;
 
 use alloc::vec::Vec;
-use core::{
-    cmp::Ordering,
-    ops::ControlFlow,
-    time::Duration,
-};
+use core::{cmp::Ordering, ops::ControlFlow, time::Duration};
 
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
@@ -25,8 +23,10 @@ use self::budget::{ProbabilityTracker, rational_storage_estimate, vector_storage
 
 /// Canonical arbitrary-precision exact fraction used for probability masses.
 ///
-/// This is the normalized `num_rational::BigRational` type. No floating-point
-/// conversions or implicit approximation are performed by this module.
+/// This aliases `num_rational::BigRational`; because that public type also
+/// exposes raw constructors, values passed to [`FinitePmf::try_new`] are
+/// validated and canonicalized before retention. No floating-point conversions
+/// or implicit approximation are performed by this module.
 pub type ExactProbability = BigRational;
 
 /// An independent probability-work resource whose limit can be configured.
@@ -53,6 +53,8 @@ pub enum ProbabilityInvalidInput {
     NegativeFailureMass,
     /// Successful masses plus the explicit failure mass did not equal one.
     TotalMassMustEqualOne,
+    /// A rational denominator was zero.
+    ZeroDenominator,
     /// An exact division was attempted with a zero divisor.
     DivisionByZero,
     /// The supplied host clock moved backwards.
@@ -117,15 +119,15 @@ impl core::fmt::Display for ProbabilityError {
             Self::InvalidInput { field, reason } => {
                 write!(formatter, "invalid probability {field}: {reason:?}")
             }
-            Self::Unsupported {
-                capability,
-                reason,
-            } => write!(
+            Self::Unsupported { capability, reason } => write!(
                 formatter,
                 "probability capability {capability} is unsupported: {reason}"
             ),
             Self::ArithmeticOverflow { operation } => {
-                write!(formatter, "probability arithmetic overflow during {operation}")
+                write!(
+                    formatter,
+                    "probability arithmetic overflow during {operation}"
+                )
             }
             Self::AllocationFailed { collection } => {
                 write!(formatter, "could not allocate probability {collection}")
@@ -256,10 +258,7 @@ impl<'a> ProbabilityControl<'a> {
     /// operation start and each cooperative checkpoint only when a timeout is
     /// configured.
     #[must_use]
-    pub fn with_monotonic_clock(
-        mut self,
-        clock: &'a mut dyn FnMut() -> Option<u64>,
-    ) -> Self {
+    pub fn with_monotonic_clock(mut self, clock: &'a mut dyn FnMut() -> Option<u64>) -> Self {
         self.clock = Some(clock);
         self
     }
@@ -292,8 +291,12 @@ impl<T: Ord> FinitePmf<T> {
     ///
     /// The complete operation is private until success: on any invalid mass,
     /// resource failure, cancellation, timeout, or unsupported timeout clock,
-    /// this returns no partial PMF. `T::Ord` must implement a stable total order;
-    /// user comparison work itself is outside engine operation/memory estimates.
+    /// this returns no partial PMF. `T::Ord` must implement a stable total order.
+    /// Each `Ord` comparison is charged and checkpointed before invocation, but
+    /// arbitrary `T::Ord` and progress/clock callback latency cannot be bounded.
+    /// Memory estimates include tracked rational payloads, inline vector
+    /// capacity, and known arithmetic scratch, but exclude caller-owned outcome
+    /// data, allocator metadata/over-allocation, and dependency-internal allocations.
     pub fn try_new<I>(
         rows: I,
         failure_mass: ExactProbability,
@@ -305,7 +308,7 @@ impl<T: Ord> FinitePmf<T> {
     {
         let mut tracker = ProbabilityTracker::new(limits, control)?;
         tracker.checkpoint()?;
-        tracker.check_rational(&failure_mass)?;
+        let failure_mass = normalize_input_mass(failure_mass, "failure_mass", &mut tracker)?;
         if failure_mass.is_negative() {
             return Err(ProbabilityError::InvalidInput {
                 field: "failure_mass",
@@ -315,23 +318,21 @@ impl<T: Ord> FinitePmf<T> {
 
         let mut raw = Vec::new();
         let mut raw_mass_memory = 0_u64;
-        let failure_memory = rational_storage_estimate(
-            failure_mass.numer().bits(),
-            failure_mass.denom().bits(),
-        )?;
+        let failure_memory =
+            rational_storage_estimate(failure_mass.numer().bits(), failure_mass.denom().bits())?;
         tracker.observe_live_memory(failure_memory)?;
 
         for (outcome, mass) in rows {
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
-            let next_count = raw
-                .len()
-                .checked_add(1)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "counting finite PMF input states",
-                })?;
+            let next_count =
+                raw.len()
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "counting finite PMF input states",
+                    })?;
             tracker.check_intermediate_states(next_count)?;
-            tracker.check_rational(&mass)?;
+            let mass = normalize_input_mass(mass, "successful_mass", &mut tracker)?;
             if mass.is_negative() {
                 return Err(ProbabilityError::InvalidInput {
                     field: "successful_mass",
@@ -345,24 +346,26 @@ impl<T: Ord> FinitePmf<T> {
                     operation: "estimating finite PMF input masses",
                 },
             )?;
-            let vector_memory = vector_storage_estimate::<(T, ExactProbability)>(next_count)?;
-            tracker.observe_live_memory(
-                failure_memory
-                    .checked_add(raw_mass_memory)
-                    .and_then(|bytes| bytes.checked_add(vector_memory))
-                    .ok_or(ProbabilityError::ArithmeticOverflow {
-                        operation: "estimating finite PMF input storage",
-                    })?,
+            let base_memory = failure_memory.checked_add(raw_mass_memory).ok_or(
+                ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating finite PMF input storage",
+                },
             )?;
-            raw.try_reserve(1)
-                .map_err(|_| ProbabilityError::AllocationFailed {
-                    collection: "input rows",
-                })?;
+            reserve_vector(
+                &mut raw,
+                next_count,
+                base_memory,
+                "input rows",
+                &mut tracker,
+            )?;
             raw.push((outcome, mass));
         }
 
-        raw.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        // The fallible in-place heapsort checkpoints and charges each Ord
+        // comparison before invoking caller code. It allocates no scratch buffer.
+        fallible_sort_by(&mut raw, |left, right| left.0.cmp(&right.0), &mut tracker)?;
 
+        let raw_vector_memory = vector_storage_estimate::<(T, ExactProbability)>(raw.capacity())?;
         let mut aggregated: Vec<(T, ExactProbability)> = Vec::new();
         let mut output_mass_memory = 0_u64;
         for (outcome, mass) in raw {
@@ -370,31 +373,46 @@ impl<T: Ord> FinitePmf<T> {
             if mass.is_zero() {
                 continue;
             }
-            if let Some((previous_outcome, previous_mass)) = aggregated.last_mut()
-                && (*previous_outcome).cmp(&outcome) == Ordering::Equal
-            {
-                let old_memory = rational_storage_estimate(
-                    previous_mass.numer().bits(),
-                    previous_mass.denom().bits(),
-                )?;
-                let sum = checked_add(previous_mass, &mass, &mut tracker)?;
-                let new_memory = rational_storage_estimate(sum.numer().bits(), sum.denom().bits())?;
-                output_mass_memory = output_mass_memory
-                    .checked_sub(old_memory)
-                    .and_then(|bytes| bytes.checked_add(new_memory))
-                    .ok_or(ProbabilityError::ArithmeticOverflow {
-                        operation: "updating aggregated PMF memory estimate",
-                    })?;
-                *previous_mass = sum;
-                continue;
+            let aggregated_vector_memory =
+                vector_storage_estimate::<(T, ExactProbability)>(aggregated.capacity())?;
+            if let Some((previous_outcome, previous_mass)) = aggregated.last_mut() {
+                tracker.checkpoint()?;
+                tracker.charge_operations(1)?;
+                if (*previous_outcome).cmp(&outcome) == Ordering::Equal {
+                    let old_memory = rational_storage_estimate(
+                        previous_mass.numer().bits(),
+                        previous_mass.denom().bits(),
+                    )?;
+                    let sum = checked_add(previous_mass, &mass, &mut tracker)?;
+                    let new_memory =
+                        rational_storage_estimate(sum.numer().bits(), sum.denom().bits())?;
+                    output_mass_memory = output_mass_memory
+                        .checked_sub(old_memory)
+                        .and_then(|bytes| bytes.checked_add(new_memory))
+                        .ok_or(ProbabilityError::ArithmeticOverflow {
+                            operation: "updating aggregated PMF memory estimate",
+                        })?;
+                    let current_memory = failure_memory
+                        .checked_add(raw_mass_memory)
+                        .and_then(|bytes| bytes.checked_add(raw_vector_memory))
+                        .and_then(|bytes| bytes.checked_add(output_mass_memory))
+                        .and_then(|bytes| bytes.checked_add(aggregated_vector_memory))
+                        .ok_or(ProbabilityError::ArithmeticOverflow {
+                            operation: "estimating duplicate PMF aggregation storage",
+                        })?;
+                    tracker.observe_live_memory(current_memory)?;
+                    *previous_mass = sum;
+                    continue;
+                }
             }
 
-            let next_entries = aggregated
-                .len()
-                .checked_add(1)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "counting finite PMF result entries",
-                })?;
+            let next_entries =
+                aggregated
+                    .len()
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "counting finite PMF result entries",
+                    })?;
             tracker.check_distribution_entries(next_entries)?;
             let mass_memory = rational_storage_estimate(mass.numer().bits(), mass.denom().bits())?;
             output_mass_memory = output_mass_memory.checked_add(mass_memory).ok_or(
@@ -402,31 +420,27 @@ impl<T: Ord> FinitePmf<T> {
                     operation: "estimating aggregated PMF masses",
                 },
             )?;
-            let output_vector_memory =
-                vector_storage_estimate::<(T, ExactProbability)>(next_entries)?;
-            tracker.observe_live_memory(
-                failure_memory
-                    .checked_add(raw_mass_memory)
-                    .and_then(|bytes| bytes.checked_add(output_mass_memory))
-                    .and_then(|bytes| bytes.checked_add(output_vector_memory))
-                    .ok_or(ProbabilityError::ArithmeticOverflow {
-                        operation: "estimating aggregated PMF storage",
-                    })?,
-            )?;
-            aggregated
-                .try_reserve(1)
-                .map_err(|_| ProbabilityError::AllocationFailed {
-                    collection: "aggregated rows",
+            let base_memory = failure_memory
+                .checked_add(raw_mass_memory)
+                .and_then(|bytes| bytes.checked_add(raw_vector_memory))
+                .and_then(|bytes| bytes.checked_add(output_mass_memory))
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating aggregated PMF storage",
                 })?;
+            reserve_vector(
+                &mut aggregated,
+                next_entries,
+                base_memory,
+                "aggregated rows",
+                &mut tracker,
+            )?;
             aggregated.push((outcome, mass));
         }
 
-        // The entire supplied mass, including runtime-domain failure, must be
-        // one. There is intentionally no normalization or partial output path.
-        // The raw input vector has now been dropped; account only for retained
-        // rows plus the running total during the validation pass.
+        // The raw input vector and its values have now been dropped. Validation
+        // keeps the retained rows and failure mass plus a running exact total.
         let aggregated_vector_memory =
-            vector_storage_estimate::<(T, ExactProbability)>(aggregated.len())?;
+            vector_storage_estimate::<(T, ExactProbability)>(aggregated.capacity())?;
         let retained_memory = failure_memory
             .checked_add(output_mass_memory)
             .and_then(|bytes| bytes.checked_add(aggregated_vector_memory))
@@ -435,34 +449,29 @@ impl<T: Ord> FinitePmf<T> {
             })?;
         tracker.observe_live_memory(retained_memory)?;
         let mut total = ExactProbability::zero();
-        let mut total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
-        tracker.observe_live_memory(
-            retained_memory
-                .checked_add(total_memory)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "estimating PMF total accumulator storage",
-                })?,
-        )?;
+        let mut total_memory =
+            rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
+        tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "estimating PMF total accumulator storage",
+            },
+        )?)?;
         total = checked_add(&total, &failure_mass, &mut tracker)?;
         total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
-        tracker.observe_live_memory(
-            retained_memory
-                .checked_add(total_memory)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "estimating PMF total accumulator storage",
-                })?,
-        )?;
+        tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "estimating PMF total accumulator storage",
+            },
+        )?)?;
         for (_, mass) in &aggregated {
             tracker.checkpoint()?;
             total = checked_add(&total, mass, &mut tracker)?;
             total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
-            tracker.observe_live_memory(
-                retained_memory
-                    .checked_add(total_memory)
-                    .ok_or(ProbabilityError::ArithmeticOverflow {
-                        operation: "estimating PMF total accumulator storage",
-                    })?,
-            )?;
+            tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
+                ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating PMF total accumulator storage",
+                },
+            )?)?;
         }
         if !total.is_one() {
             return Err(ProbabilityError::InvalidInput {
@@ -505,6 +514,161 @@ impl<T: Ord> FinitePmf<T> {
     }
 }
 
+/// Normalize untrusted public BigRational values before any ratio operation.
+///
+/// `new_raw` can construct an invalid zero denominator or an unreduced,
+/// negative-denominator representation. Preflight raw widths, GCD work and
+/// conservative scratch storage before `BigRational::new` canonicalizes it.
+fn normalize_input_mass(
+    value: ExactProbability,
+    field: &'static str,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<ExactProbability, ProbabilityError> {
+    if value.denom().is_zero() {
+        return Err(ProbabilityError::InvalidInput {
+            field,
+            reason: ProbabilityInvalidInput::ZeroDenominator,
+        });
+    }
+    let numerator_bits = value.numer().bits();
+    let denominator_bits = value.denom().bits();
+    tracker.check_bits(numerator_bits)?;
+    tracker.check_bits(denominator_bits)?;
+
+    let numerator_width = numerator_bits.max(1);
+    let denominator_width = denominator_bits.max(1);
+    let work = numerator_width.checked_mul(denominator_width).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "preflighting rational normalization work",
+        },
+    )?;
+    tracker.charge_operations(work)?;
+
+    let raw_memory = rational_storage_estimate(numerator_bits, denominator_bits)?;
+    // Includes this owned input, its normalized result, and a conservative
+    // allowance for GCD temporaries; dependency allocator internals are not a
+    // hard memory bound and are documented as excluded.
+    tracker.preflight_working_memory(raw_memory.checked_mul(5).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "estimating rational normalization temporaries",
+        },
+    )?)?;
+    tracker.checkpoint()?;
+    Ok(ExactProbability::new(
+        value.numer().clone(),
+        value.denom().clone(),
+    ))
+}
+
+/// Reserve a deterministic geometric capacity, preflighting old and new
+/// buffers simultaneously. The actual capacity is charged after reservation.
+fn reserve_vector<T>(
+    vector: &mut Vec<T>,
+    required_len: usize,
+    base_memory: u64,
+    collection: &'static str,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    let old_capacity = vector.capacity();
+    if required_len <= old_capacity {
+        let current = base_memory
+            .checked_add(vector_storage_estimate::<T>(old_capacity)?)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating probability vector storage",
+            })?;
+        tracker.observe_live_memory(current)?;
+        return Ok(());
+    }
+
+    let target_capacity = if old_capacity == 0 {
+        required_len.max(4)
+    } else {
+        old_capacity
+            .checked_mul(2)
+            .unwrap_or(required_len)
+            .max(required_len)
+    };
+    let old_bytes = vector_storage_estimate::<T>(old_capacity)?;
+    let new_bytes = vector_storage_estimate::<T>(target_capacity)?;
+    let current =
+        base_memory
+            .checked_add(old_bytes)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating old probability vector storage",
+            })?;
+    tracker.observe_live_memory(current)?;
+    tracker.preflight_working_memory(new_bytes)?;
+
+    vector
+        .try_reserve_exact(target_capacity - vector.len())
+        .map_err(|_| ProbabilityError::AllocationFailed { collection })?;
+    let actual_bytes = vector_storage_estimate::<T>(vector.capacity())?;
+    tracker.observe_live_memory(base_memory.checked_add(actual_bytes).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "estimating reserved probability vector storage",
+        },
+    )?)?;
+    Ok(())
+}
+
+/// Allocation-free heapsort whose comparisons are individually budgeted and
+/// cooperatively checkpointed before caller-provided `Ord` code runs.
+fn fallible_sort_by<T>(
+    values: &mut [T],
+    mut compare: impl FnMut(&T, &T) -> Ordering,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    fn sift_down<T>(
+        values: &mut [T],
+        mut root: usize,
+        end: usize,
+        compare: &mut impl FnMut(&T, &T) -> Ordering,
+        tracker: &mut ProbabilityTracker<'_>,
+    ) -> Result<(), ProbabilityError> {
+        while root < end / 2 {
+            let left = root
+                .checked_mul(2)
+                .and_then(|index| index.checked_add(1))
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "indexing fallible probability sort",
+                })?;
+            let right = left
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "indexing fallible probability sort",
+                })?;
+            let mut larger = left;
+            if right < end {
+                tracker.checkpoint()?;
+                tracker.charge_operations(1)?;
+                if compare(&values[left], &values[right]) == Ordering::Less {
+                    larger = right;
+                }
+            }
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
+            if compare(&values[root], &values[larger]) != Ordering::Less {
+                break;
+            }
+            values.swap(root, larger);
+            root = larger;
+        }
+        Ok(())
+    }
+
+    let len = values.len();
+    for start in (0..len / 2).rev() {
+        sift_down(values, start, len, &mut compare, tracker)?;
+    }
+    for end in (1..len).rev() {
+        values.swap(0, end);
+        sift_down(values, 0, end, &mut compare, tracker)?;
+    }
+    Ok(())
+}
+
+/// Add canonical finite rationals. Callers must validate and canonicalize
+/// externally supplied values before reaching this internal arithmetic path.
 fn checked_add(
     left: &ExactProbability,
     right: &ExactProbability,
@@ -521,39 +685,139 @@ fn checked_add(
         tracker.checkpoint()?;
         return Ok(result.clone());
     }
-    let left_n_product = left_n
-        .checked_add(right_d)
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "preflighting rational addition numerator",
-        })?;
-    let right_n_product = right_n
-        .checked_add(left_d)
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "preflighting rational addition numerator",
-        })?;
-    let numerator_bits = left_n_product
-        .max(right_n_product)
-        .checked_add(1)
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "preflighting rational addition carry",
-        })?;
-    let denominator_bits = left_d
-        .checked_add(right_d)
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "preflighting rational addition denominator",
-        })?;
+    let (numerator_bits, denominator_bits) = if left.denom() == right.denom() {
+        // Equal denominators need only the true numerator sum; avoid charging
+        // for cross-products that this path does not form.
+        (
+            left_n
+                .max(right_n)
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting same-denominator rational addition",
+                })?,
+            left_d,
+        )
+    } else {
+        // For unlike denominators use unreduced cross-product bounds and a
+        // product-width denominator bound. These conservative pre-cancellation
+        // widths can reject a small reduced result; scratch is separately
+        // budgeted below as four estimated result payloads.
+        let left_n_product =
+            left_n
+                .checked_add(right_d)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting rational addition numerator",
+                })?;
+        let right_n_product =
+            right_n
+                .checked_add(left_d)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting rational addition numerator",
+                })?;
+        let numerator_bits = left_n_product.max(right_n_product).checked_add(1).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "preflighting rational addition carry",
+            },
+        )?;
+        let denominator_bits =
+            left_d
+                .checked_add(right_d)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting rational addition denominator",
+                })?;
+        (numerator_bits, denominator_bits)
+    };
     tracker.check_bits(numerator_bits)?;
     tracker.check_bits(denominator_bits)?;
 
     let result_memory = rational_storage_estimate(numerator_bits, denominator_bits)?;
-    let temporary_memory = result_memory
-        .checked_mul(4)
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "estimating rational addition temporaries",
-        })?;
+    let temporary_memory =
+        result_memory
+            .checked_mul(4)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating rational addition temporaries",
+            })?;
     tracker.preflight_working_memory(temporary_memory)?;
     tracker.checkpoint()?;
     Ok(left.clone() + right.clone())
+}
+
+#[allow(dead_code)] // Reused by the next domain-specific probability solver slices.
+pub(crate) fn checked_mul(
+    left: &ExactProbability,
+    right: &ExactProbability,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<ExactProbability, ProbabilityError> {
+    checked_product(left, right, tracker, false)
+}
+
+#[allow(dead_code)] // Reused by the next domain-specific probability solver slices.
+pub(crate) fn checked_div(
+    left: &ExactProbability,
+    right: &ExactProbability,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<ExactProbability, ProbabilityError> {
+    if right.is_zero() {
+        return Err(ProbabilityError::InvalidInput {
+            field: "divisor",
+            reason: ProbabilityInvalidInput::DivisionByZero,
+        });
+    }
+    checked_product(left, right, tracker, true)
+}
+
+fn checked_product(
+    left: &ExactProbability,
+    right: &ExactProbability,
+    tracker: &mut ProbabilityTracker<'_>,
+    divide: bool,
+) -> Result<ExactProbability, ProbabilityError> {
+    tracker.checkpoint()?;
+    let (left_n, left_d) = tracker.check_rational(left)?;
+    let (right_n, right_d) = tracker.check_rational(right)?;
+    tracker.charge_operations(1)?;
+    let (numerator_bits, denominator_bits) = if divide {
+        (
+            left_n
+                .checked_add(right_d)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting rational division numerator",
+                })?,
+            left_d
+                .checked_add(right_n)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting rational division denominator",
+                })?,
+        )
+    } else {
+        (
+            left_n
+                .checked_add(right_n)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting rational multiplication numerator",
+                })?,
+            left_d
+                .checked_add(right_d)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "preflighting rational multiplication denominator",
+                })?,
+        )
+    };
+    tracker.check_bits(numerator_bits)?;
+    tracker.check_bits(denominator_bits)?;
+
+    let result_memory = rational_storage_estimate(numerator_bits, denominator_bits)?;
+    tracker.preflight_working_memory(result_memory.checked_mul(3).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "estimating rational product temporaries",
+        },
+    )?)?;
+    tracker.checkpoint()?;
+    if divide {
+        Ok(left.clone() / right.clone())
+    } else {
+        Ok(left.clone() * right.clone())
+    }
 }
 
 #[cfg(test)]
@@ -637,17 +901,26 @@ mod tests {
 
     #[test]
     fn operation_bit_and_memory_caps_are_independent_and_inclusive() {
-        let mut limits = ProbabilityLimits::unlimited();
-        limits.max_elementary_operations = Some(3);
+        let operations = pmf([(0, q(1, 1))], q(0, 1), ProbabilityLimits::unlimited())
+            .unwrap()
+            .usage()
+            .elementary_operations;
+        let limits = ProbabilityLimits {
+            max_elementary_operations: Some(operations),
+            ..ProbabilityLimits::unlimited()
+        };
         assert!(pmf([(0, q(1, 1))], q(0, 1), limits).is_ok());
-        limits.max_elementary_operations = Some(2);
+        let limits = ProbabilityLimits {
+            max_elementary_operations: Some(operations - 1),
+            ..ProbabilityLimits::unlimited()
+        };
         assert!(matches!(
             pmf([(0, q(1, 1))], q(0, 1), limits),
             Err(ProbabilityError::BudgetExceeded {
                 resource: ProbabilityResource::ElementaryOperations,
-                limit: 2,
-                attempted: 3,
-            })
+                limit,
+                attempted,
+            }) if attempted == limit + 1
         ));
 
         let mut limits = ProbabilityLimits::unlimited();
@@ -664,9 +937,7 @@ mod tests {
         ));
 
         let mut unlimited = ProbabilityLimits::unlimited();
-        let usage = pmf([(0, q(1, 1))], q(0, 1), unlimited)
-            .unwrap()
-            .usage();
+        let usage = pmf([(0, q(1, 1))], q(0, 1), unlimited).unwrap().usage();
         let memory_at_cap = usage.peak_estimated_memory_bytes;
         unlimited.max_estimated_memory_bytes = Some(memory_at_cap);
         assert!(pmf([(0, q(1, 1))], q(0, 1), unlimited).is_ok());
@@ -719,7 +990,9 @@ mod tests {
             })
         );
         assert_eq!(
-            pmf([], q(1, 1), ProbabilityLimits::default()).unwrap().failure_mass(),
+            pmf([], q(1, 1), ProbabilityLimits::default())
+                .unwrap()
+                .failure_mass(),
             &q(1, 1)
         );
     }
@@ -748,8 +1021,10 @@ mod tests {
 
     #[test]
     fn deadlines_use_supplied_monotonic_clock_and_fail_explicitly_without_one() {
-        let mut limits = ProbabilityLimits::default();
-        limits.max_elapsed = Some(Duration::from_nanos(5));
+        let limits = ProbabilityLimits {
+            max_elapsed: Some(Duration::from_nanos(5)),
+            ..ProbabilityLimits::default()
+        };
         let mut ticks = [10_u64, 14, 15].into_iter();
         let mut clock = || ticks.next();
         let control = ProbabilityControl::new().with_monotonic_clock(&mut clock);
@@ -759,12 +1034,7 @@ mod tests {
         );
 
         assert_eq!(
-            FinitePmf::<i32>::try_new(
-                [],
-                q(1, 1),
-                limits,
-                ProbabilityControl::new(),
-            ),
+            FinitePmf::<i32>::try_new([], q(1, 1), limits, ProbabilityControl::new(),),
             Err(ProbabilityError::Unsupported {
                 capability: "timeout",
                 reason: "a monotonic host clock was not supplied",
@@ -803,22 +1073,24 @@ mod tests {
     #[test]
     fn arithmetic_preflight_rejects_bit_growth_before_bigint_operation() {
         let mut limits = ProbabilityLimits::unlimited();
-        limits.max_numerator_denominator_bits = Some(4);
+        limits.max_numerator_denominator_bits = Some(2);
         let mut tracker = ProbabilityTracker::new(limits, ProbabilityControl::new()).unwrap();
         assert_eq!(checked_add(&q(1, 2), &q(1, 2), &mut tracker), Ok(q(1, 1)));
 
-        limits.max_numerator_denominator_bits = Some(3);
+        limits.max_numerator_denominator_bits = Some(1);
         let mut tracker = ProbabilityTracker::new(limits, ProbabilityControl::new()).unwrap();
         assert!(matches!(
             checked_add(&q(1, 2), &q(1, 2), &mut tracker),
             Err(ProbabilityError::BudgetExceeded {
                 resource: ProbabilityResource::IntegerBits,
-                limit: 3,
-                attempted: 4,
+                limit: 1,
+                attempted: 2,
             })
         ));
 
-        let mut tracker = ProbabilityTracker::new(ProbabilityLimits::unlimited(), ProbabilityControl::new()).unwrap();
+        let mut tracker =
+            ProbabilityTracker::new(ProbabilityLimits::unlimited(), ProbabilityControl::new())
+                .unwrap();
         assert_eq!(checked_mul(&q(2, 3), &q(3, 5), &mut tracker), Ok(q(2, 5)));
         assert_eq!(checked_div(&q(2, 3), &q(4, 5), &mut tracker), Ok(q(5, 6)));
         assert_eq!(
@@ -830,82 +1102,3 @@ mod tests {
         );
     }
 }
-
-#[allow(dead_code)] // Reused by the next domain-specific probability solver slices.
-pub(crate) fn checked_mul(
-    left: &ExactProbability,
-    right: &ExactProbability,
-    tracker: &mut ProbabilityTracker<'_>,
-) -> Result<ExactProbability, ProbabilityError> {
-    checked_product(left, right, tracker, false)
-}
-
-#[allow(dead_code)] // Reused by the next domain-specific probability solver slices.
-pub(crate) fn checked_div(
-    left: &ExactProbability,
-    right: &ExactProbability,
-    tracker: &mut ProbabilityTracker<'_>,
-) -> Result<ExactProbability, ProbabilityError> {
-    if right.is_zero() {
-        return Err(ProbabilityError::InvalidInput {
-            field: "divisor",
-            reason: ProbabilityInvalidInput::DivisionByZero,
-        });
-    }
-    checked_product(left, right, tracker, true)
-}
-
-fn checked_product(
-    left: &ExactProbability,
-    right: &ExactProbability,
-    tracker: &mut ProbabilityTracker<'_>,
-    divide: bool,
-) -> Result<ExactProbability, ProbabilityError> {
-    tracker.checkpoint()?;
-    let (left_n, left_d) = tracker.check_rational(left)?;
-    let (right_n, right_d) = tracker.check_rational(right)?;
-    tracker.charge_operations(1)?;
-    let (numerator_bits, denominator_bits) = if divide {
-        (
-            left_n
-                .checked_add(right_d)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "preflighting rational division numerator",
-                })?,
-            left_d
-                .checked_add(right_n)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "preflighting rational division denominator",
-                })?,
-        )
-    } else {
-        (
-            left_n
-                .checked_add(right_n)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "preflighting rational multiplication numerator",
-                })?,
-            left_d
-                .checked_add(right_d)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "preflighting rational multiplication denominator",
-                })?,
-        )
-    };
-    tracker.check_bits(numerator_bits)?;
-    tracker.check_bits(denominator_bits)?;
-
-    let result_memory = rational_storage_estimate(numerator_bits, denominator_bits)?;
-    tracker.preflight_working_memory(result_memory.checked_mul(3).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "estimating rational product temporaries",
-        },
-    )?)?;
-    tracker.checkpoint()?;
-    if divide {
-        Ok(left.clone() / right.clone())
-    } else {
-        Ok(left.clone() * right.clone())
-    }
-}
-
