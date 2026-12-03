@@ -233,6 +233,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Dispatched isolated P08-C `3472b84c-09fd-420` from `7dae7d9` (actual OpenAI `gpt-6-luna`, Max and detached worktree confirmed). Scope: canonical formatting and explicit-state FDN evaluation using core semantics; exact result/counters, a bounded complete flat trace with decimal strings for trace integers, typed parse diagnostics, and native/Node/browser fixtures. No core wire change, new dependencies, profile/4Faam6, entropy, or probability. Review and integrated runtime gates pending.
 
+- P08-C initial worker reached its turn limit. Partial `7495859` integrated at `9e812db` for completion, not acceptance. It added the Rust and JS/TS FDN paths; missing deliverables were committed Node/browser/TS fixture extensions and FDN binding documentation. Coordinator confirmed scoped diff/fmt, 12/12 locked offline wrapper tests, and strict wrapper Clippy (`/tmp/fourfaam-p08c-initial.c888Pf`). The existing TS fixture compiles but does not exercise FDN. Assigned completion/repair 1 `728c6c8e-a40c-44c` on `9e812db`, pinned Luna 6 Max with detached checkout verified, limited to those fixtures and documentation. No production edits in this assignment. Independent review and fresh integrated browser/Node/TS gates await the completed candidate.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
