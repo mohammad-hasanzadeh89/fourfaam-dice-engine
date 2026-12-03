@@ -1701,7 +1701,7 @@ fn preflight_power_multiplication(
     )?)
 }
 
-fn integer_power(
+pub(super) fn integer_power(
     base: &BigInt,
     mut exponent: u64,
     tracker: &mut ProbabilityTracker<'_>,
