@@ -312,6 +312,18 @@ export interface FourFaamDiceEngine {
    */
   formatExpression(source: string): string;
   /**
+   * Parse FDN v1 and return the native Phase 7 AST JSON text unchanged.
+   * Host preflight rejects sources above 4096 UTF-8 bytes.
+   */
+  parseExpression(source: string): string;
+  /**
+   * Validate unchanged native Phase 7 AST JSON text. Host preflight rejects
+   * AST strings above 32 KiB of UTF-8 before marshalling.
+   */
+  validateExpressionAst(astJson: string): void;
+  /** Roll an unchanged native Phase 7 AST with explicit snapshot state. */
+  rollExpressionAst(snapshot: SnapshotInput, astJson: string): ExpressionRoll;
+  /**
    * Evaluate FDN v1 with core default bounds, a 256-draw / 4096-trace-entry
    * web policy, and default Half Up / magnitude rounding. Host preflight rejects
    * sources above 4096 UTF-8 bytes with no parse span; errors return no next snapshot.
