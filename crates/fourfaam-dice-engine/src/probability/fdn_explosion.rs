@@ -234,6 +234,10 @@ pub(super) fn analyze_pool(
                 )?,
                 tracker,
             )?;
+            // The helper returns with external + raw as its floor. Restore the
+            // analyzer's external-only floor before observing raw + frontier,
+            // so the still-live raw support is counted exactly once.
+            tracker.replace_live_memory_floor(external_memory)?;
             state_memory = ordered_states_memory(&states, tracker)?;
             observe_frontiers(raw_memory, state_memory, 0, tracker)?;
         }
@@ -745,14 +749,6 @@ fn expand_one_chain_level(
     let candidate_memory = candidate_storage(candidate_count, value_slots, candidate_weight_bits)?;
     let old_memory = ordered_states_memory(&states, tracker)?;
     tracker.preflight_working_memory(candidate_memory)?;
-    tracker.observe_live_memory(
-        raw_memory
-            .checked_add(old_memory)
-            .and_then(|bytes| bytes.checked_add(candidate_memory))
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating overlapping bounded FDN explosion frontiers",
-            })?,
-    )?;
     let mut candidates = Vec::new();
     candidates.try_reserve_exact(candidate_count).map_err(|_| {
         ProbabilityError::AllocationFailed {
@@ -805,14 +801,17 @@ fn expand_one_chain_level(
         });
     }
     let candidate_actual = ordered_states_memory(&candidates, tracker)?;
-    tracker.observe_live_memory(
-        raw_memory
-            .checked_add(old_memory)
-            .and_then(|bytes| bytes.checked_add(candidate_actual))
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "accounting bounded FDN explosion candidate overlap",
-            })?,
-    )?;
+    // `observe_live_memory` (rather than only a peak preflight) establishes
+    // the candidate frontier as currently live. Consequently, aggregation's
+    // scratch preflight and each weight addition include the raw support and
+    // both frontiers while those buffers overlap.
+    let overlap_memory = raw_memory
+        .checked_add(old_memory)
+        .and_then(|bytes| bytes.checked_add(candidate_actual))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "accounting bounded FDN explosion candidate overlap",
+        })?;
+    tracker.observe_live_memory(overlap_memory)?;
     sort_and_aggregate(&mut candidates, tracker)?;
     tracker.check_distribution_entries(candidates.len())?;
     let retained = ordered_states_memory(&candidates, tracker)?;
@@ -861,11 +860,7 @@ fn sort_and_aggregate(
     }
     let aggregation_scratch = aggregate_weight_scratch_memory(states.len(), maximum_weight_bits)?;
     tracker.preflight_working_memory(aggregation_scratch)?;
-    fallible_sort_by_checked(
-        states,
-        |left, right, tracker| compare_states(left, right, tracker),
-        tracker,
-    )?;
+    fallible_sort_by_checked(states, compare_states, tracker)?;
     let mut read = 0;
     let mut write = 0;
     while read < states.len() {
