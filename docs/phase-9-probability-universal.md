@@ -114,8 +114,8 @@ engine-owned vector reservations. For this slice, the resource accounting is:
 | `DistributionEntries` | Peak distinct positive outcomes in one-die/aggregated convolution support and the final PMF. Repeated numeric values are counted after aggregation. |
 | `IntermediateStates` | Peak raw face rows admitted, Cartesian convolution candidates before duplicate aggregation, or raw PMF rows admitted during final publication. |
 | `ElementaryOperations` | Charged input/face rows, sorted-key comparisons, candidate weight products, duplicate-weight sums, denominator sums, PMF normalization/addition/sort/validation operations, and a lower-bound charge for later die layers. These are deterministic engine work units, not CPU instructions. |
-| `IntegerBits` | Actual stored/input numerator or denominator widths and checked coefficient/product/sum widths; conservative upper widths also guide scratch-memory preflight. |
-| `EstimatedMemoryBytes` | Simultaneously live vector capacities and estimated BigInt/rational payloads: current and one-die layers, candidate rows, sort stack allowance, compaction buffers when present, denominator copies, PMF-builder raw/aggregated rows and known arithmetic scratch. |
+| `IntegerBits` | Actual stored/input numerator or denominator widths and checked coefficient/product/sum widths; conservative upper widths also guide scratch-memory preflight. Each input `u64` weight is checked at its actual bit width before conversion to `BigInt`. |
+| `EstimatedMemoryBytes` | Simultaneously live vector capacities and estimated BigInt/rational payloads: current and one-die layers, candidate rows, compaction buffers when present, denominator copies, PMF-builder raw/aggregated rows and known arithmetic scratch. Sorting is allocation-free and has no separate scratch estimate. |
 
 Before large vector allocations, the solver checks candidate counts, estimated
 inline capacity, and maximum coefficient payloads. Before BigInt product/sum
@@ -126,14 +126,19 @@ engine are fallible and return `AllocationFailed` on reservation failure.
 
 These byte totals are conservative engine estimates, **not** a hard process or
 allocator memory cap. The estimate uses vector capacity and a two-times payload
-allowance for integer/rational limb storage, includes a logarithmic in-place sort
-stack allowance, and accounts for known arithmetic scratch. It cannot observe
-allocator metadata/over-allocation or all internal temporary allocations in
-`num-bigint`/`num-rational`; public input objects and their payloads are
-caller-owned and excluded. BigInt library allocations themselves do not expose
-fallible reserve APIs, so preflight reduces avoidable allocation risk but cannot
-promise recovery from every host allocator failure. The default values remain
-provisional policy, not measured performance or a process-wide memory guarantee.
+allowance for integer/rational limb storage, and accounts for known arithmetic
+scratch. Initial support memory preflight conservatively reserves a maximum-width
+`u64` payload for each physical input weight even though `IntegerBits` checks
+that weight's actual width before allocating its `BigInt`; the memory estimate
+is independent of the integer-bit policy. The in-place heapsort checks and
+charges each comparison before invoking it and allocates no sort stack or other
+scratch buffer. The estimate cannot observe allocator metadata/over-allocation
+or all internal temporary allocations in `num-bigint`/`num-rational`; public
+input objects and their payloads are caller-owned and excluded. BigInt library
+allocations themselves do not expose fallible reserve APIs, so preflight reduces
+avoidable allocation risk but cannot promise recovery from every host allocator
+failure. The default values remain provisional policy, not measured performance
+or a process-wide memory guarantee.
 
 A single `ProbabilityControl` is shared from face-support construction through
 convolution and final PMF publication. Progress is synchronous and

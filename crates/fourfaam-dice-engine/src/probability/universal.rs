@@ -5,7 +5,6 @@
 //! grows with aggregated outcomes rather than enumerated roll histories.
 
 use alloc::vec::Vec;
-use core::{cmp::Ordering, mem::size_of};
 
 use num_traits::{One, Zero};
 
@@ -15,6 +14,7 @@ use super::{
     BigInt, ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError,
     ProbabilityInvalidInput, ProbabilityLimits, ProbabilityResource,
     budget::{ProbabilityTracker, bigint_payload_estimate, vector_storage_estimate},
+    fallible_sort_by,
 };
 
 /// Exact sum distribution for `count` independent standard `sides`-sided dice.
@@ -369,11 +369,11 @@ where
         })?;
     tracker.charge_operations(operation_count)?;
 
-    let initial_bits = u64::from(u64::BITS);
-    tracker.check_bits(initial_bits)?;
     let capacity = input_count;
     let inline = vector_storage_estimate::<(T, BigInt)>(capacity)?;
-    let payload_per_entry = bigint_payload_estimate(initial_bits)?;
+    // Reserve conservatively for a maximum-width u64 weight in every input row.
+    // IntegerBits is checked against each borrowed weight's actual width below.
+    let payload_per_entry = bigint_payload_estimate(u64::from(u64::BITS))?;
     let payload = payload_per_entry.checked_mul(operation_count).ok_or(
         ProbabilityError::ArithmeticOverflow {
             operation: "estimating initial integer-weight support",
@@ -406,8 +406,9 @@ where
                 reason: ProbabilityInvalidInput::MustBePositive,
             });
         }
+        let weight_bits = u64::from(u64::BITS - weight.leading_zeros());
+        tracker.check_bits(weight_bits)?;
         let weight = BigInt::from(weight);
-        tracker.check_bits(weight.bits())?;
         support.push((outcome, weight));
     }
     let actual_memory = support_storage(&support, support.capacity())?;
@@ -426,24 +427,7 @@ fn sort_and_aggregate<T: Copy + Ord>(
     rows: &mut Vec<(T, BigInt)>,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<(), ProbabilityError> {
-    tracker.preflight_working_memory(sort_stack_estimate(rows.len())?)?;
-    let mut sort_error = None;
-    rows.sort_unstable_by(|left, right| {
-        if sort_error.is_some() {
-            return Ordering::Equal;
-        }
-        if let Err(error) = tracker
-            .checkpoint()
-            .and_then(|()| tracker.charge_operations(1))
-        {
-            sort_error = Some(error);
-            return Ordering::Equal;
-        }
-        left.0.cmp(&right.0)
-    });
-    if let Some(error) = sort_error {
-        return Err(error);
-    }
+    fallible_sort_by(&mut rows[..], |left, right| left.0.cmp(&right.0), tracker)?;
 
     let length = rows.len();
     let mut read = 0;
@@ -501,16 +485,6 @@ fn candidate_storage<T>(capacity: usize, maximum_bits: u64) -> Result<u64, Proba
         .checked_add(payload)
         .ok_or(ProbabilityError::ArithmeticOverflow {
             operation: "estimating convolution candidate storage",
-        })
-}
-
-fn sort_stack_estimate(capacity: usize) -> Result<u64, ProbabilityError> {
-    let levels = usize::BITS - capacity.max(1).leading_zeros();
-    u64::try_from(levels)
-        .ok()
-        .and_then(|levels| levels.checked_mul(u64::try_from(size_of::<usize>()).ok()?))
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "estimating universal support sort stack",
         })
 }
 
@@ -659,7 +633,7 @@ where
                 operation: "estimating compacted convolution layers",
             },
         )?)?;
-        compact.extend(candidates.drain(..));
+        compact.append(&mut candidates);
         drop(candidates);
         candidates = compact;
     }
