@@ -13,6 +13,10 @@ use std::io::{self, Write};
 use fourfaam_dice_engine::exact::{
     ExactRational, RoundingConfig, RoundingConvention, RoundingMode,
 };
+use fourfaam_dice_engine::fdn::{
+    self, EvaluationConfig, EvaluationErrorKind, ExpressionLimits, FdnError, FormatErrorKind,
+    ParseError, ParseErrorKind,
+};
 use fourfaam_dice_engine::rng::{ChaCha8Rng, RngSnapshot, Seed256};
 use fourfaam_dice_engine::{Budget, BudgetUsage, Error as DiceError, Limits, dice};
 use serde::de::Deserialize;
@@ -25,6 +29,10 @@ pub const ABI_VERSION: u32 = 1;
 pub const BUFFER_CAPACITY: usize = 65_536;
 /// Maximum number of dice in one web transport operation.
 pub const MAX_LOGICAL_DRAWS: u64 = 1_024;
+/// Maximum logical draws retained by one web FDN expression evaluation.
+pub const MAX_FDN_LOGICAL_DRAWS: u64 = 256;
+/// Maximum logical FDN trace entries retained by one web evaluation.
+pub const MAX_FDN_TRACE_ENTRIES: u64 = 4_096;
 /// Status returned when the response buffer can be read.
 pub const STATUS_READY: u32 = 0;
 /// Status returned if a request is attempted while this instance is busy.
@@ -80,6 +88,24 @@ struct RollDiceRequest<'a> {
     sides: String,
 }
 
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct FormatExpressionRequest {
+    abi_version: u32,
+    op: String,
+    source: String,
+}
+
+#[derive(Debug, DeriveDeserialize)]
+#[serde(deny_unknown_fields)]
+struct RollExpressionRequest<'a> {
+    abi_version: u32,
+    op: String,
+    #[serde(borrow)]
+    snapshot: &'a RawValue,
+    source: String,
+}
+
 /// An Option field wrapper which does not make an omitted field default to None.
 #[derive(Debug, Default)]
 enum RequiredNullableString {
@@ -129,6 +155,8 @@ enum Response {
     RoundSuccess(RoundSuccessResponse),
     SnapshotSuccess(SnapshotSuccessResponse),
     DiceSuccess(DiceSuccessResponse),
+    FormatExpressionSuccess(FormatExpressionSuccessResponse),
+    ExpressionSuccess(ExpressionSuccessResponse),
     Failure(FailureResponse),
 }
 
@@ -178,6 +206,47 @@ struct UsageResult {
     raw_rng_calls: String,
 }
 
+#[derive(Serialize)]
+struct FormatExpressionSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: CanonicalExpressionResult,
+}
+
+#[derive(Serialize)]
+struct CanonicalExpressionResult {
+    canonical: String,
+}
+
+#[derive(Serialize)]
+struct ExpressionSuccessResponse {
+    abi_version: u32,
+    ok: bool,
+    result: ExpressionResult,
+}
+
+#[derive(Serialize)]
+struct ExpressionResult {
+    schema_version: u16,
+    fdn_version: u16,
+    value: RationalResult,
+    snapshot: RngSnapshot,
+    budget_usage: UsageResult,
+    trace_usage: TraceUsageResult,
+    trace: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct RationalResult {
+    numerator: String,
+    denominator: String,
+}
+
+#[derive(Serialize)]
+struct TraceUsageResult {
+    entries: String,
+}
+
 impl From<BudgetUsage> for UsageResult {
     fn from(usage: BudgetUsage) -> Self {
         Self {
@@ -199,11 +268,35 @@ struct FailureResponse {
 struct ErrorBody {
     code: &'static str,
     message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    span: Option<SourceSpanResult>,
+}
+
+#[derive(Serialize)]
+struct SourceSpanResult {
+    start_byte: u64,
+    end_byte: u64,
 }
 
 impl Response {
     fn failure(code: &'static str, message: &'static str) -> Self {
-        Self::failure_body(ErrorBody { code, message })
+        Self::failure_body(ErrorBody {
+            code,
+            message,
+            span: None,
+        })
+    }
+
+    fn failure_with_span(
+        code: &'static str,
+        message: &'static str,
+        span: SourceSpanResult,
+    ) -> Self {
+        Self::failure_body(ErrorBody {
+            code,
+            message,
+            span: Some(span),
+        })
     }
 
     fn failure_body(error: ErrorBody) -> Self {
@@ -257,6 +350,8 @@ fn execute_json(input: &[u8]) -> Response {
         "create_snapshot" => execute_create_snapshot(input),
         "validate_snapshot" => execute_validate_snapshot(input),
         "roll_dice" => execute_roll_dice(input),
+        "format_expression" => execute_format_expression(input),
+        "roll_expression" => execute_roll_expression(input),
         _ => Response::failure(
             "unknown_operation",
             "operation is not supported by ABI version 1",
@@ -268,6 +363,7 @@ fn decode_request<'de, T: DeriveDeserialize<'de>>(request: &'de [u8]) -> Result<
     serde_json::from_slice(request).map_err(|_| ErrorBody {
         code: "invalid_request",
         message: "request does not match its strict operation schema",
+        span: None,
     })
 }
 
@@ -278,6 +374,7 @@ fn check_abi_version(version: u32) -> Result<(), ErrorBody> {
         Err(ErrorBody {
             code: "unsupported_version",
             message: "request ABI version is unsupported",
+            span: None,
         })
     }
 }
@@ -463,6 +560,7 @@ fn decode_snapshot(value: &RawValue) -> Result<RngSnapshot, ErrorBody> {
     serde_json::from_str(value.get()).map_err(|_| ErrorBody {
         code: "invalid_snapshot",
         message: "RNG snapshot schema or contract is invalid",
+        span: None,
     })
 }
 
@@ -497,6 +595,192 @@ fn dice_error(error: DiceError) -> Response {
             "dice operation requires an unsupported deterministic contract",
         ),
     }
+}
+
+fn execute_format_expression(input: &[u8]) -> Response {
+    let request: FormatExpressionRequest = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "format_expression" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+
+    let expression = match fdn::parse(&request.source) {
+        Ok(expression) => expression,
+        Err(error) => return parse_error(error),
+    };
+    match fdn::format_canonical(&expression) {
+        Ok(canonical) => Response::FormatExpressionSuccess(FormatExpressionSuccessResponse {
+            abi_version: ABI_VERSION,
+            ok: true,
+            result: CanonicalExpressionResult { canonical },
+        }),
+        Err(error) => match error.kind() {
+            FormatErrorKind::AllocationFailed { .. } | FormatErrorKind::NotRepresentable { .. } => {
+                Response::failure(
+                    "resource_limit_exceeded",
+                    "canonical FDN output exceeds a representational or allocation limit",
+                )
+            }
+            FormatErrorKind::InvalidOutputEncoding => {
+                Response::failure("fdn_format_error", "FDN expression cannot be formatted")
+            }
+        },
+    }
+}
+
+fn execute_roll_expression(input: &[u8]) -> Response {
+    let request: RollExpressionRequest<'_> = match decode_request(input) {
+        Ok(request) => request,
+        Err(error) => return Response::failure_body(error),
+    };
+    if request.op != "roll_expression" {
+        return Response::failure("invalid_request", "op does not match the operation schema");
+    }
+    if let Err(error) = check_abi_version(request.abi_version) {
+        return Response::failure_body(error);
+    }
+
+    let expression = match fdn::parse(&request.source) {
+        Ok(expression) => expression,
+        Err(error) => return parse_error(error),
+    };
+    let snapshot = match decode_snapshot(request.snapshot) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Response::failure_body(error),
+    };
+    let mut rng = match ChaCha8Rng::restore(&snapshot) {
+        Ok(rng) => rng,
+        Err(_) => return Response::failure("invalid_snapshot", "RNG snapshot cannot be restored"),
+    };
+
+    let mut expression_limits = ExpressionLimits::default();
+    expression_limits.dice.max_logical_draws = Some(MAX_FDN_LOGICAL_DRAWS);
+    let mut config = EvaluationConfig::with_limits(expression_limits);
+    config.max_trace_entries = Some(MAX_FDN_TRACE_ENTRIES);
+    let evaluation = match fdn::evaluate(&expression, &mut rng, config) {
+        Ok(evaluation) => evaluation,
+        Err(error) => return evaluation_error(error.kind),
+    };
+    if evaluation.trace_usage.entries > MAX_FDN_TRACE_ENTRIES {
+        return Response::failure(
+            "resource_limit_exceeded",
+            "FDN trace exceeded the web trace-entry limit",
+        );
+    }
+    let mut trace = match serde_json::to_value(&evaluation.trace) {
+        Ok(trace) => trace,
+        Err(_) => {
+            return Response::failure("internal_error", "FDN trace encoding failed");
+        }
+    };
+    if decimalize_trace_numbers(&mut trace).is_err() {
+        return Response::failure("internal_error", "FDN trace integer conversion failed");
+    }
+
+    Response::ExpressionSuccess(ExpressionSuccessResponse {
+        abi_version: ABI_VERSION,
+        ok: true,
+        result: ExpressionResult {
+            schema_version: fourfaam_dice_engine::fdn::eval::serde_trace::FDN_TRACE_SCHEMA_VERSION,
+            fdn_version: fdn::FDN_VERSION,
+            value: RationalResult {
+                numerator: evaluation.value.numerator().to_string(),
+                denominator: evaluation.value.denominator().to_string(),
+            },
+            snapshot: rng.snapshot(),
+            budget_usage: evaluation.budget_usage.into(),
+            trace_usage: TraceUsageResult {
+                entries: evaluation.trace_usage.entries.to_string(),
+            },
+            trace,
+        },
+    })
+}
+
+fn parse_error(error: ParseError) -> Response {
+    let (code, message) = match error.kind() {
+        ParseErrorKind::Ast(FdnError::ExpressionLimitExceeded { .. })
+        | ParseErrorKind::Ast(FdnError::RepresentationLimit { .. })
+        | ParseErrorKind::Ast(FdnError::Core(
+            DiceError::LimitExceeded { .. } | DiceError::AllocationFailed { .. },
+        ))
+        | ParseErrorKind::AllocationFailed(_) => (
+            "resource_limit_exceeded",
+            "FDN expression exceeds a configured source or representation limit",
+        ),
+        _ => (
+            "invalid_expression",
+            "FDN expression syntax or semantics are invalid",
+        ),
+    };
+    let span = error.span();
+    Response::failure_with_span(
+        code,
+        message,
+        SourceSpanResult {
+            start_byte: span.start_byte(),
+            end_byte: span.end_byte(),
+        },
+    )
+}
+
+fn evaluation_error(kind: EvaluationErrorKind) -> Response {
+    match kind {
+        EvaluationErrorKind::Validation(FdnError::Core(error))
+        | EvaluationErrorKind::Core(error) => dice_error(error),
+        EvaluationErrorKind::Validation(FdnError::ExpressionLimitExceeded { .. })
+        | EvaluationErrorKind::Validation(FdnError::RepresentationLimit { .. })
+        | EvaluationErrorKind::TraceLimitExceeded { .. }
+        | EvaluationErrorKind::RepresentationLimit { .. } => Response::failure(
+            "resource_limit_exceeded",
+            "FDN evaluation exceeded a configured web or core resource limit",
+        ),
+        EvaluationErrorKind::Validation(FdnError::InvalidExpression { .. })
+        | EvaluationErrorKind::Validation(FdnError::FunctionArity { .. })
+        | EvaluationErrorKind::InvalidSelection { .. } => Response::failure(
+            "invalid_expression",
+            "FDN expression is not valid for evaluation",
+        ),
+        EvaluationErrorKind::Exact(fourfaam_dice_engine::exact::ExactError::DivisionByZero) => {
+            Response::failure("division_by_zero", "FDN arithmetic divided by zero")
+        }
+        EvaluationErrorKind::Exact(_) => Response::failure(
+            "arithmetic_overflow",
+            "FDN exact arithmetic exceeded a checked representational boundary",
+        ),
+    }
+}
+
+fn decimalize_trace_numbers(value: &mut serde_json::Value) -> Result<(), ()> {
+    match value {
+        serde_json::Value::Number(number) => {
+            let decimal = if let Some(value) = number.as_i64() {
+                value.to_string()
+            } else if let Some(value) = number.as_u64() {
+                value.to_string()
+            } else {
+                return Err(());
+            };
+            *value = serde_json::Value::String(decimal);
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                decimalize_trace_numbers(value)?;
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for value in fields.values_mut() {
+                decimalize_trace_numbers(value)?;
+            }
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::String(_) => {}
+    }
+    Ok(())
 }
 
 /// A writer that never accepts more than the fixed response capacity.
@@ -540,21 +824,34 @@ impl Buffers {
         }
     }
 
-    fn write_response(&mut self, response: &Response) {
-        let result = {
-            let mut writer = FixedWriter {
-                buffer: &mut self.output,
-                len: 0,
-            };
-            serde_json::to_writer(&mut writer, response).map(|()| writer.len)
+    fn encode_response(&mut self, response: &Response) -> Result<usize, serde_json::Error> {
+        let mut writer = FixedWriter {
+            buffer: &mut self.output,
+            len: 0,
         };
-        match result {
+        serde_json::to_writer(&mut writer, response).map(|()| writer.len)
+    }
+
+    fn write_response(&mut self, response: &Response) {
+        match self.encode_response(response) {
             Ok(encoded_len) => self.output_len = encoded_len,
-            Err(_) => {
-                self.output[..FALLBACK_RESPONSE.len()].copy_from_slice(FALLBACK_RESPONSE);
-                self.output_len = FALLBACK_RESPONSE.len();
+            Err(_) if matches!(response, Response::ExpressionSuccess(_)) => {
+                let resource_limit = Response::failure(
+                    "resource_limit_exceeded",
+                    "FDN response exceeds the fixed ABI response-byte limit",
+                );
+                match self.encode_response(&resource_limit) {
+                    Ok(encoded_len) => self.output_len = encoded_len,
+                    Err(_) => self.write_fallback(),
+                }
             }
+            Err(_) => self.write_fallback(),
         }
+    }
+
+    fn write_fallback(&mut self) {
+        self.output[..FALLBACK_RESPONSE.len()].copy_from_slice(FALLBACK_RESPONSE);
+        self.output_len = FALLBACK_RESPONSE.len();
     }
 
     fn execute(&mut self, input_len: u32) {
@@ -674,6 +971,8 @@ mod tests {
             Response::RoundSuccess(success) => serde_json::to_value(success).unwrap(),
             Response::SnapshotSuccess(success) => serde_json::to_value(success).unwrap(),
             Response::DiceSuccess(success) => serde_json::to_value(success).unwrap(),
+            Response::FormatExpressionSuccess(success) => serde_json::to_value(success).unwrap(),
+            Response::ExpressionSuccess(success) => serde_json::to_value(success).unwrap(),
             Response::Failure(failure) => serde_json::to_value(failure).unwrap(),
         }
     }
@@ -713,6 +1012,32 @@ mod tests {
             "count": count,
             "sides": sides,
         })
+    }
+
+    fn format_expression_request(source: &str) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "format_expression",
+            "source": source,
+        })
+    }
+
+    fn roll_expression_request(snapshot: Value, source: &str) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "roll_expression",
+            "snapshot": snapshot,
+            "source": source,
+        })
+    }
+
+    fn trace_has_number(value: &Value) -> bool {
+        match value {
+            Value::Number(_) => true,
+            Value::Array(values) => values.iter().any(trace_has_number),
+            Value::Object(fields) => fields.values().any(trace_has_number),
+            Value::Null | Value::Bool(_) | Value::String(_) => false,
+        }
     }
 
     #[test]
@@ -917,5 +1242,137 @@ mod tests {
 
         let replay = response(roll_request(initial_snapshot, "1", "6"));
         assert_eq!(replay["result"]["snapshot"]["word_position"], "22");
+    }
+
+    #[test]
+    fn fdn_format_and_roll_golden_replay_continuation_and_exact_modifier_arithmetic() {
+        let formatted = response(format_expression_request("  2d6 + 1 / 3  "));
+        assert_eq!(formatted["ok"], true);
+        assert_eq!(formatted["result"]["canonical"], "2d6+1/3");
+
+        // This is the independent Phase 1 seed-00..1f d6 vector. FDN uses the
+        // same core sampler; parsing, formatting, and trace conversion do not
+        // consume random state.
+        let initial = snapshot(raw_seed(), "0", "0");
+        let first = response(roll_expression_request(initial.clone(), "4d6"));
+        assert_eq!(first["ok"], true);
+        assert_eq!(
+            first["result"]["value"],
+            json!({"numerator":"12","denominator":"1"})
+        );
+        assert_eq!(first["result"]["snapshot"]["word_position"], "8");
+        assert_eq!(first["result"]["budget_usage"]["logical_draws"], "4");
+        assert_eq!(first["result"]["trace"]["schema_version"], "1");
+        assert_eq!(first["result"]["trace"]["fdn_version"], "1");
+        assert_eq!(first["result"]["trace"]["final_value"]["numerator"], "12");
+        assert!(!trace_has_number(&first["result"]["trace"]));
+        assert_eq!(
+            response(roll_expression_request(initial, "4d6"))["result"],
+            first["result"]
+        );
+        let continued = response(roll_expression_request(
+            first["result"]["snapshot"].clone(),
+            "2d6",
+        ));
+        assert_eq!(continued["result"]["value"]["numerator"], "8");
+        assert_eq!(continued["result"]["budget_usage"]["logical_draws"], "2");
+        assert_eq!(continued["result"]["snapshot"]["word_position"], "12");
+
+        // Hand calculation: seed-vector initial values [3,2,2,5], then the
+        // two rerolls [2,6]. kh3 retains 3, 6, 5 (sum 14); +1/3 is 43/3.
+        let modified = response(roll_expression_request(
+            snapshot(raw_seed(), "0", "0"),
+            "4d6ro2kh3+1/3",
+        ));
+        assert_eq!(modified["ok"], true);
+        assert_eq!(
+            modified["result"]["value"],
+            json!({"numerator":"43","denominator":"3"})
+        );
+        assert_eq!(modified["result"]["budget_usage"]["logical_draws"], "6");
+        assert_eq!(modified["result"]["snapshot"]["word_position"], "12");
+        assert_eq!(
+            modified["result"]["trace"]["final_value"]["numerator"],
+            "43"
+        );
+    }
+
+    #[test]
+    fn fdn_wide_trace_integer_conversion_parse_spans_and_strict_failures() {
+        let wide = response(roll_expression_request(
+            snapshot(raw_seed(), "0", "0"),
+            "d18446744073709551615",
+        ));
+        assert_eq!(wide["ok"], true);
+        assert!(!trace_has_number(&wide["result"]["trace"]));
+        let samples = wide["result"]["trace"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry.get("sample"))
+            .collect::<Vec<_>>();
+        assert_eq!(samples.len(), 1);
+        let sampled = samples[0]["sampled_value"].as_str().unwrap();
+        assert!(sampled.parse::<u64>().unwrap() > (1_u64 << 53));
+        assert_eq!(wide["result"]["value"]["numerator"], sampled);
+
+        let parse = response(format_expression_request("1 + 💩"));
+        assert_eq!(parse["ok"], false);
+        assert_eq!(parse["error"]["code"], "invalid_expression");
+        assert_eq!(parse["error"]["span"]["start_byte"], 4);
+        assert_eq!(parse["error"]["span"]["end_byte"], 8);
+        assert!(!parse["error"]["message"].as_str().unwrap().contains('💩'));
+
+        let duplicate = response_raw(
+            br#"{"abi_version":1,"op":"format_expression","source":"1","source":"2"}"#,
+        );
+        assert_eq!(duplicate["ok"], false);
+        assert_eq!(duplicate["error"]["code"], "invalid_request");
+        let duplicate_snapshot = response_raw(
+            br#"{"abi_version":1,"op":"roll_expression","snapshot":{"schema_version":1,"rng_version":1,"rng_version":1,"sampling_version":1,"seed":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31],"stream":"0","word_position":"0"},"source":"d6"}"#,
+        );
+        assert_eq!(duplicate_snapshot["ok"], false);
+        assert_eq!(duplicate_snapshot["error"]["code"], "invalid_snapshot");
+
+        let initial = snapshot(raw_seed(), "0", "0");
+        let too_many_draws = response(roll_expression_request(initial.clone(), "257d6"));
+        assert_eq!(too_many_draws["ok"], false);
+        assert_eq!(too_many_draws["error"]["code"], "resource_limit_exceeded");
+        assert!(too_many_draws.get("result").is_none());
+        let replay = response(roll_expression_request(initial, "4d6"));
+        assert_eq!(replay["result"]["value"]["numerator"], "12");
+    }
+
+    #[test]
+    fn fdn_response_byte_cap_is_structured_and_never_returns_next_snapshot() {
+        fn balanced_sum(terms: u32) -> String {
+            if terms == 1 {
+                "1".to_owned()
+            } else {
+                let left = terms / 2;
+                format!("({}+{})", balanced_sum(left), balanced_sum(terms - left))
+            }
+        }
+        let source = balanced_sum(512);
+        let request = serde_json::to_vec(&roll_expression_request(
+            snapshot(raw_seed(), "0", "0"),
+            &source,
+        ))
+        .unwrap();
+        let mut buffers = Buffers::new();
+        buffers.input[..request.len()].copy_from_slice(&request);
+        buffers.execute(u32::try_from(request.len()).unwrap());
+        let response: Value =
+            serde_json::from_slice(&buffers.output[..buffers.output_len]).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "resource_limit_exceeded");
+        assert!(response.get("result").is_none());
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("response-byte"),
+            "response: {response}"
+        );
     }
 }
