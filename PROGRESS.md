@@ -245,6 +245,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Targeted P08-C reviewer `c8492767-bfe8-43e` (actual OpenAI `gpt-6-luna`, Max confirmed) closed both findings on `fc465e7`: bounded preflight and order-independent browser assertions preserve the exact limits and golden values. Fresh release bare WASM and Node regressions passed, diff/checkout clean; Firefox and TS evidence remains the coordinator's integrated runs. D017 closes the formatting/evaluation slice. Named notation tooling/AST interchange, standard and generic profile bindings, remaining math and opt-in host entropy are still open for Phase 8.
 
+- Dispatched isolated P08-D `757420d5-aa0c-49a` from `f3582cd`, pinned Luna 6 Max with detached checkout verified. Scope: manual and sampled standard 4Faam6 bindings through its canonical profile adapter, ordered faces and configuration, detailed lossless diagnostics, independent direct/save table selection, explicit next state for rolls only, and focused parity fixtures. No second resolver, native Serde change, new dependency, generic profile/entropy/scaling expansion, or publication.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
