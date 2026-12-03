@@ -247,6 +247,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Dispatched isolated P08-D `757420d5-aa0c-49a` from `f3582cd`, pinned Luna 6 Max with detached checkout verified. Scope: manual and sampled standard 4Faam6 bindings through its canonical profile adapter, ordered faces and configuration, detailed lossless diagnostics, independent direct/save table selection, explicit next state for rolls only, and focused parity fixtures. No second resolver, native Serde change, new dependency, generic profile/entropy/scaling expansion, or publication.
 
+- P08-D initial worker `757420d5-aa0c-49a` (actual OpenAI `gpt-6-luna`, Max confirmed) hit its turn limit. Partial `d952287` integrated at `fe1d65c4e31e376c6700a0db6e4f139db4a6c215` for completion only; it added native routes and JS codec helpers, not public JS methods or declarations/fixtures/docs. Scoped diff check passed; coordinator locked offline wrapper tests fail to compile with `E0004` (missing two new Response variants in test helper, `/tmp/fourfaam-p08d-initial.2kHuJF`). Assigned targeted completion/repair 1 `f26659ec-ca14-494` on `fe1d65c`, isolated checkout verified, for compile/Clippy, removal of redundant diagnostic re-decode, public JS/TS and parity evidence. No acceptance or broader support claim.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
