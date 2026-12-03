@@ -12,6 +12,10 @@ import {
   type FourFaam6Resolution,
   type FourFaam6Roll,
   type FdnEvaluationTrace,
+  type FdnExpressionDescription,
+  type FdnExpressionNode,
+  type FdnExpressionVocabulary,
+  type FdnOperandCardinality,
   type FdnTraceJsonValue,
   type NumericDiceRoll,
   type PortableRngSnapshot,
@@ -59,6 +63,24 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
 
   const nativeAstJson: string = engine.parseExpression('4d6ro2kh3+1/3');
   const validationResult: void = engine.validateExpressionAst(nativeAstJson);
+  const description: FdnExpressionDescription = engine.describeExpressionAst(nativeAstJson);
+  const firstDescriptionNode: FdnExpressionNode | undefined = description.nodes[0];
+  const structuralNodes: bigint = description.measurements.structural_nodes;
+  const maximumDraws: bigint | null = description.measurements.maximum_logical_draws;
+  if (firstDescriptionNode?.kind === 'dice_pool') {
+    const poolCount: string = firstDescriptionNode.data.dice_pool.count;
+    if (typeof firstDescriptionNode.data.dice_pool.faces !== 'string') {
+      const exactSides: string = firstDescriptionNode.data.dice_pool.faces.standard.sides;
+      void exactSides;
+    }
+    void poolCount;
+  }
+  const vocabulary: FdnExpressionVocabulary = engine.expressionVocabulary();
+  const faceList = vocabulary.entries.find((entry) => entry.token === '[');
+  const faceListCardinality: FdnOperandCardinality | undefined = faceList?.operand_cardinalities[0];
+  const explosionMaxArity: number | null | undefined = vocabulary.entries.find(
+    (entry) => entry.token === '!',
+  )?.max_arity;
   const astExpression: ExpressionRoll = engine.rollExpressionAst(imported, nativeAstJson);
   const expression: ExpressionRoll = engine.rollExpression(imported, '4d6ro2kh3+1/3');
   const expressionNumerator: bigint = expression.value.numerator;
@@ -177,6 +199,11 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     first,
     nativeAstJson,
     validationResult,
+    firstDescriptionNode,
+    structuralNodes,
+    maximumDraws,
+    faceListCardinality,
+    explosionMaxArity,
     astExpression,
     expressionNumerator,
     expressionDenominator,
