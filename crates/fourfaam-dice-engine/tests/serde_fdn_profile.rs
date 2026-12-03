@@ -110,11 +110,12 @@ fn custom_profile_keeps_identity_ir_version_semantics_and_scripted_consumption()
     assert_eq!(wire["identity"]["namespace"], "example.rules");
     assert_eq!(wire["identity"]["identifier"], "review");
     assert_eq!(wire["identity"]["version"], json!(u32::MAX));
-    assert_eq!(wire["declarations"][0]["kind"], "input");
-    assert_eq!(wire["declarations"][1]["kind"], "sample");
-    assert_eq!(wire["declarations"][2]["kind"], "derived");
-    assert_eq!(wire["declarations"][4]["kind"], "derived");
-    assert_eq!(wire["declarations"][5]["kind"], "output");
+    assert!(wire["declarations"][0].get("input").is_some());
+    assert!(wire["declarations"][1].get("sample").is_some());
+    assert!(wire["declarations"][2].get("derived").is_some());
+    assert!(wire["declarations"][4].get("derived").is_some());
+    assert!(wire["declarations"][5].get("output").is_some());
+    assert!(wire["declarations"][2]["derived"]["operation"]["sum"].is_object());
 
     let decoded: Profile = serde_json::from_value(wire).unwrap();
     assert_eq!(decoded.identity().namespace(), "example.rules");
@@ -229,7 +230,7 @@ fn embedded_expression_preserves_i128_endpoints_and_ordered_custom_faces() {
     let profile = builder.build().unwrap();
 
     let wire = serde_json::to_value(&profile).unwrap();
-    let embedded = &wire["declarations"][0]["expression"];
+    let embedded = &wire["declarations"][0]["sample"]["expression"];
     let encoded_faces: Vec<&Value> = embedded["entries"]
         .as_array()
         .unwrap()
@@ -331,20 +332,21 @@ fn malformed_ir_references_types_sample_shapes_and_oversize_are_rejected() {
     assert!(serde_json::from_value::<Profile>(missing_caller_version).is_err());
 
     let mut bad_reference = base.clone();
-    bad_reference["declarations"][2]["operation"]["values"]["sample"] = json!(99);
+    bad_reference["declarations"][2]["derived"]["operation"]["sum"]["values"]["sample"] = json!(99);
     assert!(serde_json::from_value::<Profile>(bad_reference).is_err());
 
     let mut bad_type = base.clone();
-    bad_type["declarations"][2]["operation"]["values"] = json!({"type":"input", "slot":0});
+    bad_type["declarations"][2]["derived"]["operation"]["sum"]["values"] =
+        json!({"type":"input", "slot":0});
     assert!(serde_json::from_value::<Profile>(bad_type).is_err());
 
     let mut unsupported_shape = base.clone();
-    unsupported_shape["declarations"][1]["expression"] =
+    unsupported_shape["declarations"][1]["sample"]["expression"] =
         serde_json::to_value(parse("d6 + 1").unwrap()).unwrap();
     assert!(serde_json::from_value::<Profile>(unsupported_shape).is_err());
 
     let mut modifier_shape = base.clone();
-    modifier_shape["declarations"][1]["expression"] =
+    modifier_shape["declarations"][1]["sample"]["expression"] =
         serde_json::to_value(parse("2d6kh1").unwrap()).unwrap();
     assert!(serde_json::from_value::<Profile>(modifier_shape).is_err());
 
@@ -359,7 +361,7 @@ fn malformed_ir_references_types_sample_shapes_and_oversize_are_rejected() {
     let input = declarations[0].clone();
     for index in 1..=64 {
         let mut extra = input.clone();
-        extra["name"] = json!(format!("input_{index}"));
+        extra["input"]["name"] = json!(format!("input_{index}"));
         declarations.insert(index, extra);
     }
     assert!(serde_json::from_value::<Profile>(oversize).is_err());
