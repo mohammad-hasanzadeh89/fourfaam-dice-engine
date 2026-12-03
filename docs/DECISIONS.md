@@ -34,6 +34,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D018 (Phase 8 standard 4Faam6 web slice, reviewed at `f512642`): Manual and sampled web calls both use the canonical `StandardProfile` typed adapter; manual calls take ordered G/W/B/R faces and never require or return RNG state. Sampled calls restore explicit state and return continuation only on success. Strict native-shaped configuration/percentage DTOs are decoded without changing Phase 7; both independent tables look up the same final roller-tier index. The headline carries safe tier coordinates and `bigint` percentages. Full owned diagnostic facts are captured by the native snapshot API and adapted to decimal-string diagnostic JSON (not a native Serde snapshot); rolls preserve the trace and counters. See `docs/phase-8-wasm-fourfaam6.md` and the native/Node/Firefox/TS results in `PROGRESS.md`. Generic profiles, host entropy and the remaining web tasks are not accepted here.
 
+- D019 (Phase 8 web host entropy, reviewed at `f538c4c`): The common ESM wrapper makes entropy explicitly opt-in via `createEntropySnapshot`. It validates the stream first, acquires exactly 32 bytes from trusted Web Crypto (`globalThis.crypto` or explicit provider), copies replay bytes, and invokes ordinary deterministic snapshot creation. Explicit null disables entropy; unavailable and acquisition failure are structured errors. No implicit draw, JS import in the WASM artifact, insecure fallback, or platform-wide support claim. Node and Firefox verified actual acquisition/replay, and the release WASM checksum remained unchanged. See `docs/phase-8-wasm-entropy.md`.
+
 ## Entry template
 
 - ID / date / phase / status:
