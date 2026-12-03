@@ -35,6 +35,13 @@ impl RawU64Rng for ScriptedRng {
     }
 }
 
+fn entry_payload_mut<'a>(entries: &'a mut [Value], variant: &str) -> &'a mut Value {
+    entries
+        .iter_mut()
+        .find_map(|entry| entry.get_mut(variant))
+        .unwrap()
+}
+
 fn layered_result() -> (fourfaam_dice_engine::fdn::Expression, EvaluationResult) {
     let expression = parse("(2d[1,1,2,3]ro1!{1}mi2ma3dh1)/3 + 1/2").unwrap();
     // Initial faces are 1 and 3; the reroll is 2; the bounded explosion
@@ -72,10 +79,20 @@ fn config_and_full_evaluation_result_roundtrip_preserve_trace_and_exact_values()
     assert_eq!(wire["fdn_version"], 1);
     assert_eq!(wire["value"]["numerator"], "11");
     assert_eq!(wire["value"]["denominator"], "6");
-    assert_eq!(
-        wire["trace"]["entries"].as_array().unwrap().len() as u64,
-        result.trace_usage.entries
-    );
+    let entries = wire["trace"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len() as u64, result.trace_usage.entries);
+    assert!(entries.iter().all(|entry| {
+        entry
+            .as_object()
+            .is_some_and(|object| object.len() == 1 && !object.contains_key("type"))
+    }));
+    assert!(entries.iter().any(|entry| {
+        entry
+            .get("node")
+            .and_then(|node| node.get("operation"))
+            .and_then(Value::as_object)
+            .is_some_and(|operation| operation.len() == 1 && !operation.contains_key("type"))
+    }));
 
     let restored: EvaluationResult = serde_json::from_value(wire).unwrap();
     assert_eq!(restored, result);
@@ -145,6 +162,49 @@ fn missing_nullable_fields_and_unsupported_schema_are_rejected() {
     assert!(serde_json::from_value::<EvaluationConfig>(missing_rounding_minimum).is_err());
 
     let (_, result) = layered_result();
+    let mut missing_parent_id = serde_json::to_value(&result).unwrap();
+    let entries = missing_parent_id["trace"]["entries"]
+        .as_array_mut()
+        .unwrap();
+    let initial_sample = entries
+        .iter_mut()
+        .find_map(|entry| {
+            let sample = entry.get_mut("sample")?;
+            sample["is_initial"].as_bool().unwrap().then_some(sample)
+        })
+        .unwrap();
+    initial_sample.as_object_mut().unwrap().remove("parent_id");
+    assert!(serde_json::from_value::<EvaluationResult>(missing_parent_id).is_err());
+
+    let mut missing_modifier_result = serde_json::to_value(&result).unwrap();
+    let entries = missing_modifier_result["trace"]["entries"]
+        .as_array_mut()
+        .unwrap();
+    let modifier = entries
+        .iter_mut()
+        .find_map(|entry| entry.get_mut("modifier"))
+        .unwrap();
+    assert!(modifier["scalar_result"].is_null());
+    modifier.as_object_mut().unwrap().remove("scalar_result");
+    assert!(serde_json::from_value::<EvaluationResult>(missing_modifier_result).is_err());
+
+    let mut missing_explosion_condition = serde_json::to_value(&result).unwrap();
+    let entries = missing_explosion_condition["trace"]["entries"]
+        .as_array_mut()
+        .unwrap();
+    let explosion = entries
+        .iter_mut()
+        .find_map(|entry| {
+            entry
+                .get_mut("modifier")?
+                .get_mut("modifier")?
+                .get_mut("explode")
+        })
+        .unwrap();
+    assert!(explosion["condition"].is_null());
+    explosion.as_object_mut().unwrap().remove("condition");
+    assert!(serde_json::from_value::<EvaluationResult>(missing_explosion_condition).is_err());
+
     let mut wire = serde_json::to_value(&result).unwrap();
     wire["schema_version"] = json!(999);
     assert!(serde_json::from_value::<EvaluationResult>(wire).is_err());
@@ -158,19 +218,13 @@ fn malformed_owners_lineage_and_root_final_values_are_rejected() {
     let (_, result) = layered_result();
     let mut wire = serde_json::to_value(&result).unwrap();
     let entries = wire["trace"]["entries"].as_array_mut().unwrap();
-    let sample = entries
-        .iter_mut()
-        .find(|entry| entry["type"] == "sample")
-        .unwrap();
+    let sample = entry_payload_mut(entries, "sample");
     sample["parent_id"] = json!(123_456);
     assert!(serde_json::from_value::<EvaluationResult>(wire).is_err());
 
     let mut wire = serde_json::to_value(&result).unwrap();
     let entries = wire["trace"]["entries"].as_array_mut().unwrap();
-    let reference = entries
-        .iter_mut()
-        .find(|entry| entry["type"] == "node_reference")
-        .unwrap();
+    let reference = entry_payload_mut(entries, "node_reference");
     reference["owner_node"] = json!(u32::MAX);
     assert!(serde_json::from_value::<EvaluationResult>(wire).is_err());
 
@@ -186,9 +240,13 @@ fn expression_check_detects_operation_and_face_mapping_mismatches() {
     let entries = wire["trace"]["entries"].as_array_mut().unwrap();
     let integer = entries
         .iter_mut()
-        .find(|entry| entry["type"] == "node" && entry["operation"]["type"] == "integer")
+        .find_map(|entry| {
+            let node = entry.get_mut("node")?;
+            node.get("operation")?.get("integer")?;
+            Some(node)
+        })
         .unwrap();
-    integer["operation"]["value"] = json!("42");
+    integer["operation"]["integer"]["value"] = json!("42");
     // Structural decoding does not replay a scalar operation; the explicit
     // expression check identifies the exact operation/expression mismatch.
     let altered: EvaluationResult = serde_json::from_value(wire).unwrap();
@@ -196,17 +254,13 @@ fn expression_check_detects_operation_and_face_mapping_mismatches() {
 
     let mut wire = serde_json::to_value(&result).unwrap();
     let entries = wire["trace"]["entries"].as_array_mut().unwrap();
-    let sample = entries
-        .iter_mut()
-        .find(|entry| entry["type"] == "sample")
-        .unwrap();
+    let sample = entry_payload_mut(entries, "sample");
     sample["sampled_value"] = json!("999");
     let before = entries
         .iter_mut()
-        .find(|entry| {
-            entry["type"] == "modifier_snapshot"
-                && entry["stage"] == "before"
-                && entry["position"] == 0
+        .find_map(|entry| {
+            let snapshot = entry.get_mut("modifier_snapshot")?;
+            (snapshot["stage"] == "before" && snapshot["position"] == 0).then_some(snapshot)
         })
         .unwrap();
     before["value"] = json!("999");
@@ -223,5 +277,37 @@ fn result_counters_must_cover_local_trace_even_when_batches_are_cumulative() {
     let mut wire = serde_json::to_value(&result).unwrap();
     wire["budget_usage"]["logical_draws"] = json!(0);
     assert!(serde_json::from_value::<EvaluationResult>(wire).is_err());
+
+    let mut cumulative_wire = serde_json::to_value(&result).unwrap();
+    cumulative_wire["trace_usage"]["entries"] =
+        json!(result.trace_usage.entries.saturating_add(100));
+    cumulative_wire["budget_usage"]["logical_draws"] =
+        json!(result.budget_usage.logical_draws.saturating_add(100));
+    let cumulative: EvaluationResult = serde_json::from_value(cumulative_wire).unwrap();
+    assert_eq!(cumulative.trace, result.trace);
+    assert!(cumulative.trace_usage.entries > result.trace_usage.entries);
+    assert!(cumulative.budget_usage.logical_draws > result.budget_usage.logical_draws);
     assert_eq!(MAX_SERDE_TRACE_UNITS, 1_000_000);
+}
+
+#[test]
+fn malformed_non_tag_payload_is_rejected_from_a_manageable_adversarial_fixture() {
+    let (_, result) = layered_result();
+    let mut wire = serde_json::to_value(&result).unwrap();
+    let entries = wire["trace"]["entries"].as_array_mut().unwrap();
+    let node = entries
+        .iter_mut()
+        .find_map(|entry| entry.get_mut("node"))
+        .unwrap();
+    node["value"] = Value::Array(
+        (0..4_096)
+            .map(|index| json!({"nested": [index, {"payload": "malformed"}]}))
+            .collect(),
+    );
+
+    // This bounded fixture models an attacker placing a large structured value
+    // in a field that must be an exact rational. It remains small enough for a
+    // regular test while exercising direct typed decoding of the external tag.
+    let input = serde_json::to_string(&wire).unwrap();
+    assert!(serde_json::from_str::<EvaluationResult>(&input).is_err());
 }

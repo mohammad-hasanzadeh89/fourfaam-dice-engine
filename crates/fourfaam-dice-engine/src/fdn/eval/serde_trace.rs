@@ -327,7 +327,7 @@ impl From<WireRerollMode> for RerollMode {
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireFaceBound {
     Minimum {
         #[serde(with = "crate::serialization::decimal_i128")]
@@ -460,7 +460,7 @@ impl From<WireFunction> for Function {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireModifier {
     KeepHighest {
         count: u64,
@@ -671,7 +671,7 @@ impl From<WireDieState> for DieState {
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireOperation {
     Integer {
         #[serde(with = "crate::serialization::decimal_i128")]
@@ -708,7 +708,7 @@ impl From<&ScalarOperation> for WireOperation {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireEntry {
     Node {
         node: u32,
@@ -1721,12 +1721,10 @@ fn validate_pool(
         }
     }
 
-    if pool.reduction == PoolReduction::Sum {
-        if pool.scalar_result.denominator() != 1 {
-            return Err(TraceValidationError::new(
-                "FDN sum pool result is not an exact integer",
-            ));
-        }
+    if pool.reduction == PoolReduction::Sum && pool.scalar_result.denominator() != 1 {
+        return Err(TraceValidationError::new(
+            "FDN sum pool result is not an exact integer",
+        ));
     }
     let is_count_reduction = matches!(
         pool.reduction,
