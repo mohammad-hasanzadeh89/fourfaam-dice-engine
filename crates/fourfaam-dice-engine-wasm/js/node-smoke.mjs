@@ -443,12 +443,15 @@ function profileCounterTrace(values, sides = '6') {
     ],
   };
 }
-function profileCounterResult(sampling) {
+function profileCounterEvaluation(workUnits = '0') {
   return {
-    evaluation: {
-      schema_version: '1', profile_identity: profileCounterIdentity,
-      derived_values: [], outputs: [], work_units: '0',
-    },
+    schema_version: '1', profile_identity: profileCounterIdentity,
+    derived_values: [], outputs: [], work_units: workUnits,
+  };
+}
+function profileCounterResult(sampling, evaluationWorkUnits = '0') {
+  return {
+    evaluation: profileCounterEvaluation(evaluationWorkUnits),
     sampling: {
       schema_version: '1', profile_identity: profileCounterIdentity, ...sampling,
     },
@@ -458,16 +461,20 @@ function profileCounterResult(sampling) {
     },
   };
 }
-function emptyProfileSampling(logicalDraws = '0', rawRngCalls = '0', traceEntries = '2') {
+function emptyProfileSampling(
+  logicalDraws = '0', rawRngCalls = '0', traceEntries = '2', workUnits = '0',
+) {
   return {
     raw_values: [[]], traces: [profileCounterTrace([])],
-    budget_usage: { work_units: '0', logical_draws: logicalDraws, raw_rng_calls: rawRngCalls },
+    budget_usage: { work_units: workUnits, logical_draws: logicalDraws, raw_rng_calls: rawRngCalls },
     trace_usage: { entries: traceEntries },
   };
 }
-function emptyTraceProfileSampling(logicalDraws = '0', traceEntries = '0') {
+function emptyTraceProfileSampling(
+  logicalDraws = '0', traceEntries = '0', workUnits = '0', rawRngCalls = '0',
+) {
   return {
-    ...emptyProfileSampling(logicalDraws, '0', traceEntries),
+    ...emptyProfileSampling(logicalDraws, rawRngCalls, traceEntries, workUnits),
     traces: [{ ...profileCounterTrace([]), entries: [] }],
   };
 }
@@ -487,6 +494,13 @@ const emptyBatchResult = await (await engineWithProfileResponse(profileCounterRe
 assert.deepEqual(emptyBatchResult.sampling.raw_values, []);
 assert.deepEqual(emptyBatchResult.sampling.traces, []);
 assert.equal(emptyBatchResult.sampling.trace_usage.entries, 0n);
+const atCapProfileResult = await (await engineWithProfileResponse(profileCounterResult(
+  emptyTraceProfileSampling('0', '0', '1000000', '100000'),
+  '100000',
+))).rollProfile(initial, '{}', []);
+assert.equal(atCapProfileResult.sampling.budget_usage.work_units, 1_000_000n);
+assert.equal(atCapProfileResult.sampling.budget_usage.raw_rng_calls, 100_000n);
+assert.equal(atCapProfileResult.evaluation.work_units, 100_000n);
 const oneSidedDieSampling = {
   raw_values: [['1']], traces: [profileCounterTrace(['1'], '1')],
   budget_usage: { work_units: '0', logical_draws: '1', raw_rng_calls: '0' },
@@ -512,6 +526,14 @@ await assertProfileFixtureRejected(
   /profile sampling\.trace_usage\.entries exceeds its supported range/,
 );
 await assertProfileFixtureRejected(
+  emptyTraceProfileSampling('0', '0', '1000001'),
+  /profile sampling\.budget_usage\.work_units exceeds its supported range/,
+);
+await assertProfileFixtureRejected(
+  emptyTraceProfileSampling('0', '0', '0', '100001'),
+  /profile sampling\.budget_usage\.raw_rng_calls exceeds its supported range/,
+);
+await assertProfileFixtureRejected(
   emptyTraceProfileSampling('1'),
   /profile logical draw usage differs from retained raw values/,
 );
@@ -533,6 +555,17 @@ assert.equal(cumulativeProfileResult.sampling.budget_usage.logical_draws, 1n);
 assert.equal(cumulativeProfileResult.sampling.budget_usage.raw_rng_calls, 2n);
 assert.equal(cumulativeProfileResult.sampling.trace_usage.entries, 6n);
 assert.deepEqual(cumulativeProfileResult.sampling.traces.map((trace) => trace.entries.length), [2, 4]);
+const overCapEvaluationEngine = await engineWithProfileResponse({
+  evaluation: profileCounterEvaluation('100001'),
+});
+assert.throws(
+  () => overCapEvaluationEngine.evaluateProfile('{}', [], []),
+  /profile evaluation\.work_units exceeds its supported range/,
+);
+const atCapEvaluationEngine = await engineWithProfileResponse({
+  evaluation: profileCounterEvaluation('100000'),
+});
+assert.equal(atCapEvaluationEngine.evaluateProfile('{}', [], []).evaluation.work_units, 100_000n);
 const manualProfile = engine.evaluateProfile(
   nativeProfileJson,
   profileInput,
