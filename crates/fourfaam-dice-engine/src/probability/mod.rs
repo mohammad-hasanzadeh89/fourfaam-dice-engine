@@ -685,9 +685,11 @@ fn checked_add(
         tracker.checkpoint()?;
         return Ok(result.clone());
     }
-    let (numerator_bits, denominator_bits) = if left.denom() == right.denom() {
+    let same_denominator = left.denom() == right.denom();
+    let (numerator_bits, denominator_bits) = if same_denominator {
         // Equal denominators need only the true numerator sum; avoid charging
-        // for cross-products that this path does not form.
+        // for cross-products that this path does not form. This carry bound is
+        // for scratch-memory preflight; the actual sum width is checked below.
         (
             left_n
                 .max(right_n)
@@ -727,7 +729,12 @@ fn checked_add(
                 })?;
         (numerator_bits, denominator_bits)
     };
-    tracker.check_bits(numerator_bits)?;
+    if !same_denominator {
+        // Preserve the unlike-denominator path's conservative pre-cancellation
+        // integer-bit policy. The same-denominator carry width is only a memory
+        // bound because its actual signed sum may fit in fewer bits.
+        tracker.check_bits(numerator_bits)?;
+    }
     tracker.check_bits(denominator_bits)?;
 
     let result_memory = rational_storage_estimate(numerator_bits, denominator_bits)?;
@@ -739,7 +746,13 @@ fn checked_add(
             })?;
     tracker.preflight_working_memory(temporary_memory)?;
     tracker.checkpoint()?;
-    Ok(left.clone() + right.clone())
+    if same_denominator {
+        let numerator = left.numer() + right.numer();
+        tracker.check_bits(numerator.bits())?;
+        Ok(ExactProbability::new(numerator, left.denom().clone()))
+    } else {
+        Ok(left.clone() + right.clone())
+    }
 }
 
 #[allow(dead_code)] // Reused by the next domain-specific probability solver slices.

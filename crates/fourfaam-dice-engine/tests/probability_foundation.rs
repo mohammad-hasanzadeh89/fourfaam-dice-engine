@@ -133,6 +133,15 @@ fn same_denominator_duplicates_use_true_sum_width_at_the_exact_bit_cap() {
     let pmf = FinitePmf::try_new(rows, q(0, 1), limits, ProbabilityControl::new()).unwrap();
     assert_eq!(pmf.mass_of(&7), Some(&q(1, 1)));
 
+    let thirds = FinitePmf::try_new(
+        [(7, q(1, 3)), (7, q(2, 3))],
+        q(0, 1),
+        limits,
+        ProbabilityControl::new(),
+    )
+    .unwrap();
+    assert_eq!(thirds.mass_of(&7), Some(&q(1, 1)));
+
     limits.max_numerator_denominator_bits = Some(1);
     assert!(matches!(
         FinitePmf::try_new(
@@ -297,8 +306,10 @@ fn progress_can_cancel_and_deadlines_use_only_the_supplied_clock() {
     );
     assert_eq!(seen, 2);
 
-    let mut limits = ProbabilityLimits::default();
-    limits.max_elapsed = Some(Duration::from_nanos(10));
+    let limits = ProbabilityLimits {
+        max_elapsed: Some(Duration::from_nanos(10)),
+        ..ProbabilityLimits::default()
+    };
     assert!(matches!(
         FinitePmf::<i32>::try_new([], q(1, 1), limits, ProbabilityControl::new()),
         Err(ProbabilityError::Unsupported {
