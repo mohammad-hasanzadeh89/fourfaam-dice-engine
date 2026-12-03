@@ -635,10 +635,13 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
         .pool(
             2,
             PoolFaces::Standard { sides: 6 },
-            vec![PoolModifier::Explode {
-                condition: None,
-                max_extra_rolls: Some(1),
-            }],
+            vec![
+                PoolModifier::KeepHighest(1),
+                PoolModifier::Explode {
+                    condition: None,
+                    max_extra_rolls: Some(1),
+                },
+            ],
         )
         .unwrap();
     let expression = builder.build(pool).unwrap();
