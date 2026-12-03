@@ -289,6 +289,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - `2950e9c4-7466-452` and G1 worker `8f7dff3b-b9cb-40b` both ran on actual OpenAI `gpt-6-luna`, Max and disconnected with `UND_ERR_BODY_TIMEOUT` before final disposition. No review finding inferred. G1 left no branch; its transcript contains the one attempted `expression_ast.rs` draft and no `lib.rs` edits. Retried independent cap review (`c5c00c98-0910-4a9`) and G1 recovery (`43dfd199-f9f3-4da`) on verified detached `1daf603`. Recovery is to reuse the existing draft and connect it to ABI/validation/tests, not an additional targeted repair. `c5c00c98-0910-4a9` timed out connecting before any turns; retry `2597922a-644a-42e` on the same verified detached base.
 
+- Independent reviewer `2597922a-644a-42e` (actual OpenAI `gpt-6-luna`, Max confirmed) closed the counter finding on `b608793`, verified all three inclusive boundary cases and cap+1 regressions, unchanged logical/trace reconciliation and clean scoped diff. No independent rerun of runtime suites; integrated evidence is above. D020 closes P08-F. G1 Rust AST recovery remains active; later host/tooling/math slices and Phase 8 final gates remain open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
