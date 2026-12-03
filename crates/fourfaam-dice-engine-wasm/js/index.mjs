@@ -803,6 +803,15 @@ function greatestCommonDivisor(left, right) {
   return a;
 }
 
+function exactRationalToWire(value, label) {
+  const rational = requireObject(value, label);
+  assertExactOwnKeys(rational, ['numerator', 'denominator'], label);
+  return {
+    numerator: requireBigInt(rational.numerator, `${label}.numerator`, I128_MIN, I128_MAX),
+    denominator: requireBigInt(rational.denominator, `${label}.denominator`, 1n, U128_MAX),
+  };
+}
+
 function exactRationalFromWire(value, label) {
   const rational = requireObject(value, label);
   assertExactKeys(rational, ['numerator', 'denominator'], label);
@@ -1515,6 +1524,45 @@ export async function createFourFaamDiceEngine(source) {
         throw new Error('WASM returned an exact integer outside the i128 range');
       }
       return rounded;
+    },
+    /** Perform one checked, exact rational operation without rounding. */
+    calculateExact(calculation) {
+      const input = requireObject(calculation, 'calculation');
+      const keys = Reflect.ownKeys(input);
+      const operations = [
+        'add', 'subtract', 'multiply', 'divide', 'remainder',
+        'negate', 'absolute', 'scale', 'scale_percent',
+      ];
+      if (
+        keys.length !== 1 ||
+        typeof keys[0] !== 'string' ||
+        !operations.includes(keys[0])
+      ) {
+        throw new TypeError('calculation must be a one-key known exact operation');
+      }
+      const operation = keys[0];
+      assertExactOwnKeys(input, [operation], 'calculation');
+      const fields = ['add', 'subtract', 'multiply', 'divide', 'remainder'].includes(operation)
+        ? ['left', 'right']
+        : operation === 'scale'
+          ? ['value', 'multiplier']
+          : operation === 'scale_percent'
+            ? ['value', 'percentage']
+            : ['value'];
+      const operands = requireObject(input[operation], `calculation.${operation}`);
+      assertExactOwnKeys(operands, fields, `calculation.${operation}`);
+      const wireOperands = {};
+      for (const field of fields) {
+        wireOperands[field] = field === 'percentage'
+          ? requireBigInt(operands[field], `calculation.${operation}.${field}`, I128_MIN, I128_MAX)
+          : exactRationalToWire(operands[field], `calculation.${operation}.${field}`);
+      }
+      const result = request({
+        abi_version: ABI_VERSION,
+        op: 'calculate_exact',
+        calculation: { [operation]: wireOperands },
+      });
+      return exactRationalFromWire(result, 'WASM exact calculation result');
     },
     createSnapshot,
     createEntropySnapshot,

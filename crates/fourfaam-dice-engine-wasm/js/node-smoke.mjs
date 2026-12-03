@@ -205,6 +205,86 @@ assert.throws(
   TypeError,
 );
 
+const exactInput = (numerator, denominator = 1n) => ({ numerator, denominator });
+const exactOutput = (numerator, denominator = 1n) => ({ numerator, denominator });
+assert.deepEqual(
+  engine.calculateExact({ add: { left: exactInput(1n, 3n), right: exactInput(1n, 6n) } }),
+  exactOutput(1n, 2n),
+);
+assert.deepEqual(
+  engine.calculateExact({ subtract: { left: exactInput(-1n, 3n), right: exactInput(-5n, 6n) } }),
+  exactOutput(1n, 2n),
+);
+assert.deepEqual(
+  engine.calculateExact({ multiply: { left: exactInput(3n, 7n), right: exactInput(7n, 9n) } }),
+  exactOutput(1n, 3n),
+);
+assert.deepEqual(
+  engine.calculateExact({ divide: { left: exactInput(3n, 7n), right: exactInput(-9n, 14n) } }),
+  exactOutput(-2n, 3n),
+);
+assert.deepEqual(
+  engine.calculateExact({ remainder: { left: exactInput(-17n, 3n), right: exactInput(2n) } }),
+  exactOutput(-5n, 3n),
+);
+assert.deepEqual(
+  engine.calculateExact({ negate: { value: exactInput(-17n, 5n) } }),
+  exactOutput(17n, 5n),
+);
+assert.deepEqual(
+  engine.calculateExact({ absolute: { value: exactInput(-9n, 4n) } }),
+  exactOutput(9n, 4n),
+);
+assert.deepEqual(
+  engine.calculateExact({ scale: { value: exactInput(3n, 7n), multiplier: exactInput(7n, 9n) } }),
+  exactOutput(1n, 3n),
+);
+assert.deepEqual(
+  engine.calculateExact({ scale_percent: { value: exactInput(1n, 3n), percentage: 50n } }),
+  exactOutput(1n, 6n),
+  'percentage scaling preserves an unrounded rational result',
+);
+assert.deepEqual(
+  engine.calculateExact({ scale_percent: { value: exactInput(2n, 3n), percentage: -150n } }),
+  exactOutput(-1n),
+);
+const exactI128Max = (1n << 127n) - 1n;
+const exactU128Max = (1n << 128n) - 1n;
+assert.deepEqual(
+  engine.calculateExact({ absolute: { value: exactInput(exactI128Max) } }),
+  exactOutput(exactI128Max),
+);
+assert.deepEqual(
+  engine.calculateExact({ absolute: { value: exactInput(1n, exactU128Max) } }),
+  exactOutput(1n, exactU128Max),
+  'wide denominator retains a tiny nonzero rational exactly',
+);
+assert.throws(
+  () => engine.calculateExact({ add: { left: exactInput(exactI128Max), right: exactInput(1n) } }),
+  (error) => error instanceof FourFaamWasmError && error.code === 'arithmetic_overflow',
+);
+assert.throws(
+  () => engine.calculateExact({ divide: { left: exactInput(1n), right: exactInput(0n) } }),
+  (error) => error instanceof FourFaamWasmError && error.code === 'division_by_zero',
+);
+assert.throws(
+  () => engine.calculateExact({ negate: { value: exactInput(2n, 4n) } }),
+  (error) => error instanceof FourFaamWasmError && error.code === 'invalid_rational',
+  'the Rust core rejects unreduced operands',
+);
+assert.throws(
+  () => engine.calculateExact({ negate: { value: exactInput(1n), extra: true } }),
+  TypeError,
+);
+assert.throws(
+  () => engine.calculateExact({ add: { left: exactInput(1n), right: exactInput(1n) }, negate: { value: exactInput(1n) } }),
+  TypeError,
+);
+assert.throws(
+  () => engine.calculateExact({ absolute: { value: exactInput(1n, 0n) } }),
+  RangeError,
+);
+
 const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
 const initial = engine.createSnapshot(seed);
 assert.deepEqual(Array.from(initial.seed), Array.from(seed));
