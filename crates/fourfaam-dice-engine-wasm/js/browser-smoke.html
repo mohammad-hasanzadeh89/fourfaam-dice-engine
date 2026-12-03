@@ -19,8 +19,23 @@
     value,
     (_key, item) => typeof item === 'bigint' ? item.toString() : item,
   );
+  const sameJsonValue = (actual, expected) => {
+    if (typeof actual !== typeof expected) return false;
+    if (Object.is(actual, expected)) return true;
+    if (actual === null || expected === null || typeof actual !== 'object') return false;
+    if (Array.isArray(actual) || Array.isArray(expected)) {
+      return Array.isArray(actual) && Array.isArray(expected) &&
+        actual.length === expected.length &&
+        actual.every((value, index) => sameJsonValue(value, expected[index]));
+    }
+    const actualKeys = Object.keys(actual).sort();
+    const expectedKeys = Object.keys(expected).sort();
+    return actualKeys.length === expectedKeys.length &&
+      actualKeys.every((key, index) =>
+        key === expectedKeys[index] && sameJsonValue(actual[key], expected[key]));
+  };
   const equalJson = (actual, expected, label) => {
-    if (jsonText(actual) !== jsonText(expected)) {
+    if (!sameJsonValue(actual, expected)) {
       throw new Error(`${label} mismatch: ${jsonText(actual)}`);
     }
   };
