@@ -114,7 +114,7 @@ impl From<WireRerollMode> for RerollMode {
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireFaceBound {
     Minimum {
         #[serde(with = "crate::serialization::decimal_i128")]
@@ -145,7 +145,7 @@ impl From<WireFaceBound> for FaceBound {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireModifier {
     KeepHighest {
         count: u64,
@@ -348,7 +348,7 @@ enum WireFaceShape {
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireNodeKind {
     Integer {
         #[serde(with = "crate::serialization::decimal_i128")]
@@ -373,7 +373,7 @@ enum WireNodeKind {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum WireEntry {
     Node {
         id: u32,

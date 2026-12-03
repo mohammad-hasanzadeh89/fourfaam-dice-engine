@@ -109,7 +109,8 @@ fn parsed_expression_roundtrips_with_a_stable_versioned_flat_schema() {
     assert_eq!(json["schema_version"], 1);
     assert_eq!(json["fdn_version"], 1);
     assert!(json["entries"].is_array());
-    assert_eq!(json["entries"][0]["type"], "node");
+    assert!(json["entries"][0].get("node").is_some());
+    assert!(json["entries"][0]["node"]["kind"].get("dice_pool").is_some());
     assert!(json["entries"].as_array().unwrap().iter().all(|entry| {
         entry.get("custom_face").is_none() || entry["custom_face"]["value"].is_string()
     }));
@@ -126,7 +127,7 @@ fn parsed_expression_roundtrips_with_a_stable_versioned_flat_schema() {
     let wide_sides = parse("d18446744073709551615").unwrap();
     let wide_wire = serde_json::to_value(&wide_sides).unwrap();
     assert_eq!(
-        wide_wire["entries"][0]["kind"]["faces"]["standard"]["sides"],
+        wide_wire["entries"][0]["node"]["kind"]["dice_pool"]["faces"]["standard"]["sides"],
         json!(u64::MAX)
     );
     assert_same_ast(&wide_sides, &serde_json::from_value(wide_wire).unwrap());
@@ -139,8 +140,8 @@ fn programmatic_ast_keeps_occurrences_wide_faces_duplicates_modifiers_and_trace_
     let entries = wire["entries"].as_array().unwrap();
     let values: Vec<&Value> = entries
         .iter()
-        .filter(|entry| entry["type"] == "custom_face")
-        .map(|entry| &entry["value"])
+        .filter(|entry| entry.get("custom_face").is_some())
+        .map(|entry| &entry["custom_face"]["value"])
         .collect();
     assert_eq!(values.len(), 6);
     assert_eq!(values[0].as_str().unwrap(), i128::MIN.to_string());
@@ -188,11 +189,11 @@ fn explosion_options_are_required_nullable_and_round_trip_without_changing_bound
         .as_array()
         .unwrap()
         .iter()
-        .find(|entry| entry["type"] == "modifier")
+        .find(|entry| entry.get("modifier").is_some())
         .unwrap();
-    assert_eq!(modifier_entry["modifier"]["type"], "explode");
-    assert!(modifier_entry["modifier"]["condition"].is_null());
-    assert!(modifier_entry["modifier"]["max_extra_rolls"].is_null());
+    assert_eq!(modifier_entry["modifier"]["modifier"].as_object().unwrap().len(), 1);
+    assert!(modifier_entry["modifier"]["modifier"]["explode"]["condition"].is_null());
+    assert!(modifier_entry["modifier"]["modifier"]["explode"]["max_extra_rolls"].is_null());
     let decoded: Expression = serde_json::from_value(unbounded_wire.clone()).unwrap();
     assert_same_ast(&unbounded, &decoded);
 
@@ -202,9 +203,12 @@ fn explosion_options_are_required_nullable_and_round_trip_without_changing_bound
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|entry| entry["type"] == "modifier")
+            .find(|entry| entry.get("modifier").is_some())
             .unwrap();
-        modifier["modifier"].as_object_mut().unwrap().remove(field);
+        modifier["modifier"]["modifier"]["explode"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
         assert!(
             serde_json::from_value::<Expression>(missing).is_err(),
             "omitted explosion {field} was accepted"
@@ -217,12 +221,33 @@ fn explosion_options_are_required_nullable_and_round_trip_without_changing_bound
         .as_array()
         .unwrap()
         .iter()
-        .find(|entry| entry["type"] == "modifier")
+        .find(|entry| entry.get("modifier").is_some())
         .unwrap();
-    assert_eq!(modifier["modifier"]["condition"]["value"], "6");
-    assert_eq!(modifier["modifier"]["max_extra_rolls"], json!(2));
+    assert_eq!(
+        modifier["modifier"]["modifier"]["explode"]["condition"]["value"],
+        "6"
+    );
+    assert_eq!(
+        modifier["modifier"]["modifier"]["explode"]["max_extra_rolls"],
+        json!(2)
+    );
     let decoded: Expression = serde_json::from_value(bounded_wire).unwrap();
     assert_same_ast(&bounded, &decoded);
+}
+
+#[test]
+fn externally_tagged_entries_reject_wrong_typed_deep_payloads_before_generic_content_traversal() {
+    // The node id is a sequence rather than a u32. Make that arbitrary wrong-typed
+    // payload deeper than serde_json's generic recursion limit: direct typed
+    // decoding rejects the sequence at its opening token instead of buffering it.
+    let nested = format!("{}0{}", "[".repeat(256), "]".repeat(256));
+    let input = format!(
+        r#"{{"schema_version":1,"fdn_version":1,"root":0,"entries":[{{"node":{{"id":{nested},"kind":{{"integer":{{"value":"1"}}}}}}}}]}}"#
+    );
+    let error = serde_json::from_str::<Expression>(&input)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("expected u32"), "{error}");
 }
 
 #[test]
@@ -318,25 +343,26 @@ fn unsupported_versions_bad_ids_references_and_auxiliary_order_are_rejected() {
     );
 
     let mut bad_id = encoded.clone();
-    bad_id["entries"][0]["id"] = json!(1);
+    bad_id["entries"][0]["node"]["id"] = json!(1);
     assert!(serde_json::from_value::<Expression>(bad_id).is_err());
 
     let mut bad_reference = encoded.clone();
     let entries = bad_reference["entries"].as_array_mut().unwrap();
     let binary = entries
         .iter_mut()
-        .find(|entry| entry["kind"]["type"] == "binary")
+        .find(|entry| entry["node"]["kind"].get("binary").is_some())
         .unwrap();
-    binary["kind"]["left"] = json!(u32::MAX);
+    binary["node"]["kind"]["binary"]["left"] = json!(u32::MAX);
     assert!(serde_json::from_value::<Expression>(bad_reference).is_err());
 
     let mut multiple_use = encoded.clone();
     let entries = multiple_use["entries"].as_array_mut().unwrap();
     let binary = entries
         .iter_mut()
-        .find(|entry| entry["kind"]["type"] == "binary")
+        .find(|entry| entry["node"]["kind"].get("binary").is_some())
         .unwrap();
-    binary["kind"]["right"] = binary["kind"]["left"].clone();
+    binary["node"]["kind"]["binary"]["right"] =
+        binary["node"]["kind"]["binary"]["left"].clone();
     assert!(serde_json::from_value::<Expression>(multiple_use).is_err());
 
     let mut bad_order = serde_json::to_value(broad_programmatic_expression()).unwrap();
@@ -344,7 +370,7 @@ fn unsupported_versions_bad_ids_references_and_auxiliary_order_are_rejected() {
     let first_two_faces: Vec<usize> = entries
         .iter()
         .enumerate()
-        .filter_map(|(index, entry)| (entry["type"] == "custom_face").then_some(index))
+        .filter_map(|(index, entry)| entry.get("custom_face").is_some().then_some(index))
         .take(2)
         .collect();
     entries.swap(first_two_faces[0], first_two_faces[1]);
@@ -371,9 +397,9 @@ fn invalid_modifiers_unreachable_nodes_and_non_postorder_trees_are_rejected() {
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|entry| entry["type"] == "modifier")
+        .find(|entry| entry.get("modifier").is_some())
         .unwrap();
-    modifier["modifier"]["count"] = json!(3);
+    modifier["modifier"]["modifier"]["keep_highest"]["count"] = json!(3);
     assert!(serde_json::from_value::<Expression>(invalid_modifier).is_err());
 
     let source = serde_json::to_value(parse("1 + 2").unwrap()).unwrap();
