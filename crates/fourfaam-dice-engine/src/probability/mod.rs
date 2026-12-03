@@ -2,14 +2,15 @@
 //!
 //! This module is available with the `probability` feature and uses only
 //! `alloc` plus exact arbitrary-precision integers. It is independent of
-//! `std`, FDN expressions, 4Faam6, and Serde. It provides resource accounting,
-//! exact fraction aliases, and a validated immutable finite probability mass
-//! function (PMF); domain-specific dice solvers are intentionally a later
-//! extension. Budgets are deterministic estimates, not process-wide hard caps;
+//! `std`, FDN expressions, 4Faam6, and Serde. It provides exact fractions, a
+//! validated immutable finite probability mass function (PMF), and universal
+//! finite dice distributions. Budgets are deterministic estimates, not
+//! process-wide hard caps;
 //! callbacks and `Ord` implementations execute synchronously on the caller's
 //! thread and their arbitrary latency cannot be bounded by the engine.
 
 mod budget;
+mod universal;
 
 use alloc::vec::Vec;
 use core::{cmp::Ordering, ops::ControlFlow, time::Duration};
@@ -20,6 +21,10 @@ use num_traits::{One, Signed, Zero};
 pub use num_bigint::BigInt;
 
 use self::budget::{ProbabilityTracker, rational_storage_estimate, vector_storage_estimate};
+
+pub use self::universal::{
+    numeric_faces, standard_dice, weighted_face_positions, weighted_numeric_dice,
+};
 
 /// Canonical arbitrary-precision exact fraction used for probability masses.
 ///
@@ -55,6 +60,10 @@ pub enum ProbabilityInvalidInput {
     TotalMassMustEqualOne,
     /// A rational denominator was zero.
     ZeroDenominator,
+    /// A required positive count or side count was zero.
+    MustBePositive,
+    /// A required collection was empty.
+    MustNotBeEmpty,
     /// An exact division was attempted with a zero divisor.
     DivisionByZero,
     /// The supplied host clock moved backwards.
@@ -307,8 +316,21 @@ impl<T: Ord> FinitePmf<T> {
         I: IntoIterator<Item = (T, ExactProbability)>,
     {
         let mut tracker = ProbabilityTracker::new(limits, control)?;
+        Self::try_new_with_tracker(rows, failure_mass, &mut tracker)
+    }
+
+    /// Build a PMF as part of a larger operation without resetting its budget,
+    /// cancellation hook, progress sequence, deadline, or memory high-water mark.
+    pub(super) fn try_new_with_tracker<I>(
+        rows: I,
+        failure_mass: ExactProbability,
+        tracker: &mut ProbabilityTracker<'_>,
+    ) -> Result<Self, ProbabilityError>
+    where
+        I: IntoIterator<Item = (T, ExactProbability)>,
+    {
         tracker.checkpoint()?;
-        let failure_mass = normalize_input_mass(failure_mass, "failure_mass", &mut tracker)?;
+        let failure_mass = normalize_input_mass(failure_mass, "failure_mass", tracker)?;
         if failure_mass.is_negative() {
             return Err(ProbabilityError::InvalidInput {
                 field: "failure_mass",
@@ -332,7 +354,7 @@ impl<T: Ord> FinitePmf<T> {
                         operation: "counting finite PMF input states",
                     })?;
             tracker.check_intermediate_states(next_count)?;
-            let mass = normalize_input_mass(mass, "successful_mass", &mut tracker)?;
+            let mass = normalize_input_mass(mass, "successful_mass", tracker)?;
             if mass.is_negative() {
                 return Err(ProbabilityError::InvalidInput {
                     field: "successful_mass",
@@ -351,19 +373,13 @@ impl<T: Ord> FinitePmf<T> {
                     operation: "estimating finite PMF input storage",
                 },
             )?;
-            reserve_vector(
-                &mut raw,
-                next_count,
-                base_memory,
-                "input rows",
-                &mut tracker,
-            )?;
+            reserve_vector(&mut raw, next_count, base_memory, "input rows", tracker)?;
             raw.push((outcome, mass));
         }
 
         // The fallible in-place heapsort checkpoints and charges each Ord
         // comparison before invoking caller code. It allocates no scratch buffer.
-        fallible_sort_by(&mut raw, |left, right| left.0.cmp(&right.0), &mut tracker)?;
+        fallible_sort_by(&mut raw, |left, right| left.0.cmp(&right.0), tracker)?;
 
         let raw_vector_memory = vector_storage_estimate::<(T, ExactProbability)>(raw.capacity())?;
         let mut aggregated: Vec<(T, ExactProbability)> = Vec::new();
@@ -383,7 +399,7 @@ impl<T: Ord> FinitePmf<T> {
                         previous_mass.numer().bits(),
                         previous_mass.denom().bits(),
                     )?;
-                    let sum = checked_add(previous_mass, &mass, &mut tracker)?;
+                    let sum = checked_add(previous_mass, &mass, tracker)?;
                     let new_memory =
                         rational_storage_estimate(sum.numer().bits(), sum.denom().bits())?;
                     output_mass_memory = output_mass_memory
@@ -432,7 +448,7 @@ impl<T: Ord> FinitePmf<T> {
                 next_entries,
                 base_memory,
                 "aggregated rows",
-                &mut tracker,
+                tracker,
             )?;
             aggregated.push((outcome, mass));
         }
@@ -456,7 +472,7 @@ impl<T: Ord> FinitePmf<T> {
                 operation: "estimating PMF total accumulator storage",
             },
         )?)?;
-        total = checked_add(&total, &failure_mass, &mut tracker)?;
+        total = checked_add(&total, &failure_mass, tracker)?;
         total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
         tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
             ProbabilityError::ArithmeticOverflow {
@@ -465,7 +481,7 @@ impl<T: Ord> FinitePmf<T> {
         )?)?;
         for (_, mass) in &aggregated {
             tracker.checkpoint()?;
-            total = checked_add(&total, mass, &mut tracker)?;
+            total = checked_add(&total, mass, tracker)?;
             total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
             tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
                 ProbabilityError::ArithmeticOverflow {

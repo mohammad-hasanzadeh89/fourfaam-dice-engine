@@ -19,6 +19,8 @@ pub(crate) struct ProbabilityTracker<'a> {
     control: ProbabilityControl<'a>,
     start_tick_ns: Option<u64>,
     live_memory_estimate: u64,
+    /// Engine-owned memory that remains live outside the PMF builder's local buffers.
+    live_memory_floor: u64,
     checkpoint_count: u64,
 }
 
@@ -38,6 +40,7 @@ impl<'a> ProbabilityTracker<'a> {
             control,
             start_tick_ns,
             live_memory_estimate: 0,
+            live_memory_floor: 0,
             checkpoint_count: 0,
         })
     }
@@ -161,10 +164,28 @@ impl<'a> ProbabilityTracker<'a> {
         )
     }
 
+    /// Include persistent operation-owned values in all subsequent memory estimates.
+    pub(crate) fn set_live_memory_floor(&mut self, bytes: u64) -> Result<(), ProbabilityError> {
+        check_cap(
+            ProbabilityResource::EstimatedMemoryBytes,
+            self.limits.max_estimated_memory_bytes,
+            bytes,
+        )?;
+        self.live_memory_floor = bytes;
+        self.live_memory_estimate = self.live_memory_estimate.max(bytes);
+        self.usage.peak_estimated_memory_bytes = self.usage.peak_estimated_memory_bytes.max(bytes);
+        Ok(())
+    }
+
     /// Account for an engine-owned live-memory estimate before allocating.
     pub(crate) fn observe_live_memory(&mut self, bytes: u64) -> Result<(), ProbabilityError> {
-        self.observe_memory_peak(bytes)?;
-        self.live_memory_estimate = bytes;
+        let attempted = bytes.checked_add(self.live_memory_floor).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "including persistent probability memory",
+            },
+        )?;
+        self.observe_memory_peak(attempted)?;
+        self.live_memory_estimate = attempted;
         Ok(())
     }
 
