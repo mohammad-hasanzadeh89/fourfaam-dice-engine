@@ -275,6 +275,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Dispatched P08-F2 JS/TS and Node fixture worker `2b8d980e-a048-463` at clean committed `0eeb15a`; verified its detached worktree starts there. Browser parity and contract documentation follow once the host shape is committed.
 
+- P08-F2 `eb45b96` (actual OpenAI `gpt-6-luna`, Max confirmed) integrated as `468284bbe11629ee87ea698496253dd73c9d1601`; only the four assigned JS/TS files changed. Coordinator passed locked offline release bare WASM and 18 wrapper tests, Node syntax and actual smoke (including ordered pools, exact i128/u64, manual match and replay), strict NodeNext TypeScript 5.9.3, and scoped diff (`/tmp/fourfaam-p08f2.CD3neV`). Dispatched independent reviewer `e8018811-cf2c-4a6` and P08-F3 browser/docs worker `aebf0ab7-ee8f-4b9` from the same committed candidate; both detached worktrees verified.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
