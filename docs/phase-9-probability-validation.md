@@ -121,8 +121,9 @@ median, and maximum. H7A uses `std::time::Instant` and times calls to the direct
 native probability solvers, with fixture/setup and JSON reporting outside the
 solve interval. H7B uses `process.hrtime.bigint()` and times one total
 synchronous public JavaScript API call, including host input encoding, ABI
-execution, solve, response decoding or structured-error conversion; it excludes
-setup, validation, and report formatting. It has no solver-only breakdown.
+execution, solve, validation performed inside the public JavaScript API, and
+response decoding or structured-error conversion. Benchmark-side result/error
+assertions, setup, and reporting are excluded. It has no solver-only breakdown.
 Both tables retain the reports' nanosecond units and exact measured values.
 
 For finite results, usage below is `peak distribution entries / peak
