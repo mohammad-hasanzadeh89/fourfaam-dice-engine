@@ -493,6 +493,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - D2B guide-only worker `7bec45cb-9579-44c` saved `cb98665`, integrated at `1146b39`. Coordinator verified diff hygiene and that the guide integration changed no source/tests/manifests/lock/spec/license-template. Guide describes pooled denominators for both reroll modes, physical exponent for initial/explosion draws, conditional and ordering rules, and the unchanged finite/unbounded boundary. R1 and final gates remain pending.
 
+- D2B R1 worker `ebe42879-68d5-440` (Luna Max confirmed) saved `d41a38a`, integrated at `e508346`. Coordinator diff inspection found only format, needless borrow, private reroll transition parameter bundling and more precise unbounded diagnostic reason; capability and precedence unchanged. All previously listed gates now exit 0 including fmt and strict mixed/default+probability/full Clippy, with all earlier test suites, three bare WASM compile checks and strict mixed Rustdoc rerun (`/tmp/fourfaam-p09-d2b-r1.xyOQ0S`). Final delta reviewer `b43869e3-68af-423` confirmed isolated Luna Max at that commit. Coordinator also identified stale public Rustdoc claiming all explosions are unsupported, so disjoint doc-comment-only worker `963ceef7-afa9-4cb` dispatched at `e508346`. Closure awaits final review and doc correctness; no runtime WASM claim.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
