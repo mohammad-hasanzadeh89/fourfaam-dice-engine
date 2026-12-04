@@ -511,6 +511,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F1 initial `2efe840c-b293-4cb` stopped before any turns/edits (`UND_ERR_CONNECT_TIMEOUT`); isolated retry `44b744a5-fc27-491` at `e1a75bf` verified OpenAI Luna Max and saved incomplete draft `92b1b20` at its turn limit. Diff is limited to four approved profile source files (`analysis_meter`, `mod`, `pure`, `validation`; +678/−167). Worker reported only default cargo check with five dead-code warnings; no regressions or full gates. Kept off `dev`. Independent isolated draft reviewer `da97c10e-0686-41a` dispatched against `92b1b20` to prioritize concrete semantics/accounting fixes before a targeted repair. F2/F3 remain undispatched.
 
+- P09-F1 draft review `da97c10e-0686-41a` (OpenAI Luna Max, isolated `92b1b20`) did not approve. `pure.rs:141–177`: dropping retained metered evaluation omits release; passing a second meter to `with_evaluation` misdirects releases. No ordinary semantic regression found by inspection. Workspace check/tests passed without exercising hooks; fmt and strict workspace Clippy failed (five unused private entry points and `drop_non_drop`). Integrated draft as repair prerequisite only (`67fc2d3`); not verified or accepted. Repair 1 worker `ab50d6e3-b225-422` dispatched in separate detached worktree to bind retained accounting to the acquiring meter, add hook regressions and clear gates. F2/F3 await the resulting verified private contract.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
