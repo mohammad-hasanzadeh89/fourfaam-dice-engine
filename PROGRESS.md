@@ -529,6 +529,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F2 documentation `0b7c694` → `fabc2e2` (`8a7bf570-a6d0-456`, isolated Luna Max), only `docs/phase-9-probability-profile.md`. Worker’s fixture run was on the pre-correction baseline; corrected fixtures already pass at `c22db94`. Coordinator extracted the guide’s exact example into a temporary local consumer and `cargo run --locked --offline` compiled and passed its `2/3`, `1/3`, zero-failure assertions (`/tmp/fourfaam-p09-f2-guide.MCONM8`); direct rustc attempt with a nonexistent `target/debug/deps` search path failed first, not an example defect. Lint repair remains in flight.
 
+- P09-F2 production repair 1 `0b5bbf7` → `36eb6a0` (`a7ed2daa-ddd5-499`, isolated Luna Max). Agent transport timed out, but harness retained its single authorized source-file diff; verified the named history storage/context group the prior data and explicitly retain previous drop order. Coordinator reports fmt/diff/protected, workspace/native matrix tests (282/103/315/334/404), strict Clippy for all five corresponding configs, bare WASM compile for probability-only/mixed/default+probability, and strict mixed Rustdoc all green (`/tmp/fourfaam-p09-f2-r1.oJAvIk`). Independent final reviewer `f5e4aa4e-9d42-430` dispatched at committed repair in verified detached worktree. F2 closure awaits reviewer, no F3 dispatch yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
