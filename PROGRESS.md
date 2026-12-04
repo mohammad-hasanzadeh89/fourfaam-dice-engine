@@ -499,6 +499,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2D3 worker `12ef6f5b-6cbd-453` dispatched from closure commit `21c5258`, verified separate detached worktree and pinned OpenAI Luna Max. Scope: `ExplodingStandardDie::from_expression(&Expression, ExpressionLimits)` validates then recognizes only the single unbounded maximum-trigger standard-die shape and delegates all numerical work to existing analytical queries; no changes to finite PMFs, unsupported infinite compositions, or standalone budgets. Independent review will inspect a committed candidate.
 
+- E2D3 worker `12ef6f5b-6cbd-453` (OpenAI Luna Max confirmed) completed `19bd701`, inspected and integrated at `4a16e4a`. Coordinator locked/offline full core suites passed: probability-only 103, no-default mixed 289 (7 new analytical FDN tests), default plus probability 308, full 378; workspace 282. All corresponding strict Clippy, strict mixed Rustdoc, fmt/diff, protected inputs and three bare WASM compile configurations passed (`/tmp/fourfaam-p09-d3-candidate.cHohui`); no actual WASM runtime result. Finite analyzer unchanged. Independent reviewer `650d8cf3-a24f-444` confirmed isolated Luna Max at committed `4a16e4a`; E2D3 and Phase 9 remain open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
