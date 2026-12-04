@@ -648,6 +648,16 @@ impl Profile {
         &self.outputs
     }
 
+    /// Return the stable identity for a declared output's zero-based index.
+    ///
+    /// Returns `None` when `index` cannot be represented as a platform index or
+    /// does not identify a declared output.
+    #[must_use]
+    pub fn output_id(&self, index: u32) -> Option<OutputId> {
+        let slot = usize::try_from(index).ok()?;
+        self.outputs.get(slot).map(|_| OutputId(index))
+    }
+
     /// Declared total number of individual raw sample values across pools.
     #[must_use]
     pub const fn sample_value_count(&self) -> u64 {

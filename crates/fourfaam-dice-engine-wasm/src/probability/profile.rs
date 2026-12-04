@@ -8,7 +8,7 @@ use core::convert::Infallible;
 use core::marker::PhantomData;
 
 use fourfaam_dice_engine::fdn::profile::{
-    IntegerRange, OutputId, PreflightLimits, Profile, ProfileBuilder, ProfileError, ProfileLimits,
+    IntegerRange, OutputId, PreflightLimits, Profile, ProfileError,
 };
 use fourfaam_dice_engine::probability::{
     FinitePmf, ProbabilityControl, ProbabilityError, ProfileOutcome, ProfileScalar, finite_profile,
@@ -577,80 +577,12 @@ fn decode_output_ids(raw: &RawValue) -> Result<Vec<u32>, TransportError> {
     decode_capped_sequence::<u32>(raw, MAX_OUTPUT_IDS).map_err(intake_error)
 }
 
-/// `OutputId` intentionally has no public integer constructor. Rebuild the
-/// canonical ordered declarations through `ProfileBuilder` to obtain native
-/// IDs without interpreting or evaluating any profile operation here.
+/// Map zero-based wire indexes to IDs from the already-decoded native profile.
+/// The order and repetitions in `requested` are retained exactly.
 fn native_output_ids(
     profile: &Profile,
     requested: &[u32],
 ) -> Result<Vec<OutputId>, TransportError> {
-    for requested in requested {
-        if usize::try_from(*requested)
-            .ok()
-            .is_none_or(|index| index >= profile.outputs().len())
-        {
-            return Err(TransportError::new(
-                "invalid_probability_input",
-                "output_ids contains an ID outside the native profile outputs",
-            ));
-        }
-    }
-
-    let limits = profile.limits();
-    let mut builder = ProfileBuilder::with_limits(
-        profile.identity().namespace().to_owned(),
-        profile.identity().identifier().to_owned(),
-        profile.identity().version().get(),
-        ProfileLimits::new(
-            limits.max_inputs(),
-            limits.max_samples(),
-            limits.max_derived(),
-            limits.max_outputs(),
-            limits.max_list_length(),
-            limits.max_sample_values(),
-            limits.max_input_list_values(),
-            limits.max_work_units(),
-        )
-        .map_err(|_| internal_profile_error())?,
-    )
-    .map_err(map_builder_error)?;
-
-    for input in profile.inputs() {
-        builder
-            .add_input(input.name(), input.input_type())
-            .map_err(map_builder_error)?;
-    }
-    for sample in profile.samples() {
-        let canonical = fourfaam_dice_engine::fdn::format_canonical(sample.expression())
-            .map_err(|_| internal_profile_error())?;
-        let expression =
-            fourfaam_dice_engine::fdn::parse(&canonical).map_err(|_| internal_profile_error())?;
-        builder
-            .add_sample(sample.name(), expression)
-            .map_err(map_builder_error)?;
-    }
-    for derived in profile.derived() {
-        builder
-            .add_derived(derived.name(), derived.operation().clone())
-            .map_err(map_builder_error)?;
-    }
-    let mut all_ids = Vec::new();
-    all_ids
-        .try_reserve_exact(profile.outputs().len())
-        .map_err(|_| {
-            TransportError::new(
-                "resource_limit_exceeded",
-                "native profile output ID allocation failed",
-            )
-        })?;
-    for output in profile.outputs() {
-        all_ids.push(
-            builder
-                .add_output(output.name(), output.source())
-                .map_err(map_builder_error)?,
-        );
-    }
-
     let mut selected = Vec::new();
     selected.try_reserve_exact(requested.len()).map_err(|_| {
         TransportError::new(
@@ -658,28 +590,15 @@ fn native_output_ids(
             "requested profile output ID allocation failed",
         )
     })?;
-    for index in requested {
-        selected.push(all_ids[*index as usize]);
+    for &index in requested {
+        selected.push(profile.output_id(index).ok_or_else(|| {
+            TransportError::new(
+                "invalid_probability_input",
+                "output_ids contains an ID outside the native profile outputs",
+            )
+        })?);
     }
     Ok(selected)
-}
-
-fn map_builder_error(error: ProfileError) -> TransportError {
-    if matches!(error, ProfileError::AllocationFailed { .. }) {
-        TransportError::new(
-            "resource_limit_exceeded",
-            "native profile output ID reconstruction allocation failed",
-        )
-    } else {
-        internal_profile_error()
-    }
-}
-
-fn internal_profile_error() -> TransportError {
-    TransportError::new(
-        "probability_execution_error",
-        "native profile output ID reconstruction violated a validated definition",
-    )
 }
 
 fn profile_probability_error(error: ProbabilityError) -> Response {
@@ -712,8 +631,10 @@ fn profile_probability_error(error: ProbabilityError) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use fourfaam_dice_engine::fdn::parse;
     use fourfaam_dice_engine::fdn::profile::{InputType, ProfileBuilder, PureOperation, ValueRef};
+    use fourfaam_dice_engine::fdn::{
+        ExpressionBuilder, ExpressionLimits, PoolFaces, format_canonical, parse,
+    };
     use serde_json::{Value, json};
 
     use crate::{BUFFER_CAPACITY, Buffers, Response};
@@ -792,6 +713,94 @@ mod tests {
         ] {
             assert!(usage[key].as_str().is_some());
         }
+    }
+
+    #[test]
+    fn output_id_lookup_accepts_first_and_last_but_rejects_bad_and_huge_ids() {
+        let mut builder = ProfileBuilder::new("transport.tests", "output-boundaries", 1).unwrap();
+        let first_sample = builder
+            .add_sample("first_sample", parse("1d[11]").unwrap())
+            .unwrap();
+        let last_sample = builder
+            .add_sample("last_sample", parse("1d[22]").unwrap())
+            .unwrap();
+        let first = builder
+            .add_derived(
+                "first",
+                PureOperation::Index {
+                    values: ValueRef::SampleList(first_sample),
+                    index: 0,
+                },
+            )
+            .unwrap();
+        let last = builder
+            .add_derived(
+                "last",
+                PureOperation::Index {
+                    values: ValueRef::SampleList(last_sample),
+                    index: 0,
+                },
+            )
+            .unwrap();
+        builder
+            .add_output("first", ValueRef::Derived(first))
+            .unwrap();
+        builder.add_output("last", ValueRef::Derived(last)).unwrap();
+        let profile = serde_json::to_string(&builder.build().unwrap()).unwrap();
+
+        for (id, value) in [(0, "11"), (1, "22")] {
+            let output = response(&request(&profile, json!([]), json!([id])));
+            assert_eq!(output["ok"], true, "{output}");
+            assert_eq!(
+                output["result"]["rows"],
+                json!([{
+                    "outcome": [{"integer": value}],
+                    "mass": {"numerator": "1", "denominator": "1"}
+                }])
+            );
+        }
+        for id in [2, u32::MAX] {
+            let output = response(&request(&profile, json!([]), json!([id])));
+            assert_eq!(output["error"]["code"], "invalid_probability_input");
+        }
+    }
+
+    #[test]
+    fn existing_native_ast_samples_are_not_formatted_and_reparsed() {
+        let mut expression_builder = ExpressionBuilder::with_limits(ExpressionLimits::unlimited());
+        let root = expression_builder
+            .pool(1, PoolFaces::Custom(vec![7; 2_100]), Vec::new())
+            .unwrap();
+        let expression = expression_builder.build(root).unwrap();
+        let canonical = format_canonical(&expression).unwrap();
+        assert!(canonical.len() > 4_096);
+        assert!(parse(&canonical).is_err());
+
+        let mut builder = ProfileBuilder::new("transport.tests", "native-ast", 1).unwrap();
+        let sample = builder.add_sample("native_faces", expression).unwrap();
+        let value = builder
+            .add_derived(
+                "value",
+                PureOperation::Index {
+                    values: ValueRef::SampleList(sample),
+                    index: 0,
+                },
+            )
+            .unwrap();
+        builder
+            .add_output("value", ValueRef::Derived(value))
+            .unwrap();
+        let profile = serde_json::to_string(&builder.build().unwrap()).unwrap();
+        assert!(profile.len() <= 32 * 1024);
+        let output = response(&request(&profile, json!([]), json!([0])));
+        assert_eq!(output["ok"], true, "{output}");
+        assert_eq!(
+            output["result"]["rows"],
+            json!([{
+                "outcome": [{"integer": "7"}],
+                "mass": {"numerator": "1", "denominator": "1"}
+            }])
+        );
     }
 
     #[test]
@@ -1043,8 +1052,20 @@ mod tests {
             .unwrap();
         let large_profile = serde_json::to_string(&builder.build().unwrap()).unwrap();
         let request = request(&large_profile, json!([]), json!([0]));
-        let raw_response = crate::execute_json(&request);
-        assert!(serde_json::to_vec(&raw_response).unwrap().len() > BUFFER_CAPACITY);
+        let full_response = crate::execute_json(&request);
+        assert!(
+            matches!(&full_response, Response::FiniteProfileProbabilitySuccess(_)),
+            "full response was not a successful PMF: {:?}",
+            serde_json::to_value(&full_response).unwrap()
+        );
+        let full_bytes = serde_json::to_vec(&full_response).unwrap();
+        assert!(full_bytes.len() > BUFFER_CAPACITY);
+        let full_output: Value = serde_json::from_slice(&full_bytes).unwrap();
+        assert_eq!(full_output["ok"], true);
+        assert_eq!(
+            full_output["result"]["rows"].as_array().unwrap().len(),
+            1_023
+        );
 
         let mut buffers = Buffers::new();
         buffers.input[..request.len()].copy_from_slice(&request);
@@ -1053,9 +1074,5 @@ mod tests {
         assert_eq!(output["ok"], false);
         assert_eq!(output["error"]["code"], "resource_limit_exceeded");
         assert!(output.get("result").is_none());
-        assert!(!matches!(
-            raw_response,
-            Response::FiniteProfileProbabilitySuccess(_)
-        ));
     }
 }
