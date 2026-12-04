@@ -694,6 +694,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P10-D worker `3c8e0f8e-2a02-46b` saved `a547990`, integrated as `ad25585` (only `.github/workflows/release-validation.yml`). Coordinator validated YAML with PyYAML BaseLoader, dispatch-only/contents-read, 12 defined native matrix jobs, eight Bash blocks via `bash -n`, and locally ran three sampling and two RNG feature-preset golden test invocations locked/offline (`/tmp/fourfaam-p10d.5ehAfg`). Independent reviewer `95f935ef-9c6f-4ae` pending. Defined jobs are not platform test results and were not remotely executed; no CI, audit, or publication claim.
 
+- P10-D closed at `ad25585`: independent reviewer `95f935ef-9c6f-4ae` found no actionable defects, parsed YAML and all eight Bash blocks, independently passed local Linux x64 equivalent feature/golden commands, 433-byte legacy smoke, release WASM, actual Node smoke and 15-case Node/Firefox/native parity. The local runtime was Node 26.13.0 / Firefox 160.0.1, not the workflow's pinned Node 22.14.0; no remote action or other platform was run. P10 checkpoint formatting, workspace tests (507), strict Clippy, diff and unchanged production/lock/spec integrity passed at `fd2da8a` (`/tmp/fourfaam-p10-checkpoint.9Nikc0`). Continue core archive README and third-party notice inclusion; final attribution and legal/release gates remain open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
