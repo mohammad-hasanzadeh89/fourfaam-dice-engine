@@ -663,6 +663,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H6B `5b508670-433a-4e6` saved `afedaec`, integrated as `2f877a9`; exactly three new parity files. Coordinator release fixture/build, both Node syntax checks, actual Node v26.13.0 and headless Firefox 160.0.1, legacy Node smoke and diff check passed (`/tmp/fourfaam-p09-h6b.g8ZJwp`). All 15 native cases matched, usage validated separately; `resource_limit_exceeded` oversized-response, same-instance exact recovery and legacy `[3,2,2,5]` matched. Manifest SHA-256 `691fd0f9f1832e52a2d5c5c5432bf5e6848cf65b6a0031dbbeec07dbf718d4c6`; WASM `d5b4894f7c1ae2f11bc36d68cc4fb3f0b53de5c62cf6afe9ff2af4c2f31467be`; report `f48b0aed06611bc279e155bdf796f6a15127cafe6a9eec2f4e667db3db488b8b`. Independent review `20923250-3828-4d9` pending. H7A continuation `f5a74d7c-c276-42a` hit zero-turn `UND_ERR_CONNECT_TIMEOUT`, no saved branch; transport retry `44f8f6f7-ef36-409` on `2f877a9`.
 
+- P09-H7A build continuation `44f8f6f7-ef36-409` saved `2dce833`, integrated as `623e537` (only assertion operand type). Coordinator release benchmark, strict example Clippy, fmt and diff checks passed (`/tmp/fourfaam-p09-h7a.aUOqJf`). Actual successful bounded composition had two rows with masses `1/4,3/4`; ordered profile 1,024 rows; d2 mass `1/2^129`; TD14 expectations `54805/648`, `52085/648`; zero-entry cap rejected with limit 0, attempt 6. Independent review `a0e21913-1b41-4f0` at that candidate pending. Disjoint P09-H7B worker `8e29a5aa-31e6-479` at `0543590` is implementing standalone official Node/WASM timing.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
