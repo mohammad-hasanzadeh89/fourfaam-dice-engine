@@ -1,0 +1,25 @@
+{
+  "name": "fourfaam-dice-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private local validation package for the 4Faam Dice Engine WebAssembly API",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.mts",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "import": "./index.mjs"
+    },
+    "./wasm": "./fourfaam_dice_engine_wasm.wasm"
+  },
+  "files": [
+    "README.md",
+    "index.mjs",
+    "index.d.mts",
+    "fourfaam_dice_engine_wasm.wasm",
+    "LOCAL-CANDIDATE.txt",
+    "third-party-notices/"
+  ]
+}
