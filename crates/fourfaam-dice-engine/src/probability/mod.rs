@@ -439,7 +439,7 @@ impl<T: Ord> FinitePmf<T> {
         let mut aggregated: Vec<(T, ExactProbability)> = Vec::new();
         let mut output_mass_memory = 0_u64;
         let mut raw = raw.into_iter();
-        while let Some((outcome, mass)) = raw.next() {
+        for (outcome, mass) in raw.by_ref() {
             tracker.checkpoint()?;
             let mass_memory = rational_storage_estimate(mass.numer().bits(), mass.denom().bits())?;
             raw_mass_memory = raw_mass_memory.checked_sub(mass_memory).ok_or(

@@ -316,11 +316,13 @@ fn builder_live_memory_tracks_zero_duplicate_and_growing_distinct_rows() {
         ]
     );
     let peak = pmf.usage().peak_estimated_memory_bytes;
-    assert!(build(ProbabilityLimits {
-        max_estimated_memory_bytes: Some(peak),
-        ..ProbabilityLimits::unlimited()
-    })
-    .is_ok());
+    assert!(
+        build(ProbabilityLimits {
+            max_estimated_memory_bytes: Some(peak),
+            ..ProbabilityLimits::unlimited()
+        })
+        .is_ok()
+    );
     assert!(matches!(
         build(ProbabilityLimits {
             max_estimated_memory_bytes: Some(peak - 1),
