@@ -615,6 +615,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H4A closed at `cc984cb390d590ed6f72346ae547754d15b1bcc3` (D045). Independent final reviewer `4486d9f6-aed6-44d` verified isolated Luna Max and the exact candidate; no blockers. Workspace/wrapper 70/70 wrapper tests, fmt/diff, strict wrapper Clippy, and bare release target check passed. Confirmed checked ID lookup, opaque source-cap regression, full 1,024-row PMF before fixed buffer overflow, and docs/legacy behavior. Coordinator counts and checksum above. H4B follows using the settled typed statistics contract; Phase 9 remains open.
 
+- P09-H4B worker `bdce686e-84d1-43a` dispatched with pinned OpenAI Luna Max, detached at `a8b1cc8d47f4287aa53887dd3367291cbbae345f`. Scope: typed 4Faam6 probability Rust ABI via canonical native adapter, strict configuration/tables and H1 limits, exact joint/marginals/expectations/error contract. No JS/TS or runtime tests assigned in this slice. First dispatch hit zero-turn `UND_ERR_CONNECT_TIMEOUT` with no output or implementation; transport retry, not a repair.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
