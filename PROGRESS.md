@@ -507,6 +507,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F0 isolated reviewer `1866ba65-eca1-49a` at `a9038b7` ran existing reference/profile suites (7 and 11 passed) and found no material conflict. Existing local `Work` is reset per tuple and misses parent budget, exposes usage only on success, and charges some eager work after execution; probability and preflight/evaluation vector storage are not composed. A 999-element `UniqueFrequency` can be within a per-evaluation cap but exceed the probability default by orders of magnitude over 1,296 repeated histories. Split F1 internal metering/alloc contract from F2 fixed-pool ordered scalar projection/general PMF and F3 standard stats/mappings. F2 must preflight exact Cartesian cardinality, preserve physical slot duplicates, use one reusable profile preflight, and keep memory-accounted one-pass failure mass; never classify limits/cancellation/static errors as roll mass. F3 verifies actual production against the frozen independent joint and mapping fixtures.
 
+- P09-F1 implementation worker `2efe840c-b293-4cb` dispatched from `0b1346a` in a verified separate detached worktree, pinned OpenAI Luna Max. Scope: private canonical profile preflight/evaluation instrumentation, fail-before-work, capacity and lifetime accounting without public/runtime changes. F2 enumeration and F3 mappings not dispatched pending the verified private interface.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
