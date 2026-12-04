@@ -625,6 +625,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5A reviewer `397b1963-490a-4e9` hit `UND_ERR_CONNECT_TIMEOUT` mid-run with no verdict; independent isolated Luna Max retry `4d64bda0-9030-443` detached at `9f19768`, source-identical to `ca651f9`. H5C profile/statistics JS contract recorded ahead of sequential implementation; no additional claims or acceptance while H5A review is outstanding.
 
+- P09-H5A review retry `4d64bda0-9030-443` also ended mid-run with `UND_ERR_CONNECT_TIMEOUT`, no verdict. Condensed independent review `81b2994e-c50c-405` dispatched at `2d99134` (same executable source; detached Luna Max verified). These transport failures are not implementation repair attempts.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
