@@ -237,6 +237,28 @@ function assertDefaultTd14(result) {
   fraction(result.expected_direct_percentage, 'TD14 expected_direct_percentage', { nonnegative: false });
   fraction(result.expected_saving_throw_percentage, 'TD14 expected_saving_throw_percentage', { nonnegative: false });
 
+  // Baseline tier counts are independently fixed by the core exhaustive-reference test.
+  const baselineTierCounts = [63n, 181n, 172n, 163n, 218n, 218n, 218n, 63n];
+  const baselineRollCount = 1_296n;
+  result.initial.forEach((mass, index) => {
+    assertFractionEquals(mass, baselineTierCounts[index], baselineRollCount, `TD14 initial-tier count ${index}`);
+  });
+  result.final.forEach((mass, index) => {
+    assertFractionEquals(mass, baselineTierCounts[index], baselineRollCount, `TD14 final-tier count ${index}`);
+  });
+  assertFractionEquals(
+    result.expected_direct_percentage,
+    54_805n,
+    648n,
+    'TD14 expected direct percentage',
+  );
+  assertFractionEquals(
+    result.expected_saving_throw_percentage,
+    52_085n,
+    648n,
+    'TD14 expected saving-throw percentage',
+  );
+
   const jointTotal = result.joint.flat();
   assertFractionSumEquals(jointTotal, 1n, 1n, 'TD14 successful joint mass');
   assertFractionEquals(result.failure_mass, 0n, 1n, 'TD14 failure mass');
