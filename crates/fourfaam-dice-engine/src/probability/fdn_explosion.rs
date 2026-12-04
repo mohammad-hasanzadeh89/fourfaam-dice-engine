@@ -13,7 +13,7 @@ use crate::exact::ExactRational;
 use crate::fdn::{Condition, DicePool, FaceBound, NodeId, PoolFaces, PoolModifier};
 
 use super::budget::{bigint_payload_estimate, vector_storage_estimate};
-use super::fdn_reroll::{add_bigints, multiply_bigints, weighted_support_memory};
+use super::fdn_reroll::{add_bigints, multiply_bigints};
 use super::fdn_reroll_ordered::integer_power;
 use super::memory::{MemoryOwner, MemorySlot};
 use super::{
@@ -370,7 +370,6 @@ pub(super) fn analyze_pool(
             description: "bounded FDN explosion memory owner did not reconcile at handoff",
         });
     }
-    drop(owner);
     integer_pool_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
 }
 
@@ -1137,6 +1136,106 @@ mod tests {
             &mut owner,
             &mut tracker,
         )
+    }
+
+    fn initial_support() -> WeightedFaces {
+        let weight = BigInt::from(1_u8) << 100_usize;
+        vec![(1, weight.clone()), (2, weight)]
+    }
+
+    fn initial_product_at_limit(max_memory: u64) -> Result<Vec<OrderedState>, ProbabilityError> {
+        let mut tracker = ProbabilityTracker::new(
+            ProbabilityLimits {
+                max_estimated_memory_bytes: Some(max_memory),
+                ..ProbabilityLimits::default()
+            },
+            ProbabilityControl::new(),
+        )?;
+        let mut owner = MemoryOwner::new();
+        owner.replace(MemorySlot::External, RAW_MEMORY, &mut tracker)?;
+        let support = initial_support();
+        let support_rows = vector_storage_estimate::<(i128, BigInt)>(support.capacity())?;
+        let support_payload = support.iter().try_fold(0_u64, |total, (_, weight)| {
+            total
+                .checked_add(bigint_payload_estimate(weight.bits())?)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating initial-product test support",
+                })
+        })?;
+        owner.replace(MemorySlot::InitialFaceRows, support_rows, &mut tracker)?;
+        owner.replace(
+            MemorySlot::InitialFacePayload,
+            support_payload,
+            &mut tracker,
+        )?;
+        initial_product(&support, 1, &mut owner, &mut tracker)
+    }
+
+    fn initial_product_threshold() -> u64 {
+        let support = initial_support();
+        let mut initial_rows = Vec::<OrderedState>::new();
+        initial_rows.try_reserve_exact(4).unwrap();
+        let mut candidate_rows = Vec::<OrderedState>::new();
+        candidate_rows.try_reserve_exact(4).unwrap();
+        let mut candidate_values = Vec::<i128>::new();
+        candidate_values.try_reserve_exact(1).unwrap();
+
+        let support_rows = vector_storage_estimate::<(i128, BigInt)>(support.capacity()).unwrap();
+        let support_payload = support
+            .iter()
+            .map(|(_, weight)| bigint_payload_estimate(weight.bits()).unwrap())
+            .sum::<u64>();
+        let initial_frontier_rows =
+            vector_storage_estimate::<OrderedState>(initial_rows.capacity()).unwrap();
+        let seed_weight = bigint_payload_estimate(1).unwrap();
+        let next_frontier_rows =
+            vector_storage_estimate::<OrderedState>(candidate_rows.capacity()).unwrap();
+        let one_history_values =
+            vector_storage_estimate::<i128>(candidate_values.capacity()).unwrap();
+        let retained_first_weight = bigint_payload_estimate(101).unwrap();
+        let second_multiply_scratch = bigint_payload_estimate(102).unwrap() * 3;
+
+        [
+            RAW_MEMORY,
+            support_rows,
+            support_payload,
+            initial_frontier_rows,
+            seed_weight,
+            next_frontier_rows,
+            one_history_values,
+            retained_first_weight,
+            one_history_values,
+            second_multiply_scratch,
+        ]
+        .into_iter()
+        .sum()
+    }
+
+    #[test]
+    fn initial_product_candidates_and_weight_scratch_are_live_at_exact_cap() {
+        let threshold = initial_product_threshold();
+        let below = threshold.checked_sub(1).unwrap();
+        match initial_product_at_limit(below) {
+            Err(ProbabilityError::BudgetExceeded {
+                resource: ProbabilityResource::EstimatedMemoryBytes,
+                limit,
+                attempted,
+            }) if limit == below && attempted == threshold => {}
+            Ok(states) => panic!(
+                "expected initial-product memory cap {below} to reject at {threshold}, but accepted {} states",
+                states.len()
+            ),
+            Err(error) => panic!(
+                "expected initial-product cap {below} to reject at {threshold}, got {error:?}"
+            ),
+        }
+
+        let candidates = initial_product_at_limit(threshold).unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].values, vec![1]);
+        assert_eq!(candidates[1].values, vec![2]);
+        assert_eq!(candidates[0].weight, BigInt::from(1_u8) << 100_usize);
+        assert_eq!(candidates[1].weight, BigInt::from(1_u8) << 100_usize);
     }
 
     #[test]

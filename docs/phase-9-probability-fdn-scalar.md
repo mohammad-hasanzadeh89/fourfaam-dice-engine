@@ -434,17 +434,43 @@ allocations, while the ordered paths retain value sequences, exact weights,
 candidate states, and per-stage scratch. Bounded explosion also retains the raw
 and pre-bounded face supports while expanding roots and chains. These ordered
 paths can use much more memory and work when many ordered sequences remain
-distinct. The memory limit is an engine estimate, **not** a hard process
-or allocator cap: it cannot account for allocator metadata/over-allocation or
-all internal allocations in `num-bigint` / `num-rational`; caller-owned
-expression and face data are not engine-owned working buffers. BigInt internals
-do not provide the engine a fallible reserve interface. Engine-owned vectors use
-fallible reservations, but preflight cannot promise recovery from every host
-allocator failure. The reported `peak_estimated_memory_bytes` is therefore not
-RSS and does not imply a process-wide memory bound. For FDN node accounting, the
-PMF builder's retained estimate (actual row-vector capacity plus rational
-payload estimates) is cached in each private node slot. Live retained storage
-is updated incrementally in constant time rather than rescanning all node slots
+distinct.
+
+Bounded explosion uses a scoped, fixed-slot memory owner. Its named components
+cover external retained inputs, raw and pre-bounded face supports, current and
+next ordered frontiers, producer captures/rows, and the shared PMF builder's
+failure mass, raw rows/payloads, aggregates, scratch, and returned PMF. An
+update to one component is checked against the sum of its live siblings; it
+does not reset the other components' charges. Additional allocations are
+preflighted against that composed total. Vector growth reserves with the old
+and requested capacities simultaneously included, then reconciles the
+reported capacity. Consumed buffers/payloads are released or transferred only
+at their ownership handoff. The score producer and PMF builder share this
+owner, so replacing a denominator/capture at a longer history length remains
+composed with raw PMF vector capacity and already-retained raw mass payloads.
+Errors and cooperative cancellation return no partial PMF; operation-local
+owner values then leave scope while the tracker's historical peak remains
+monotonic.
+
+The BigInt multiplication helper's three-times upper-result payload allowance
+is inclusive: it covers a suitably bounded returned result plus conservative
+operation scratch during that multiplication. The returned BigInt is not then
+charged as a second temporary on top of that same allowance. After the helper
+returns, the result is transitioned into its persistent owner component, while
+other live rows/frontiers remain accounted. This is an engine estimate of the
+helper's working set, not instrumentation of `num-bigint`'s allocator.
+
+The memory limit is an engine estimate, **not** a hard process or allocator
+cap: it cannot account for allocator metadata/over-allocation or all internal
+allocations in `num-bigint` / `num-rational`; caller-owned expression and face
+data are not engine-owned working buffers. BigInt internals do not provide the
+engine a fallible reserve interface. Engine-owned vectors use fallible
+reservations, but preflight cannot promise recovery from every host allocator
+failure. The reported `peak_estimated_memory_bytes` is therefore not RSS and
+does not imply a process-wide memory bound. For FDN node accounting, the PMF
+builder's retained estimate (actual row-vector capacity plus rational payload
+estimates) is cached in each private node slot. Live retained storage is
+updated incrementally in constant time rather than rescanning all node slots
 and PMF rows after every node. Consumed child storage remains charged while
 composition runs; pool conversion also charges the temporary integer-support
 PMF alongside its scalar result. The requested node-slot vector capacity is
