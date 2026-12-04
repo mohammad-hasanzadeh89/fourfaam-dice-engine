@@ -1,6 +1,6 @@
 # Phase 10 — Release validation and packaging
 
-Status: open after Phase 9 acceptance at `a3e0cfb2e2e59e1883d4c18845b32b4af0c48ca3` (verified candidate `34c49cd`).
+Status: **open; paused at external release gates** after locally verified P10-A–E. Phase 9 was accepted at `a3e0cfb2e2e59e1883d4c18845b32b4af0c48ca3` (verified candidate `34c49cd`). Resume with owner-supplied attribution/year, selected npm identity, and authorized access or verifiable evidence for the remaining platform/CI and automated license audit gates. See `PROGRESS.md` for exact local evidence and limitations.
 
 Source: technical spec v3 §§12–14, 18.
 
