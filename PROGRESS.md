@@ -571,6 +571,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H1 worker `5c6070c1-3246-474` dispatched from `886078a`, pinned OpenAI Luna Max, confirmed separate detached checkout. Scope: strict versioned standard-dice probability ABI foundation, tighter work limits, exact bounded response writer and legacy ABI compatibility. No official JS/TS or runtime/benchmark gate yet.
 
+- P09-H1 draft `8e59b6e` → `08e7c76` (`5c6070c1-3246-474`, verified isolated Luna Max), four authorized paths, no lock/core change. Coordinator locked/offline workspace 469 and wrapper 36 tests, strict workspace Clippy/wrapper Rustdoc, fmt/diff/protected and release bare WASM build passed (`/tmp/fourfaam-p09-h1.iNYeJB`; draft WASM SHA-256 `dfbb695b98866d2528ff6e834a99388f856b20028e210d82e341a24d028b82a8`, compile only). Independent `9aab0fba-6495-4f6` verified nine focused host tests and reproduced `limits:[]` accepted and `["0"]` used as positional cap via derived struct decode. Targeted repair 1 `d609bcc0-54e6-479` dispatched from exact draft in separate detached worktree for strict object shape without weakening original-byte validation; H1 remains open, dependent capabilities not started.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
