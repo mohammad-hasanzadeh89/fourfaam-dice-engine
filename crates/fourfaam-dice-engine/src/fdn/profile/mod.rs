@@ -14,6 +14,7 @@
 //! unique-frequency detection is bounded quadratic work and can return a work
 //! limit error. Evaluation uses an explicit stack and does not recurse.
 
+pub(crate) mod analysis_meter;
 mod definition;
 mod error;
 mod pure;
@@ -35,6 +36,15 @@ pub use definition::{
 pub use error::{ProfileError, ProfileSamplingError, SampleBindingProblem};
 pub use pure::{ProfileEvaluation, ProfileValue};
 pub use sampling::{ProfileSampled, sample};
+
+pub(crate) fn preflight_with_meter<'p, 'a>(
+    profile: &'p Profile,
+    inputs: &'a [InputValue<'a>],
+    limits: PreflightLimits,
+    meter: &mut dyn analysis_meter::ProfileAnalysisMeter,
+) -> Result<ProfilePreflight<'p, 'a>, analysis_meter::ProfileAnalysisError> {
+    validation::preflight_with_meter(profile, inputs, limits, meter)
+}
 #[cfg(feature = "serde")]
 pub use serde_definition::{MAX_SERDE_PROFILE_UNITS, PROFILE_IR_VERSION};
 #[cfg(feature = "serde")]

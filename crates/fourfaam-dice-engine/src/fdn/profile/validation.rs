@@ -5,6 +5,9 @@ use super::definition::{
     Profile, ProfileLimits, ProfilePreflight, PureOperation, SampleDeclaration, ValueRef,
     ValueType,
 };
+use super::analysis_meter::{
+    ProfileAnalysisError, ProfileAnalysisMeter, ProfileAnalysisWorkKind,
+};
 use super::error::ProfileError;
 
 /// Infer one operation's result type and validate every referenced input is
@@ -268,11 +271,31 @@ pub(crate) fn preflight<'p, 'a>(
     inputs: &'a [InputValue<'a>],
     limits: PreflightLimits,
 ) -> Result<ProfilePreflight<'p, 'a>, ProfileError> {
+    preflight_inner(profile, inputs, limits, None)
+        .map_err(ProfileAnalysisError::into_profile_error)
+}
+
+pub(crate) fn preflight_with_meter<'p, 'a>(
+    profile: &'p Profile,
+    inputs: &'a [InputValue<'a>],
+    limits: PreflightLimits,
+    meter: &mut dyn ProfileAnalysisMeter,
+) -> Result<ProfilePreflight<'p, 'a>, ProfileAnalysisError> {
+    preflight_inner(profile, inputs, limits, Some(meter))
+}
+
+fn preflight_inner<'p, 'a>(
+    profile: &'p Profile,
+    inputs: &'a [InputValue<'a>],
+    limits: PreflightLimits,
+    mut meter: Option<&mut dyn ProfileAnalysisMeter>,
+) -> Result<ProfilePreflight<'p, 'a>, ProfileAnalysisError> {
     if inputs.len() != profile.inputs().len() {
         return Err(ProfileError::InputCount {
             expected: profile.inputs().len(),
             actual: inputs.len(),
-        });
+        }
+        .into());
     }
     let work_limit = profile
         .limits()
@@ -287,11 +310,17 @@ pub(crate) fn preflight<'p, 'a>(
             resource: "per-call sample values",
             limit: sample_limit,
             attempted: profile.sample_value_count(),
-        });
+        }
+        .into());
     }
 
     let mut input_list_values = 0_u64;
     for (index, (definition, value)) in profile.inputs().iter().zip(inputs).enumerate() {
+        if let Some(meter) = meter.as_deref_mut()
+            && !meter.charge_work(ProfileAnalysisWorkKind::PreflightStructure, 1)
+        {
+            return Err(ProfileAnalysisError::MeterInterrupted);
+        }
         let expected = definition.input_type().value_type();
         let actual = value.value_type();
         if actual != expected {
@@ -299,7 +328,8 @@ pub(crate) fn preflight<'p, 'a>(
                 input: index as u32,
                 expected,
                 actual,
-            });
+            }
+            .into());
         }
         match (definition.input_type(), *value) {
             (InputType::IntegerList { max_len }, InputValue::IntegerList(values)) => {
@@ -309,7 +339,8 @@ pub(crate) fn preflight<'p, 'a>(
                         input: index as u32,
                         limit: max_len,
                         attempted: length,
-                    });
+                    }
+                    .into());
                 }
                 input_list_values =
                     input_list_values
@@ -328,7 +359,8 @@ pub(crate) fn preflight<'p, 'a>(
                         input: u32::MAX,
                         limit: aggregate_limit,
                         attempted: input_list_values,
-                    });
+                    }
+                    .into());
                 }
             }
             (
@@ -342,7 +374,12 @@ pub(crate) fn preflight<'p, 'a>(
     // Charge the unavoidable sample-membership checks and use the same bounded
     // pure-operation semantics as evaluation to prove input-only failures and
     // the minimum work required by every necessarily demanded output.
-    let minimum_work = super::pure::preflight_work(profile, inputs, work_limit)?;
+    let minimum_work = super::pure::preflight_work_metered(
+        profile,
+        inputs,
+        work_limit,
+        meter,
+    )?;
     Ok(ProfilePreflight {
         profile,
         inputs,

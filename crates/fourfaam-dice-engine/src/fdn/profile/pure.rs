@@ -2,6 +2,10 @@
 
 use alloc::vec::Vec;
 
+use super::analysis_meter::{
+    ProfileAllocationAcquired, ProfileAllocationPlan, ProfileAllocationRelease,
+    ProfileAnalysisBuffer, ProfileAnalysisError, ProfileAnalysisMeter, ProfileAnalysisWorkKind,
+};
 use super::definition::{
     DerivedId, InputValue, IntegerRange, OutputId, PreflightLimits, Profile, ProfilePreflight,
     PureOperation, SampleBinding, ValueRef, ValueType,
@@ -130,6 +134,48 @@ impl<'p, 'a> ProfilePreflight<'p, 'a> {
     ) -> Result<ProfileEvaluation<'p, 'a>, ProfileError> {
         evaluate_preflight(self, bindings)
     }
+
+    /// Internal probability-facing path over the same reusable preflight plan
+    /// and canonical evaluator. The returned owner releases retained capacity
+    /// only after its evaluation is dropped through `with_evaluation`.
+    pub(crate) fn evaluate_with_meter(
+        self,
+        bindings: &'a [SampleBinding<'a>],
+        meter: &mut dyn ProfileAnalysisMeter,
+    ) -> Result<ProfileMeteredEvaluation<'p, 'a>, ProfileAnalysisError> {
+        let (evaluation, retained) = evaluate_preflight_inner(self, bindings, Some(meter))?;
+        Ok(ProfileMeteredEvaluation {
+            evaluation,
+            retained,
+        })
+    }
+}
+
+/// Private ownership handoff for the allocations retained by a successful
+/// metered evaluation. Call `with_evaluation` to copy any fixed projection,
+/// drop the evaluator-owned vectors, and then issue exact release events.
+pub(crate) struct ProfileMeteredEvaluation<'p, 'a> {
+    evaluation: ProfileEvaluation<'p, 'a>,
+    retained: [Option<ProfileAllocationRelease>; 2],
+}
+
+impl ProfileMeteredEvaluation<'_, '_> {
+    pub(crate) fn with_evaluation<T>(
+        self,
+        meter: &mut dyn ProfileAnalysisMeter,
+        project: impl FnOnce(&ProfileEvaluation<'_, '_>) -> T,
+    ) -> T {
+        let Self {
+            evaluation,
+            retained,
+        } = self;
+        let result = project(&evaluation);
+        drop(evaluation);
+        for allocation in retained.into_iter().flatten() {
+            meter.allocation_released(allocation);
+        }
+        result
+    }
 }
 
 impl Profile {
@@ -149,72 +195,141 @@ fn evaluate_preflight<'p, 'a>(
     preflight: ProfilePreflight<'p, 'a>,
     bindings: &'a [SampleBinding<'a>],
 ) -> Result<ProfileEvaluation<'p, 'a>, ProfileError> {
+    evaluate_preflight_inner(preflight, bindings, None)
+        .map(|(evaluation, _)| evaluation)
+        .map_err(ProfileAnalysisError::into_profile_error)
+}
+
+fn evaluate_preflight_inner<'p, 'a>(
+    preflight: ProfilePreflight<'p, 'a>,
+    bindings: &'a [SampleBinding<'a>],
+    meter: Option<&mut dyn ProfileAnalysisMeter>,
+) -> Result<
+    (
+        ProfileEvaluation<'p, 'a>,
+        [Option<ProfileAllocationRelease>; 2],
+    ),
+    ProfileAnalysisError,
+> {
     let profile = preflight.profile;
     if bindings.len() != profile.samples().len() {
         return Err(ProfileError::SampleBindingCount {
             expected: profile.samples().len(),
             actual: bindings.len(),
-        });
+        }
+        .into());
     }
-    let mut work = Work::new(preflight.work_limit);
+    let mut work = Work::new(
+        preflight.work_limit,
+        meter,
+        ProfileAnalysisWorkKind::EvaluationProfileUnits,
+    );
     validate_sample_bindings(profile, bindings, &mut work)?;
 
     let mut derived = Vec::new();
-    derived
-        .try_reserve_exact(profile.derived().len())
-        .map_err(|_| ProfileError::AllocationFailed {
-            collection: "derived evaluation cache",
-        })?;
-    derived.resize(profile.derived().len(), None);
-
     let mut stack = Vec::new();
-    stack
-        .try_reserve_exact(profile.derived().len())
-        .map_err(|_| ProfileError::AllocationFailed {
-            collection: "iterative evaluation stack",
-        })?;
-
     let mut outputs = Vec::new();
-    outputs
-        .try_reserve_exact(profile.outputs().len())
-        .map_err(|_| ProfileError::AllocationFailed {
-            collection: "profile outputs",
-        })?;
-
-    for output in profile.outputs() {
-        let value = evaluate_reference(
-            output.source(),
-            profile,
-            preflight.inputs,
-            bindings,
+    let result = (|| {
+        work.reserve_vec(
             &mut derived,
-            &mut stack,
-            &mut work,
+            profile.derived().len(),
+            true,
+            ProfileAnalysisBuffer::EvaluationDerived,
+            "derived evaluation cache",
         )?;
-        outputs.push(value);
+        work.charge_structure(usize_as_u64(profile.derived().len()))?;
+        derived.resize(profile.derived().len(), None);
+
+        work.reserve_vec(
+            &mut stack,
+            profile.derived().len(),
+            true,
+            ProfileAnalysisBuffer::EvaluationStack,
+            "iterative evaluation stack",
+        )?;
+
+        work.reserve_vec(
+            &mut outputs,
+            profile.outputs().len(),
+            true,
+            ProfileAnalysisBuffer::EvaluationOutputs,
+            "profile outputs",
+        )?;
+
+        for output in profile.outputs() {
+            work.charge_structure(1)?;
+            let value = evaluate_reference(
+                output.source(),
+                profile,
+                preflight.inputs,
+                bindings,
+                &mut derived,
+                &mut stack,
+                &mut work,
+            )?;
+            work.reserve_vec(
+                &mut outputs,
+                1,
+                false,
+                ProfileAnalysisBuffer::EvaluationOutputs,
+                "profile outputs",
+            )?;
+            outputs.push(value);
+        }
+        Ok(())
+    })();
+
+    let stack_allocation = work.take_allocation(ProfileAnalysisBuffer::EvaluationStack);
+    drop(stack);
+    if let Some(allocation) = stack_allocation {
+        work.release(allocation);
     }
-    Ok(ProfileEvaluation {
-        profile,
-        derived,
-        outputs,
-        work_units: work.used,
-    })
+
+    if let Err(error) = result {
+        let derived_allocation = work.take_allocation(ProfileAnalysisBuffer::EvaluationDerived);
+        let outputs_allocation = work.take_allocation(ProfileAnalysisBuffer::EvaluationOutputs);
+        drop(outputs);
+        drop(derived);
+        if let Some(allocation) = outputs_allocation {
+            work.release(allocation);
+        }
+        if let Some(allocation) = derived_allocation {
+            work.release(allocation);
+        }
+        return Err(error);
+    }
+
+    let retained = [
+        work.take_allocation(ProfileAnalysisBuffer::EvaluationDerived),
+        work.take_allocation(ProfileAnalysisBuffer::EvaluationOutputs),
+    ];
+    Ok((
+        ProfileEvaluation {
+            profile,
+            derived,
+            outputs,
+            work_units: work.used,
+        },
+        retained,
+    ))
 }
 
 fn validate_sample_bindings(
     profile: &Profile,
     bindings: &[SampleBinding<'_>],
-    work: &mut Work,
-) -> Result<(), ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<(), ProfileAnalysisError> {
     for (sample_index, (declaration, binding)) in profile.samples().iter().zip(bindings).enumerate()
     {
+        work.charge_structure(1)?;
         let expected = declaration.expected_value_count();
         if u64::try_from(binding.values().len()).unwrap_or(u64::MAX) != expected {
             return Err(ProfileError::InvalidSampleBinding {
                 sample: sample_index as u32,
                 problem: SampleBindingProblem::Length,
                 value: None,
-            });
+            }
+            .into());
         }
         for &value in binding.values() {
             work.charge(1)?;
@@ -247,41 +362,180 @@ fn validate_sample_bindings(
                     sample: sample_index as u32,
                     problem,
                     value: Some(value),
-                });
+                }
+                .into());
             }
         }
     }
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-struct Work {
+struct Work<'m> {
     used: u64,
     limit: u64,
+    meter: Option<&'m mut dyn ProfileAnalysisMeter>,
+    kind: ProfileAnalysisWorkKind,
+    allocations: [Option<ProfileAllocationRelease>; 6],
 }
 
-impl Work {
-    const fn new(limit: u64) -> Self {
-        Self { used: 0, limit }
+impl<'m> Work<'m> {
+    fn new(
+        limit: u64,
+        meter: Option<&'m mut dyn ProfileAnalysisMeter>,
+        kind: ProfileAnalysisWorkKind,
+    ) -> Self {
+        Self {
+            used: 0,
+            limit,
+            meter,
+            kind,
+            allocations: [None; 6],
+        }
     }
 
-    fn charge(&mut self, amount: u64) -> Result<(), ProfileError> {
-        let attempted = self
-            .used
-            .checked_add(amount)
-            .ok_or(ProfileError::WorkLimit {
-                limit: self.limit,
-                attempted: u64::MAX,
-            })?;
+    fn charge(&mut self, amount: u64) -> Result<(), ProfileAnalysisError> {
+        self.charge_external(amount)?;
+        self.charge_local(amount)
+    }
+
+    fn charge_external(&mut self, amount: u64) -> Result<(), ProfileAnalysisError> {
+        if let Some(meter) = self.meter.as_deref_mut()
+            && !meter.charge_work(self.kind, amount)
+        {
+            return Err(ProfileAnalysisError::MeterInterrupted);
+        }
+        Ok(())
+    }
+
+    fn charge_structure(&mut self, amount: u64) -> Result<(), ProfileAnalysisError> {
+        let kind = if self.kind == ProfileAnalysisWorkKind::PreflightMinimumWork {
+            ProfileAnalysisWorkKind::PreflightStructure
+        } else {
+            ProfileAnalysisWorkKind::EvaluationStructure
+        };
+        if let Some(meter) = self.meter.as_deref_mut()
+            && !meter.charge_work(kind, amount)
+        {
+            return Err(ProfileAnalysisError::MeterInterrupted);
+        }
+        Ok(())
+    }
+
+    fn charge_local(&mut self, amount: u64) -> Result<(), ProfileAnalysisError> {
+        let attempted = self.used.checked_add(amount).ok_or(ProfileError::WorkLimit {
+            limit: self.limit,
+            attempted: u64::MAX,
+        })?;
         if attempted > self.limit {
             return Err(ProfileError::WorkLimit {
                 limit: self.limit,
                 attempted,
-            });
+            }
+            .into());
         }
         self.used = attempted;
         Ok(())
     }
+
+    fn reserve_vec<T>(
+        &mut self,
+        vector: &mut Vec<T>,
+        additional: usize,
+        exact: bool,
+        buffer: ProfileAnalysisBuffer,
+        collection: &'static str,
+    ) -> Result<(), ProfileAnalysisError> {
+        let required = vector
+            .len()
+            .checked_add(additional)
+            .ok_or(ProfileError::AllocationFailed { collection })?;
+        if required <= vector.capacity() {
+            return Ok(());
+        }
+        let previous_capacity_bytes = capacity_bytes::<T>(vector.capacity(), collection)?;
+        let planned_capacity_bytes = capacity_bytes::<T>(required, collection)?;
+        let plan = ProfileAllocationPlan {
+            buffer,
+            planned_capacity_bytes,
+            replacement_overlap_bytes: previous_capacity_bytes,
+        };
+        if let Some(meter) = self.meter.as_deref_mut()
+            && !meter.before_allocation(plan)
+        {
+            return Err(ProfileAnalysisError::MeterInterrupted);
+        }
+        let reserve_result = if exact {
+            vector.try_reserve_exact(additional)
+        } else {
+            vector.try_reserve(additional)
+        };
+        if reserve_result.is_err() {
+            if let Some(meter) = self.meter.as_deref_mut() {
+                meter.allocation_cancelled(plan);
+            }
+            return Err(ProfileError::AllocationFailed { collection }.into());
+        }
+        let actual_capacity_bytes = capacity_bytes::<T>(vector.capacity(), collection)?;
+        let acquired = ProfileAllocationAcquired {
+            buffer,
+            planned_capacity_bytes,
+            replaced_capacity_bytes: previous_capacity_bytes,
+            actual_capacity_bytes,
+        };
+        self.record_allocation(ProfileAllocationRelease {
+            buffer,
+            actual_capacity_bytes,
+        });
+        if let Some(meter) = self.meter.as_deref_mut()
+            && !meter.allocation_acquired(acquired)
+        {
+            return Err(ProfileAnalysisError::MeterInterrupted);
+        }
+        Ok(())
+    }
+
+    fn record_allocation(&mut self, allocation: ProfileAllocationRelease) {
+        if let Some(slot) = self
+            .allocations
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|existing| existing.buffer == allocation.buffer))
+        {
+            *slot = Some(allocation);
+        } else if let Some(slot) = self.allocations.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(allocation);
+        } else {
+            unreachable!("profile has at most six metered buffers")
+        }
+    }
+
+    fn take_allocation(
+        &mut self,
+        buffer: ProfileAnalysisBuffer,
+    ) -> Option<ProfileAllocationRelease> {
+        let slot = self
+            .allocations
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|allocation| allocation.buffer == buffer))?;
+        slot.take()
+    }
+
+    fn release(&mut self, allocation: ProfileAllocationRelease) {
+        if let Some(meter) = self.meter.as_deref_mut() {
+            meter.allocation_released(allocation);
+        }
+    }
+}
+
+fn capacity_bytes<T>(capacity: usize, collection: &'static str) -> Result<u64, ProfileAnalysisError> {
+    let bytes = capacity
+        .checked_mul(core::mem::size_of::<T>())
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(ProfileError::AllocationFailed { collection })?;
+    Ok(bytes)
+}
+
+fn usize_as_u64(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
 }
 
 #[derive(Clone, Copy)]
@@ -322,49 +576,79 @@ enum PreflightState<'a> {
 /// while deferring branches whose conditions depend on sampled values.
 /// Known eager operations go through `apply_eager`, the evaluator's canonical
 /// operation implementation. Unknown values carry no fabricated sample data.
-pub(crate) fn preflight_work<'a>(
+pub(crate) fn preflight_work_metered<'a>(
     profile: &Profile,
     inputs: &[InputValue<'a>],
     work_limit: u64,
-) -> Result<u64, ProfileError> {
-    let mut work = Work::new(work_limit);
-    charge_repeated(&mut work, profile.sample_value_count())?;
-
+    meter: Option<&mut dyn ProfileAnalysisMeter>,
+) -> Result<u64, ProfileAnalysisError> {
+    let mut work = Work::new(
+        work_limit,
+        meter,
+        ProfileAnalysisWorkKind::PreflightMinimumWork,
+    );
     let mut states = Vec::new();
-    states
-        .try_reserve_exact(profile.derived().len())
-        .map_err(|_| ProfileError::AllocationFailed {
-            collection: "preflight abstract-value states",
-        })?;
-    states.resize(profile.derived().len(), PreflightState::Unvisited);
-
     let mut known_values = Vec::new();
-    known_values
-        .try_reserve_exact(profile.derived().len())
-        .map_err(|_| ProfileError::AllocationFailed {
-            collection: "preflight known-value cache",
-        })?;
-    known_values.resize(profile.derived().len(), None);
-
     let mut stack = Vec::new();
-    stack
-        .try_reserve_exact(profile.derived().len())
-        .map_err(|_| ProfileError::AllocationFailed {
-            collection: "preflight analysis stack",
-        })?;
+    let result: Result<(), ProfileAnalysisError> = (|| {
+        charge_repeated(&mut work, profile.sample_value_count())?;
 
-    for output in profile.outputs() {
-        let source = output.source();
-        push_preflight_dependency(source, &mut states, &mut stack)?;
-        preflight_stack(
-            profile,
-            inputs,
+        work.reserve_vec(
             &mut states,
-            &mut known_values,
-            &mut stack,
-            &mut work,
+            profile.derived().len(),
+            true,
+            ProfileAnalysisBuffer::PreflightStates,
+            "preflight abstract-value states",
         )?;
+        work.charge_structure(usize_as_u64(profile.derived().len()))?;
+        states.resize(profile.derived().len(), PreflightState::Unvisited);
+
+        work.reserve_vec(
+            &mut known_values,
+            profile.derived().len(),
+            true,
+            ProfileAnalysisBuffer::PreflightKnownValues,
+            "preflight known-value cache",
+        )?;
+        work.charge_structure(usize_as_u64(profile.derived().len()))?;
+        known_values.resize(profile.derived().len(), None);
+
+        work.reserve_vec(
+            &mut stack,
+            profile.derived().len(),
+            true,
+            ProfileAnalysisBuffer::PreflightStack,
+            "preflight analysis stack",
+        )?;
+
+        for output in profile.outputs() {
+            work.charge_structure(1)?;
+            let source = output.source();
+            push_preflight_dependency(source, &mut states, &mut stack, &mut work)?;
+            preflight_stack(
+                profile,
+                inputs,
+                &mut states,
+                &mut known_values,
+                &mut stack,
+                &mut work,
+            )?;
+        }
+        Ok(())
+    })();
+    let stack_allocation = work.take_allocation(ProfileAnalysisBuffer::PreflightStack);
+    let known_values_allocation = work.take_allocation(ProfileAnalysisBuffer::PreflightKnownValues);
+    let states_allocation = work.take_allocation(ProfileAnalysisBuffer::PreflightStates);
+    drop(stack);
+    drop(known_values);
+    drop(states);
+    for allocation in [stack_allocation, known_values_allocation, states_allocation]
+        .into_iter()
+        .flatten()
+    {
+        work.release(allocation);
     }
+    result?;
     Ok(work.used)
 }
 
@@ -374,9 +658,10 @@ fn preflight_stack<'a>(
     states: &mut [PreflightState<'a>],
     known_values: &mut [Option<ProfileValue<'a>>],
     stack: &mut Vec<EvalFrame>,
-    work: &mut Work,
-) -> Result<(), ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<(), ProfileAnalysisError> {
     while let Some(mut frame) = stack.last().copied() {
+        work.charge_structure(1)?;
         let operation = profile.derived()[frame.node].operation();
         match frame.phase {
             0 => {
@@ -391,7 +676,7 @@ fn preflight_stack<'a>(
                 if let Some(dependency) = eager_dependency(operation, frame.cursor) {
                     frame.cursor += 1;
                     *stack.last_mut().expect("preflight stack is nonempty") = frame;
-                    push_preflight_dependency(dependency, states, stack)?;
+                    push_preflight_dependency(dependency, states, stack, work)?;
                 } else {
                     let value = preflight_eager_value(
                         operation,
@@ -414,7 +699,8 @@ fn preflight_stack<'a>(
                     let PureOperation::Decision { cases, fallback } = operation else {
                         return Err(ProfileError::InvalidDefinition {
                             reason: "preflight decision changed operation kind",
-                        });
+                        }
+                        .into());
                     };
                     if frame.case_index >= cases.len() {
                         frame.selected = Some(*fallback);
@@ -424,7 +710,7 @@ fn preflight_stack<'a>(
                     let condition_ref = cases[frame.case_index].condition;
                     if !preflight_reference_ready(condition_ref, states)? {
                         *stack.last_mut().expect("preflight stack is nonempty") = frame;
-                        push_preflight_dependency(condition_ref, states, stack)?;
+                        push_preflight_dependency(condition_ref, states, stack, work)?;
                         continue;
                     }
                     work.charge(1)?;
@@ -448,7 +734,8 @@ fn preflight_stack<'a>(
                         Some(_) => {
                             return Err(ProfileError::InvalidDefinition {
                                 reason: "validated decision condition is not Boolean",
-                            });
+                            }
+                            .into());
                         }
                     }
                 } else {
@@ -461,7 +748,7 @@ fn preflight_stack<'a>(
                     reason: "preflight decision has no selected result",
                 })?;
                 if !preflight_reference_ready(selected, states)? {
-                    push_preflight_dependency(selected, states, stack)?;
+                    push_preflight_dependency(selected, states, stack, work)?;
                     continue;
                 }
                 let value = known_preflight_value(selected, inputs, states)?
@@ -478,11 +765,12 @@ fn preflight_stack<'a>(
                 let PureOperation::OptionalIntegerOr { value, fallback } = operation else {
                     return Err(ProfileError::InvalidDefinition {
                         reason: "preflight optional fallback changed operation kind",
-                    });
+                    }
+                    .into());
                 };
                 if !preflight_reference_ready(*value, states)? {
                     *stack.last_mut().expect("preflight stack is nonempty") = frame;
-                    push_preflight_dependency(*value, states, stack)?;
+                    push_preflight_dependency(*value, states, stack, work)?;
                     continue;
                 }
                 match known_preflight_value(*value, inputs, states)? {
@@ -508,7 +796,8 @@ fn preflight_stack<'a>(
                     Some(_) => {
                         return Err(ProfileError::InvalidDefinition {
                             reason: "validated optional fallback source is not optional",
-                        });
+                        }
+                        .into());
                     }
                 }
             }
@@ -517,7 +806,7 @@ fn preflight_stack<'a>(
                     reason: "preflight optional fallback reference is absent",
                 })?;
                 if !preflight_reference_ready(fallback, states)? {
-                    push_preflight_dependency(fallback, states, stack)?;
+                    push_preflight_dependency(fallback, states, stack, work)?;
                     continue;
                 }
                 let value = known_preflight_value(fallback, inputs, states)?
@@ -533,7 +822,8 @@ fn preflight_stack<'a>(
             _ => {
                 return Err(ProfileError::InvalidDefinition {
                     reason: "invalid preflight analysis frame state",
-                });
+                }
+                .into());
             }
         }
     }
@@ -546,18 +836,22 @@ fn preflight_eager_value<'a>(
     inputs: &[InputValue<'a>],
     states: &[PreflightState<'a>],
     known_values: &[Option<ProfileValue<'a>>],
-    work: &mut Work,
-) -> Result<PreflightValue<'a>, ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<PreflightValue<'a>, ProfileAnalysisError> {
     let mut cursor = 0;
     let mut all_known = true;
-    while let Some(dependency) = eager_dependency(operation, cursor) {
+    loop {
+        work.charge_structure(1)?;
+        let Some(dependency) = eager_dependency(operation, cursor) else {
+            break;
+        };
         cursor += 1;
         if known_preflight_value(dependency, inputs, states)?.is_none() {
             all_known = false;
         }
     }
     if !all_known {
-        let lower_bound = unknown_operation_work(operation, profile, inputs)?;
+        let lower_bound = unknown_operation_work(operation, profile, inputs, work)?;
         charge_repeated(work, lower_bound)?;
         work.charge(1)?;
         return Ok(PreflightValue::Unknown);
@@ -567,28 +861,38 @@ fn preflight_eager_value<'a>(
     // budget. The separate counter bounds analysis work and is never reported
     // as evaluation usage.
     let remaining = work.limit - work.used;
-    let mut operation_work = Work::new(remaining);
+    work.charge_external(1)?;
+    let operation_meter = work.meter.take();
+    let mut operation_work = Work::new(
+        remaining,
+        operation_meter,
+        ProfileAnalysisWorkKind::PreflightMinimumWork,
+    );
     let result = apply_eager(operation, inputs, &[], known_values, &mut operation_work);
-    work.charge(operation_work.used)?;
+    let operation_units = operation_work.used;
+    work.meter = operation_work.meter.take();
+    drop(operation_work);
+    work.charge_local(operation_units)?;
     match result {
         Ok(value) => {
-            work.charge(1)?;
+            work.charge_local(1)?;
             Ok(PreflightValue::Known(value))
         }
-        Err(ProfileError::WorkLimit { .. }) => {
+        Err(ProfileAnalysisError::Profile(ProfileError::WorkLimit { .. })) => {
             // Every eager evaluator charge is one unit. The local counter
             // consumed the remaining budget, so this maps to the global first
             // rejected unit without changing runtime usage accounting.
             Err(ProfileError::WorkLimit {
                 limit: work.limit,
                 attempted: work.used.saturating_add(1),
-            })
+            }
+            .into())
         }
         Err(error) => Err(error),
     }
 }
 
-fn charge_repeated(work: &mut Work, amount: u64) -> Result<(), ProfileError> {
+fn charge_repeated(work: &mut Work<'_>, amount: u64) -> Result<(), ProfileAnalysisError> {
     for _ in 0..amount {
         work.charge(1)?;
     }
@@ -599,31 +903,35 @@ fn unknown_operation_work(
     operation: &PureOperation,
     profile: &Profile,
     inputs: &[InputValue<'_>],
-) -> Result<u64, ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<u64, ProfileAnalysisError> {
     match operation {
-        PureOperation::Sum { values } => preflight_list_length(*values, profile, inputs),
+        PureOperation::Sum { values } => {
+            Ok(preflight_list_length(*values, profile, inputs)?)
+        }
         PureOperation::Index { .. } => Ok(1),
         PureOperation::UniqueFrequency { values, .. } => {
             let length = preflight_list_length(*values, profile, inputs)?;
-            length
+            Ok(length
                 .checked_mul(length)
                 .ok_or(ProfileError::ArithmeticOverflow {
                     operation: "unique-frequency preflight work",
-                })
+                })?)
         }
         PureOperation::FirstMaximum {
             values,
             priority_indices,
         } => {
             let length = preflight_list_length(*values, profile, inputs)?;
-            let mut work = 0_u64;
+            let mut estimate = 0_u64;
             for index in priority_indices {
-                work += 1;
+                work.charge_structure(1)?;
+                estimate += 1;
                 if u64::from(*index) >= length {
                     break;
                 }
             }
-            Ok(work)
+            Ok(estimate)
         }
         _ => Ok(0),
     }
@@ -660,7 +968,8 @@ fn push_preflight_dependency<'a>(
     reference: ValueRef,
     states: &mut [PreflightState<'a>],
     stack: &mut Vec<EvalFrame>,
-) -> Result<(), ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<(), ProfileAnalysisError> {
     if let ValueRef::Derived(id) = reference {
         let index = id.index() as usize;
         match states
@@ -669,18 +978,21 @@ fn push_preflight_dependency<'a>(
                 reason: "preflight derived reference is outside the profile",
             })? {
             PreflightState::Unvisited => {
-                stack
-                    .try_reserve(1)
-                    .map_err(|_| ProfileError::AllocationFailed {
-                        collection: "preflight analysis stack",
-                    })?;
+                work.reserve_vec(
+                    stack,
+                    1,
+                    false,
+                    ProfileAnalysisBuffer::PreflightStack,
+                    "preflight analysis stack",
+                )?;
                 states[index] = PreflightState::Visiting;
                 stack.push(EvalFrame::new(index));
             }
             PreflightState::Visiting => {
                 return Err(ProfileError::InvalidDefinition {
                     reason: "cycle encountered in validated preflight dependencies",
-                });
+                }
+                .into());
             }
             PreflightState::Done(_) => {}
         }
@@ -746,21 +1058,29 @@ fn evaluate_reference<'a>(
     bindings: &[SampleBinding<'a>],
     cache: &mut [Option<ProfileValue<'a>>],
     stack: &mut Vec<EvalFrame>,
-    work: &mut Work,
-) -> Result<ProfileValue<'a>, ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<ProfileValue<'a>, ProfileAnalysisError> {
     if let ValueRef::Derived(id) = reference {
         let index = id.index() as usize;
         if cache.get(index).is_none() {
             return Err(ProfileError::InvalidReference {
                 reason: "derived reference is outside the validated profile",
-            });
+            }
+            .into());
         }
         if cache[index].is_none() {
+            work.reserve_vec(
+                stack,
+                1,
+                false,
+                ProfileAnalysisBuffer::EvaluationStack,
+                "iterative evaluation stack",
+            )?;
             stack.push(EvalFrame::new(index));
             evaluate_stack(profile, inputs, bindings, cache, stack, work)?;
         }
     }
-    resolve(reference, inputs, bindings, cache)
+    Ok(resolve(reference, inputs, bindings, cache)?)
 }
 
 fn evaluate_stack<'a>(
@@ -769,9 +1089,10 @@ fn evaluate_stack<'a>(
     bindings: &[SampleBinding<'a>],
     cache: &mut [Option<ProfileValue<'a>>],
     stack: &mut Vec<EvalFrame>,
-    work: &mut Work,
-) -> Result<(), ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<(), ProfileAnalysisError> {
     while let Some(mut frame) = stack.last().copied() {
+        work.charge_structure(1)?;
         if cache[frame.node].is_some() {
             stack.pop();
             continue;
@@ -790,10 +1111,11 @@ fn evaluate_stack<'a>(
                 if let Some(dependency) = eager_dependency(operation, frame.cursor) {
                     frame.cursor += 1;
                     *stack.last_mut().expect("evaluation stack is nonempty") = frame;
-                    ensure_dependency(dependency, cache, stack)?;
+                    ensure_dependency(dependency, cache, stack, work)?;
                 } else {
+                    work.charge_external(1)?;
                     let value = apply_eager(operation, inputs, bindings, cache, work)?;
-                    work.charge(1)?;
+                    work.charge_local(1)?;
                     cache[frame.node] = Some(value);
                     stack.pop();
                 }
@@ -803,7 +1125,8 @@ fn evaluate_stack<'a>(
                     let PureOperation::Decision { cases, fallback } = operation else {
                         return Err(ProfileError::InvalidDefinition {
                             reason: "validated lazy decision changed operation kind",
-                        });
+                        }
+                        .into());
                     };
                     if frame.case_index >= cases.len() {
                         frame.selected = Some(*fallback);
@@ -811,7 +1134,7 @@ fn evaluate_stack<'a>(
                         let condition_ref = cases[frame.case_index].condition;
                         if !dependency_ready(condition_ref, cache)? {
                             *stack.last_mut().expect("evaluation stack is nonempty") = frame;
-                            push_dependency(condition_ref, stack)?;
+                            push_dependency(condition_ref, stack, work)?;
                             continue;
                         }
                         work.charge(1)?;
@@ -834,7 +1157,7 @@ fn evaluate_stack<'a>(
                     reason: "complete decision has no selected result",
                 })?;
                 if !dependency_ready(selected, cache)? {
-                    push_dependency(selected, stack)?;
+                    push_dependency(selected, stack, work)?;
                     continue;
                 }
                 let value = resolve(selected, inputs, bindings, cache)?;
@@ -846,11 +1169,12 @@ fn evaluate_stack<'a>(
                 let PureOperation::OptionalIntegerOr { value, fallback } = operation else {
                     return Err(ProfileError::InvalidDefinition {
                         reason: "validated optional fallback changed operation kind",
-                    });
+                    }
+                    .into());
                 };
                 if !dependency_ready(*value, cache)? {
                     *stack.last_mut().expect("evaluation stack is nonempty") = frame;
-                    push_dependency(*value, stack)?;
+                    push_dependency(*value, stack, work)?;
                     continue;
                 }
                 match resolve(*value, inputs, bindings, cache)? {
@@ -864,7 +1188,7 @@ fn evaluate_stack<'a>(
                         frame.selected = Some(*fallback);
                         *stack.last_mut().expect("evaluation stack is nonempty") = frame;
                     }
-                    _ => return Err(type_invariant(ValueType::OptionalInteger)),
+                    _ => return Err(type_invariant(ValueType::OptionalInteger).into()),
                 }
             }
             21 => {
@@ -872,7 +1196,7 @@ fn evaluate_stack<'a>(
                     reason: "optional integer fallback reference is absent",
                 })?;
                 if !dependency_ready(fallback, cache)? {
-                    push_dependency(fallback, stack)?;
+                    push_dependency(fallback, stack, work)?;
                     continue;
                 }
                 let value = resolve(fallback, inputs, bindings, cache)?;
@@ -883,7 +1207,8 @@ fn evaluate_stack<'a>(
             _ => {
                 return Err(ProfileError::InvalidDefinition {
                     reason: "invalid evaluator frame state",
-                });
+                }
+                .into());
             }
         }
     }
@@ -948,9 +1273,10 @@ fn ensure_dependency(
     reference: ValueRef,
     cache: &[Option<ProfileValue<'_>>],
     stack: &mut Vec<EvalFrame>,
-) -> Result<(), ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<(), ProfileAnalysisError> {
     if !dependency_ready(reference, cache)? {
-        push_dependency(reference, stack)?;
+        push_dependency(reference, stack, work)?;
     }
     Ok(())
 }
@@ -969,13 +1295,19 @@ fn dependency_ready(
     }
 }
 
-fn push_dependency(reference: ValueRef, stack: &mut Vec<EvalFrame>) -> Result<(), ProfileError> {
+fn push_dependency(
+    reference: ValueRef,
+    stack: &mut Vec<EvalFrame>,
+    work: &mut Work<'_>,
+) -> Result<(), ProfileAnalysisError> {
     if let ValueRef::Derived(id) = reference {
-        stack
-            .try_reserve(1)
-            .map_err(|_| ProfileError::AllocationFailed {
-                collection: "iterative evaluation stack",
-            })?;
+        work.reserve_vec(
+            stack,
+            1,
+            false,
+            ProfileAnalysisBuffer::EvaluationStack,
+            "iterative evaluation stack",
+        )?;
         stack.push(EvalFrame::new(id.index() as usize));
     }
     Ok(())
@@ -986,8 +1318,8 @@ fn apply_eager<'a>(
     inputs: &[InputValue<'a>],
     bindings: &[SampleBinding<'a>],
     cache: &[Option<ProfileValue<'a>>],
-    work: &mut Work,
-) -> Result<ProfileValue<'a>, ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<ProfileValue<'a>, ProfileAnalysisError> {
     let int = |reference| expect_integer(resolve(reference, inputs, bindings, cache)?);
     match operation {
         PureOperation::Sum { values } => {
@@ -1011,13 +1343,14 @@ fn apply_eager<'a>(
                     index: *index,
                     length: list.len(),
                 })?;
-            list.get(position)
+            Ok(list
+                .get(position)
                 .copied()
                 .map(ProfileValue::Integer)
                 .ok_or(ProfileError::ListIndexOutOfBounds {
                     index: *index,
                     length: list.len(),
-                })
+                })?)
         }
         PureOperation::Add { left, right } => Ok(ProfileValue::Integer(
             int(*left)?
@@ -1064,7 +1397,7 @@ fn apply_eager<'a>(
             let lower = int(*lower)?;
             let upper = int(*upper)?;
             if lower > upper {
-                return Err(ProfileError::InvertedRange);
+                return Err(ProfileError::InvertedRange.into());
             }
             Ok(ProfileValue::Boolean(lower <= value && value <= upper))
         }
@@ -1072,15 +1405,15 @@ fn apply_eager<'a>(
             value,
             lower,
             upper,
-        } => clamp(int(*value)?, int(*lower)?, int(*upper)?),
+        } => Ok(clamp(int(*value)?, int(*lower)?, int(*upper)?)?),
         PureOperation::ClampOptionalRange { value, range } => {
             let value = int(*value)?;
             match resolve(*range, inputs, bindings, cache)? {
                 ProfileValue::OptionalIntegerRange(Some(range)) => {
-                    clamp(value, range.lower(), range.upper())
+                    Ok(clamp(value, range.lower(), range.upper())?)
                 }
                 ProfileValue::OptionalIntegerRange(None) => Ok(ProfileValue::Integer(value)),
-                _ => Err(type_invariant(ValueType::OptionalIntegerRange)),
+                _ => Err(type_invariant(ValueType::OptionalIntegerRange).into()),
             }
         }
         PureOperation::BooleanNot { value } => Ok(ProfileValue::Boolean(!expect_bool(resolve(
@@ -1097,20 +1430,23 @@ fn apply_eager<'a>(
         PureOperation::OptionalIntegerIsSome { value } => {
             match resolve(*value, inputs, bindings, cache)? {
                 ProfileValue::OptionalInteger(value) => Ok(ProfileValue::Boolean(value.is_some())),
-                _ => Err(type_invariant(ValueType::OptionalInteger)),
+                _ => Err(type_invariant(ValueType::OptionalInteger).into()),
             }
         }
         PureOperation::OptionalIntegerExtract { value } => {
             match resolve(*value, inputs, bindings, cache)? {
                 ProfileValue::OptionalInteger(Some(value)) => Ok(ProfileValue::Integer(value)),
-                ProfileValue::OptionalInteger(None) => Err(ProfileError::MissingOptionalInteger),
-                _ => Err(type_invariant(ValueType::OptionalInteger)),
+                ProfileValue::OptionalInteger(None) => {
+                    Err(ProfileError::MissingOptionalInteger.into())
+                }
+                _ => Err(type_invariant(ValueType::OptionalInteger).into()),
             }
         }
         PureOperation::Decision { .. } | PureOperation::OptionalIntegerOr { .. } => {
             Err(ProfileError::InvalidDefinition {
                 reason: "lazy operation reached the eager evaluator",
-            })
+            }
+            .into())
         }
         PureOperation::UniqueFrequency { values, minimum } => {
             unique_frequency(*values, *minimum, inputs, bindings, cache, work)
@@ -1128,8 +1464,8 @@ fn unique_frequency<'a>(
     inputs: &[InputValue<'a>],
     bindings: &[SampleBinding<'a>],
     cache: &[Option<ProfileValue<'a>>],
-    work: &mut Work,
-) -> Result<ProfileValue<'a>, ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<ProfileValue<'a>, ProfileAnalysisError> {
     let values = expect_list(resolve(reference, inputs, bindings, cache)?)?;
     let mut found = None;
     for candidate in values {
@@ -1147,7 +1483,7 @@ fn unique_frequency<'a>(
         if frequency >= minimum {
             match found {
                 Some(previous) if previous != *candidate => {
-                    return Err(ProfileError::AmbiguousFrequency);
+                    return Err(ProfileError::AmbiguousFrequency.into());
                 }
                 _ => found = Some(*candidate),
             }
@@ -1162,8 +1498,8 @@ fn first_maximum<'a>(
     inputs: &[InputValue<'a>],
     bindings: &[SampleBinding<'a>],
     cache: &[Option<ProfileValue<'a>>],
-    work: &mut Work,
-) -> Result<ProfileValue<'a>, ProfileError> {
+    work: &mut Work<'_>,
+) -> Result<ProfileValue<'a>, ProfileAnalysisError> {
     let values = expect_list(resolve(reference, inputs, bindings, cache)?)?;
     let mut selected: Option<(usize, i128)> = None;
     for &candidate in priority_indices {
