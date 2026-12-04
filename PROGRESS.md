@@ -587,6 +587,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H3 worker `1343b030-7895-4b8` dispatched from `945e995`, pinned OpenAI Luna Max with separate detached checkout confirmed. Adds finite FDN source/opaque-AST and exact analytical exploding-die Rust WASM endpoints; official JS/TS and runtime gates still separate.
 
+- H3 initial dispatch `1343b030-7895-4b8` hit zero-turn `UND_ERR_CONNECT_TIMEOUT` with no saved branch; transport retry `9bfb8e66-25b7-4e8` dispatched from source-identical `9bd4896`, verified separate detached checkout. No repair allowance consumed; no H3 changes integrated yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
