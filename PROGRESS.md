@@ -3,7 +3,7 @@
 Status: Phases 1–9 are accepted and archived. The owner accepted Phase 2 at `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294` and granted standing authorization for development and milestone acceptance through Phase 10. Publication remains separately authorized.
 
 Current phase: 10 — release validation and packaging.
-Next: resume Phase 10 from the checked local package candidates once owner attribution/npm identity and nonlocal platform/CI and audit evidence or access are supplied. No publication is authorized.
+Next: complete local npm packaging, automated license audits and actual local verification under renewed owner authorization. Owner selected the npm identity and year 2026; clarify the `[COPYRIGHT HOLDER]` field before final MIT text. No publication is authorized.
 
 | Phase | Status |
 |---|---|
@@ -700,6 +700,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P10-E closed at `988a15f`: independent reviewer `bb0b87c3-091e-41e` reran clean locked/offline list and package verification, matched coordinator archive SHA-256 `e37044462d48cafb0766f642ea5058cc524a16091e5649c96bddcb262204fc85`, verified exact three notice copies and README bytes, ran README example and probability-only compile, and confirmed publish flag/template unchanged. No final project license in the archive. Final local checkpoint at `1528004`: 507 workspace tests, strict Clippy, fmt, diff and source/lock/spec/template integrity passed (`/tmp/fourfaam-p10-local-final.00ibOP`).
 - **Phase 10 paused at external release gates, not accepted or archived.** Resume from current `dev`: obtain exact holder/year and owner-selected npm name; add completed MIT text to both distributions and validate real tarball metadata/file contents locally; obtain authorized environment/access or reproducible successful logs for the checked-in release CI (Linux x64/ARM64, Windows, macOS, Node/Firefox), and complete automated all-features Rust dependency/license policy and npm license audits against the final dependency graph. Local staging, verified Cargo archive and workflow inspection are not substitutes. Neither Git remote/remote result nor local `cargo-deny` is available. Retain `publish = false`, no registry reservation, deployment, pushes or publication without separate authorization.
+
+- Phase 10 resumed after owner authorization to finalize package metadata, perform anonymous registry reads, install necessary isolated nonprivileged local tools, run automated audits/runtime checks, and regenerate artifacts; no credentials, push/publication, reservation, purchase or remote creation. Anonymous JSON GET to `https://registry.npmjs.org/fourfaam-dice-engine` and `https://crates.io/api/v1/crates/fourfaam-dice-engine` both HTTP 404 at 2026-12-04 22:31 UTC (`target/p10-resume.S2Watz`). This is no registered listing observed, not a reservation or guarantee. Owner chose npm `fourfaam-dice-engine`. Year is 2026; holder supplied as `[COPYRIGHT HOLDER]`, clarification requested, no final project attribution invented. Continue local packaging and audits independently.
 
 ## Gate report template
 - Phase / starting and candidate commit:
