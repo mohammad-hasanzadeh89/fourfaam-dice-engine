@@ -1,6 +1,6 @@
 # Phase 09 — Exact probability analysis
 
-Status: blocked at P09-E2D1; final owner-authorized repair `b6a3757` is unaccepted. See `PROGRESS.md` for the targeted reproductions, remaining estimated-memory accounting defect, and stop disposition. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`.
+Status: authorized and in progress. P09-E2D1 closed at `ec76fa881cacfbaf6ce0c8b3b5ffb47210e2ce98`, with the independent architecture and boundary evidence recorded in `PROGRESS.md`. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`.
 
 Source: technical spec v3 §§8, 14.1, 16.8–16.9, 17.6.
 
@@ -23,7 +23,7 @@ Apply AGENTS.md and §14.3. Delegate implementation and independent verification
     - **P09-E2C2**: Ordered fallback for checked sums without selection; closed at `633a071`. Retains creation order of untouched dice followed by replacement survivors in current trigger order. Existing count/safe-sum paths remain.
     - **P09-E2C3**: Ordered reroll/selection compositions; closed at `f53524f`.
   - **P09-E2D**: Bounded explosions. Extras append in chain order after the original roots and remain individual dice. Keep optimized reductions where sound; use budgeted ordered-state aggregation where order matters.
-    - **P09-E2D1**: One bounded explosion stage with face bounds, optional terminal count, and checked sums; reject other explosion compositions explicitly.
-    - **P09-E2D2**: Complete finite compositions (repeated bounded explosions, reroll and selection with variable active cardinality). Then link supported analytical infinite FDN queries.
+    - **P09-E2D1**: One bounded explosion stage with face bounds, optional terminal count, and checked sums; closed at `ec76fa8`.
+    - **P09-E2D2**: Complete finite compositions. D2A covers repeated bounded explosion and keep/drop with no reroll; D2B adds once-only and terminating recursive reroll with variable active cardinality. Preserve active creation order and track the probability effect of discarded history independently of active length. Then link supported analytical infinite FDN queries.
 - **Profiles**: Preserve ordered raw bindings through the pure evaluator. Use independent 4Faam6 reference counts and test independent direct/save numeric mappings; report unsupported generic profile queries explicitly.
 - **Interchange and gates**: Add precise native Serde and official JS/TS transport after the core interfaces settle. Verify mixed feature configurations, native/WASM parity, actual Node/browser behavior, budgets and provisional defaults via benchmarks. Do not claim process-wide memory bounds or browser cancellation without the required application mechanism.
