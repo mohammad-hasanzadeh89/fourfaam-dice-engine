@@ -317,7 +317,7 @@ fn reject_pool_modifiers(
         if has_reroll && has_unbounded_explosion {
             return Err(ProbabilityError::Unsupported {
                 capability: "FDN reroll with selection or explosion",
-                reason: "finite reroll analysis composes with selection but not explosions",
+                reason: "finite reroll analysis does not compose with unbounded explosions",
             });
         }
         if has_unbounded_explosion {

@@ -2,12 +2,10 @@
 
 use fourfaam_dice_engine::exact::{ExactRational, RoundingConfig};
 use fourfaam_dice_engine::fdn::{
-    Comparison, Condition, Expression, ExpressionBuilder, ExpressionLimits, PoolFaces, PoolModifier,
-    RerollMode,
+    Comparison, Condition, Expression, ExpressionBuilder, ExpressionLimits, PoolFaces,
+    PoolModifier, RerollMode,
 };
-use fourfaam_dice_engine::probability::{
-    ProbabilityControl, ProbabilityLimits, finite_expression,
-};
+use fourfaam_dice_engine::probability::{ProbabilityControl, ProbabilityLimits, finite_expression};
 use num_traits::Zero;
 
 #[test]
@@ -48,6 +46,9 @@ fn deterministic_recursive_conditional_support_does_not_inflate_denominator_bits
     let rows = pmf.rows().collect::<Vec<_>>();
     assert_eq!(rows.len(), 1);
     assert_eq!(*rows[0].0, ExactRational::from_integer(1.into()));
-    assert_eq!(*rows[0].1, fourfaam_dice_engine::probability::ExactProbability::from_integer(1.into()));
+    assert_eq!(
+        *rows[0].1,
+        fourfaam_dice_engine::probability::ExactProbability::from_integer(1.into())
+    );
     assert!(pmf.failure_mass().is_zero());
 }
