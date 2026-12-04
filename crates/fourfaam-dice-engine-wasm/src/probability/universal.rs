@@ -20,8 +20,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 
 use super::{
-    ABI_VERSION, OptionalRawValue, ProbabilityUsageResult, Response,
-    PROBABILITY_VERSION, decode_limits, probability_error,
+    ABI_VERSION, OptionalRawValue, PROBABILITY_VERSION, ProbabilityUsageResult, Response,
+    decode_limits, probability_error,
 };
 
 const MAX_INTAKE_FACES: usize = 1_024;
@@ -357,9 +357,7 @@ fn execute_numeric_faces(input: &[u8]) -> Response {
         );
     }
     let Some(count) = super::super::parse_u64_decimal(&request.count) else {
-        return invalid_probability_input(
-            "count must be a canonical unsigned u64 decimal string",
-        );
+        return invalid_probability_input("count must be a canonical unsigned u64 decimal string");
     };
     let values = match decode_capped_sequence::<String>(request.faces) {
         Ok(values) => values,
@@ -414,9 +412,7 @@ fn execute_weighted_numeric_dice(input: &[u8]) -> Response {
         );
     }
     let Some(count) = super::super::parse_u64_decimal(&request.count) else {
-        return invalid_probability_input(
-            "count must be a canonical unsigned u64 decimal string",
-        );
+        return invalid_probability_input("count must be a canonical unsigned u64 decimal string");
     };
     let entries = match decode_capped_sequence::<WeightedFaceRequest>(request.faces) {
         Ok(entries) => entries,
@@ -583,12 +579,10 @@ fn face_constructor_error(error: DiceError) -> Response {
         DiceError::InvalidInput { .. } | DiceError::ArithmeticOverflow { .. } => {
             invalid_probability_input("face definition is empty or has an invalid total weight")
         }
-        DiceError::UnsupportedVersion { .. } => {
-            Response::failure(
-                "probability_execution_error",
-                "face definition requires an unsupported engine version",
-            )
-        }
+        DiceError::UnsupportedVersion { .. } => Response::failure(
+            "probability_execution_error",
+            "face definition requires an unsupported engine version",
+        ),
     }
 }
 
@@ -654,10 +648,7 @@ mod tests {
 
     #[test]
     fn numeric_faces_preserve_signed_duplicate_physical_slot_law() {
-        let output = request(numeric_request(
-            "2",
-            json!(["-1", "-1", "2"]),
-        ));
+        let output = request(numeric_request("2", json!(["-1", "-1", "2"])));
         assert_eq!(output["ok"], true, "{output}");
         assert_eq!(
             output["result"]["rows"],
@@ -667,7 +658,10 @@ mod tests {
                 {"outcome":"4","mass":{"numerator":"1","denominator":"9"}}
             ])
         );
-        assert_eq!(output["result"]["failure_mass"], json!({"numerator":"0","denominator":"1"}));
+        assert_eq!(
+            output["result"]["failure_mass"],
+            json!({"numerator":"0","denominator":"1"})
+        );
     }
 
     #[test]
@@ -699,7 +693,10 @@ mod tests {
         ));
         assert_eq!(wide["ok"], true);
         assert_eq!(wide["result"]["rows"][0]["outcome"], "18446744073709551614");
-        assert_eq!(wide["result"]["rows"][0]["mass"], json!({"numerator":"1","denominator":"1"}));
+        assert_eq!(
+            wide["result"]["rows"][0]["mass"],
+            json!({"numerator":"1","denominator":"1"})
+        );
     }
 
     #[test]
@@ -732,7 +729,10 @@ mod tests {
             json!([signed_face("0", "18446744073709551615")]),
         ));
         assert_eq!(max_weight["ok"], true);
-        assert_eq!(max_weight["result"]["rows"][0]["mass"], json!({"numerator":"1","denominator":"1"}));
+        assert_eq!(
+            max_weight["result"]["rows"][0]["mass"],
+            json!({"numerator":"1","denominator":"1"})
+        );
 
         let overflowing = request(weighted_request(
             "probability_weighted_face_positions",
@@ -766,7 +766,10 @@ mod tests {
             None,
             json!(vec![signed_face("0", "1"); 1_025]),
         ));
-        assert_eq!(weighted_over_cap["error"]["code"], "resource_limit_exceeded");
+        assert_eq!(
+            weighted_over_cap["error"]["code"],
+            "resource_limit_exceeded"
+        );
 
         for field in [
             "max_distribution_entries",
@@ -778,7 +781,10 @@ mod tests {
             let mut limited = numeric_request("1", json!(["0", "1"]));
             limited["limits"] = json!({field:"0"});
             let exhausted = request(limited);
-            assert_eq!(exhausted["error"]["code"], "resource_limit_exceeded", "{field}");
+            assert_eq!(
+                exhausted["error"]["code"], "resource_limit_exceeded",
+                "{field}"
+            );
             assert!(exhausted.get("result").is_none());
         }
     }
@@ -786,11 +792,15 @@ mod tests {
     #[test]
     fn request_version_and_canonical_numeric_syntax_are_enforced() {
         assert_eq!(
-            request(json!({"abi_version":2,"op":"probability_numeric_faces","probability_version":1,"count":"1","faces":["1"]}))["error"]["code"],
+            request(
+                json!({"abi_version":2,"op":"probability_numeric_faces","probability_version":1,"count":"1","faces":["1"]})
+            )["error"]["code"],
             "unsupported_version"
         );
         assert_eq!(
-            request(json!({"abi_version":1,"op":"probability_numeric_faces","probability_version":2,"count":"1","faces":["1"]}))["error"]["code"],
+            request(
+                json!({"abi_version":1,"op":"probability_numeric_faces","probability_version":2,"count":"1","faces":["1"]})
+            )["error"]["code"],
             "unsupported_probability_version"
         );
 
@@ -815,7 +825,9 @@ mod tests {
             assert_eq!(request(input)["error"]["code"], "invalid_probability_input");
         }
         assert_eq!(
-            request(json!({"abi_version":1,"op":"probability_numeric_faces","count":"1","faces":["1"]}))["error"]["code"],
+            request(
+                json!({"abi_version":1,"op":"probability_numeric_faces","count":"1","faces":["1"]})
+            )["error"]["code"],
             "invalid_request",
         );
     }
@@ -835,7 +847,11 @@ mod tests {
             r#"{"abi_version":1,"op":"probability_weighted_face_positions","probability_version":1,"faces":[{"value":"1","weight":"1"}],"limits":["0"]}"#,
         ];
         for input in invalid_json {
-            assert_eq!(raw_request(input.as_bytes())["error"]["code"], "invalid_request", "{input}");
+            assert_eq!(
+                raw_request(input.as_bytes())["error"]["code"],
+                "invalid_request",
+                "{input}"
+            );
         }
 
         for (value, weight, expected) in [
@@ -877,7 +893,9 @@ mod tests {
 
     #[test]
     fn streaming_signed_response_overflow_is_resource_error_without_partial_rows() {
-        let values = (0..1_024).map(|value| json!(value.to_string())).collect::<Vec<_>>();
+        let values = (0..1_024)
+            .map(|value| json!(value.to_string()))
+            .collect::<Vec<_>>();
         let bytes = serde_json::to_vec(&numeric_request("1", json!(values))).unwrap();
         let full = serde_json::to_vec(&execute_json(&bytes)).unwrap();
         assert!(full.len() > BUFFER_CAPACITY);
@@ -911,13 +929,19 @@ mod tests {
                 .join(",")
         );
         let bytes = format!("{prefix},{{this is deliberately not a face value}}]}}");
-        assert_eq!(raw_request(bytes.as_bytes())["error"]["code"], "invalid_request");
+        assert_eq!(
+            raw_request(bytes.as_bytes())["error"]["code"],
+            "invalid_request"
+        );
 
         // A syntactically valid excess element reaches the incremental cap
         // marker before being interpreted as an i64 string.
         let mut bytes = prefix;
         bytes.push_str(",{}]}");
-        assert_eq!(raw_request(bytes.as_bytes())["error"]["code"], "resource_limit_exceeded");
+        assert_eq!(
+            raw_request(bytes.as_bytes())["error"]["code"],
+            "resource_limit_exceeded"
+        );
     }
 
     #[test]

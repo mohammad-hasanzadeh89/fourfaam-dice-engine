@@ -1492,7 +1492,8 @@ impl Buffers {
                 if matches!(
                     response,
                     Response::ProbabilitySuccess(_) | Response::UniversalProbabilitySuccess(_)
-                ) => {
+                ) =>
+            {
                 let resource_limit = Response::failure(
                     "resource_limit_exceeded",
                     "probability response exceeds the fixed ABI response-byte limit",
