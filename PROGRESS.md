@@ -503,6 +503,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - **P09-E2D3 closed** at `4a16e4aedc25c501361af21161055cb55c7c5f3f`, D036. Independent reviewer `650d8cf3-a24f-444`: mixed analytical 14, probability-only standalone 7, default+probability 14; strict mixed Clippy, fmt and diff passed. In a separate scratch archive the physical-face oracle checked 420 conditions across d2–d8, six comparison types and thresholds -2 through Y+2: 22 accepted maximum-only conditions also satisfied `P(Y+1)=1/Y²`; 279 other valid conditions produced `Unsupported`; 119 all-face triggers were invalid/nonterminating. No blocker or repair. Coordinator matrix and compile-only WASM evidence above; Phase 9 remains open. Next P09-F exact profile statistics and mappings via the canonical pure evaluator.
 
+- P09-F0 read-only isolated architectural review `1866ba65-eca1-49a` dispatched from closure commit `a9038b7`, pinned OpenAI Luna Max. Scope: canonical profile preflight/evaluation work and allocation metering, ordered physical-slot projection, and outcome-error classification before fixing the implementation interface. No profile production changes yet; existing independent 4Faam6 oracle remains frozen.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
