@@ -4,7 +4,7 @@
 //! Its typed roller and manual resolver delegate to the generic profile
 //! sampler and pure evaluator; this module contains no independent resolver.
 
-mod adapter;
+pub(crate) mod adapter;
 pub mod outcomes;
 #[cfg(feature = "serde")]
 pub mod serde_config;

@@ -9,7 +9,7 @@
 //! callbacks and `Ord` implementations execute synchronously on the caller's
 //! thread and their arbitrary latency cannot be bounded by the engine.
 
-mod budget;
+pub(crate) mod budget;
 #[cfg(feature = "expressions")]
 mod fdn_explosion;
 #[cfg(feature = "expressions")]
@@ -24,8 +24,10 @@ mod fdn_reroll;
 mod fdn_reroll_ordered;
 #[cfg(feature = "expressions")]
 mod fdn_selection;
+#[cfg(feature = "expressions")]
+mod fourfaam6;
 mod infinite;
-mod memory;
+pub(crate) mod memory;
 mod universal;
 
 use alloc::vec::Vec;
@@ -48,6 +50,8 @@ use crate::fdn::FdnError;
 pub use self::fdn_finite::finite_expression;
 #[cfg(feature = "expressions")]
 pub use self::fdn_profile::{ProfileOutcome, ProfileScalar, finite_profile};
+#[cfg(feature = "expressions")]
+pub use self::fourfaam6::{FourFaam6Statistics, fourfaam6_statistics};
 pub use self::infinite::ExplodingStandardDie;
 pub use self::universal::{
     numeric_faces, standard_dice, weighted_face_positions, weighted_numeric_dice,
@@ -145,6 +149,9 @@ pub enum ProbabilityError {
     /// Canonical profile preflight or a per-history profile work limit failed.
     #[cfg(feature = "expressions")]
     Profile(crate::fdn::profile::ProfileError),
+    /// Typed 4Faam6 option validation or projected-output interpretation failed.
+    #[cfg(feature = "expressions")]
+    FourFaam6(crate::fourfaam6::FourFaam6Error),
     /// A canonical validated input violated an internal analysis invariant.
     AnalysisInvariant {
         /// Failed invariant description.
@@ -190,6 +197,13 @@ impl core::fmt::Display for ProbabilityError {
                 write!(
                     formatter,
                     "FDN probability profile analysis failed: {error}"
+                )
+            }
+            #[cfg(feature = "expressions")]
+            Self::FourFaam6(error) => {
+                write!(
+                    formatter,
+                    "typed 4Faam6 probability analysis failed: {error}"
                 )
             }
             Self::AnalysisInvariant { description } => {

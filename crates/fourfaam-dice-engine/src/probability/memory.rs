@@ -77,6 +77,14 @@ pub(crate) enum MemorySlot {
     ProfileEvaluationStack,
     #[cfg(feature = "expressions")]
     ProfileEvaluationOutputs,
+    #[cfg(feature = "expressions")]
+    FourFaam6Modifiers,
+    #[cfg(feature = "expressions")]
+    FourFaam6AdvantageSources,
+    #[cfg(feature = "expressions")]
+    FourFaam6IndependentShifts,
+    #[cfg(feature = "expressions")]
+    FourFaam6Statistics,
     PmfResult,
 }
 

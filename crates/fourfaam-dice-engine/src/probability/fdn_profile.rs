@@ -120,8 +120,30 @@ pub fn finite_profile(
 
     let mut tracker = ProbabilityTracker::new(limits, control)?;
     let mut owner = MemoryOwner::new();
+    finite_profile_with_tracker(
+        profile,
+        inputs,
+        outputs,
+        preflight_limits,
+        &mut tracker,
+        &mut owner,
+    )
+}
+
+/// Shared F2 enumeration seam for typed profile analyzers. The caller must
+/// validate `outputs` before entering when preserving a public API's validation
+/// precedence matters. One caller-owned tracker and memory owner cover
+/// preflight, enumeration, PMF construction, and subsequent composed work.
+pub(super) fn finite_profile_with_tracker(
+    profile: &Profile,
+    inputs: &[InputValue<'_>],
+    outputs: &[OutputId],
+    preflight_limits: PreflightLimits,
+    tracker: &mut ProbabilityTracker<'_>,
+    owner: &mut MemoryOwner,
+) -> Result<FinitePmf<ProfileOutcome>, ProbabilityError> {
     let preflight = {
-        let mut meter = ProfileMeter::new(&mut tracker, &mut owner);
+        let mut meter = ProfileMeter::new(tracker, owner);
         let result = crate::fdn::profile::preflight_with_meter(
             profile,
             inputs,
@@ -144,7 +166,7 @@ pub fn finite_profile(
         }
     };
 
-    let cardinality = history_cardinality(profile, &mut tracker)?;
+    let cardinality = history_cardinality(profile, tracker)?;
     let cardinality_bits = u64::from(u64::BITS - cardinality.leading_zeros());
     tracker.check_bits(cardinality_bits)?;
     tracker.check_intermediate_state_count(cardinality)?;
@@ -153,17 +175,13 @@ pub fn finite_profile(
             operation: "converting profile history cardinality to usize",
         })?;
 
-    let mut history_storage = allocate_history_storage(
-        profile,
-        preflight.sample_value_count(),
-        &mut owner,
-        &mut tracker,
-    )?;
+    let mut history_storage =
+        allocate_history_storage(profile, preflight.sample_value_count(), owner, tracker)?;
     let mut outcomes = Vec::new();
     let mut failure_count = 0_u64;
 
     for history in 0..history_count {
-        step(&mut tracker)?;
+        step(tracker)?;
         let evaluated = evaluate_history(
             &mut HistoryEvaluationContext {
                 preflight: &preflight,
@@ -172,11 +190,11 @@ pub fn finite_profile(
             },
             cardinality,
             &mut failure_count,
-            &mut owner,
-            &mut tracker,
+            owner,
+            tracker,
         )?;
         if let Some(outcome) = evaluated {
-            step(&mut tracker)?;
+            step(tracker)?;
             let next_len =
                 outcomes
                     .len()
@@ -189,7 +207,7 @@ pub fn finite_profile(
                 &mut outcomes,
                 next_len,
                 "profile outcome histories",
-                &mut tracker,
+                tracker,
             )?;
             outcomes.push(outcome);
         }
@@ -198,7 +216,7 @@ pub fn finite_profile(
             advance_odometer(
                 &history_storage.axes,
                 &mut history_storage.odometer,
-                &mut tracker,
+                tracker,
             )?;
         }
     }
@@ -206,7 +224,7 @@ pub fn finite_profile(
     fallible_sort_by_checked(
         &mut outcomes,
         |left, right, _tracker| Ok(left.cmp(right)),
-        &mut tracker,
+        tracker,
     )?;
 
     let denominator_memory = bigint_payload_estimate(cardinality_bits)?;
@@ -216,12 +234,12 @@ pub fn finite_profile(
             operation: "estimating profile probability capture storage",
         },
     )?;
-    owner.preflight(capture_memory, &mut tracker)?;
+    owner.preflight(capture_memory, tracker)?;
     tracker.checkpoint()?;
     tracker.charge_operations(1)?;
     let denominator = BigInt::from(cardinality);
     let failure_mass = ExactProbability::new(BigInt::from(failure_count), denominator.clone());
-    owner.replace(MemorySlot::ProfileCapture, capture_memory, &mut tracker)?;
+    owner.replace(MemorySlot::ProfileCapture, capture_memory, tracker)?;
 
     let mut next_outcome = 0_usize;
     let outcome_values = &outcomes;
@@ -276,8 +294,8 @@ pub fn finite_profile(
             Ok(Some((first, mass)))
         },
         failure_mass,
-        &mut tracker,
-        &mut owner,
+        tracker,
+        owner,
     )?;
 
     drop(denominator);
@@ -298,7 +316,7 @@ pub fn finite_profile(
         MemorySlot::ProfileOutcomes,
         MemorySlot::ProfileCapture,
     ] {
-        owner.replace(slot, 0, &mut tracker)?;
+        owner.replace(slot, 0, tracker)?;
     }
     Ok(pmf)
 }

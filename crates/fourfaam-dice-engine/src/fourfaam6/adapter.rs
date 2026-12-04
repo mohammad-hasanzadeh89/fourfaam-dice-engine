@@ -11,6 +11,12 @@ use crate::fdn::profile::{
     ProfileIdentity, ProfileSamplingError, ProfileValue, SampleBinding,
 };
 use crate::fdn::{EvaluationConfig, EvaluationTrace, TraceUsage};
+#[cfg(all(feature = "expressions", feature = "probability"))]
+use crate::probability::ProbabilityError;
+#[cfg(all(feature = "expressions", feature = "probability"))]
+use crate::probability::budget::ProbabilityTracker;
+#[cfg(all(feature = "expressions", feature = "probability"))]
+use crate::probability::memory::{MemoryOwner, MemorySlot};
 use crate::rng::RawU64Rng;
 
 use super::outcomes::{OutcomePercentages, OutcomeTable};
@@ -812,7 +818,7 @@ impl StandardProfile {
     }
 }
 
-struct PreparedInputs {
+pub(crate) struct PreparedInputs {
     modifiers: Vec<i128>,
     advantage_sources: Vec<i128>,
     independent_shifts: Vec<i128>,
@@ -821,19 +827,7 @@ struct PreparedInputs {
 impl PreparedInputs {
     fn new(options: FourFaam6Options<'_>) -> Result<Self, FourFaam6Error> {
         // Check every list before reserving any converted input storage.
-        let maximum = usize::try_from(MAX_SOURCE_VALUES_PER_LIST)
-            .map_err(|_| FourFaam6Error::Options(OptionsError::LimitNotRepresentable))?;
-        check_source_length(SourceListRole::Modifiers, options.modifiers, maximum)?;
-        check_source_length(
-            SourceListRole::AdvantageSources,
-            options.advantage_sources,
-            maximum,
-        )?;
-        check_source_length(
-            SourceListRole::IndependentShifts,
-            options.independent_shifts,
-            maximum,
-        )?;
+        validate_source_lists(options)?;
         Ok(Self {
             modifiers: widen_values(options.modifiers, "ordinary modifier values")?,
             advantage_sources: widen_values(options.advantage_sources, "advantage source values")?,
@@ -844,7 +838,67 @@ impl PreparedInputs {
         })
     }
 
-    fn input_values<'a>(
+    #[cfg(all(feature = "expressions", feature = "probability"))]
+    pub(crate) fn new_probability(
+        options: FourFaam6Options<'_>,
+        owner: &mut MemoryOwner,
+        tracker: &mut ProbabilityTracker<'_>,
+    ) -> Result<Self, ProbabilityError> {
+        // Validate all source lengths before the first converted-input reserve,
+        // matching the typed roll path's option-error precedence.
+        probability_step(tracker)?;
+        let maximum = source_list_maximum().map_err(ProbabilityError::FourFaam6)?;
+        probability_step(tracker)?;
+        check_source_length(SourceListRole::Modifiers, options.modifiers, maximum)
+            .map_err(ProbabilityError::FourFaam6)?;
+        probability_step(tracker)?;
+        check_source_length(
+            SourceListRole::AdvantageSources,
+            options.advantage_sources,
+            maximum,
+        )
+        .map_err(ProbabilityError::FourFaam6)?;
+        probability_step(tracker)?;
+        check_source_length(
+            SourceListRole::IndependentShifts,
+            options.independent_shifts,
+            maximum,
+        )
+        .map_err(ProbabilityError::FourFaam6)?;
+
+        let mut prepared = Self {
+            modifiers: Vec::new(),
+            advantage_sources: Vec::new(),
+            independent_shifts: Vec::new(),
+        };
+        widen_values_probability(
+            options.modifiers,
+            &mut prepared.modifiers,
+            MemorySlot::FourFaam6Modifiers,
+            "ordinary modifier values",
+            owner,
+            tracker,
+        )?;
+        widen_values_probability(
+            options.advantage_sources,
+            &mut prepared.advantage_sources,
+            MemorySlot::FourFaam6AdvantageSources,
+            "advantage source values",
+            owner,
+            tracker,
+        )?;
+        widen_values_probability(
+            options.independent_shifts,
+            &mut prepared.independent_shifts,
+            MemorySlot::FourFaam6IndependentShifts,
+            "independent tier-shift values",
+            owner,
+            tracker,
+        )?;
+        Ok(prepared)
+    }
+
+    pub(crate) fn input_values<'a>(
         &'a self,
         options: FourFaam6Options<'_>,
     ) -> Result<[InputValue<'a>; 6], FourFaam6Error> {
@@ -862,6 +916,26 @@ impl PreparedInputs {
             ),
         ])
     }
+}
+
+fn source_list_maximum() -> Result<usize, FourFaam6Error> {
+    usize::try_from(MAX_SOURCE_VALUES_PER_LIST)
+        .map_err(|_| FourFaam6Error::Options(OptionsError::LimitNotRepresentable))
+}
+
+fn validate_source_lists(options: FourFaam6Options<'_>) -> Result<(), FourFaam6Error> {
+    let maximum = source_list_maximum()?;
+    check_source_length(SourceListRole::Modifiers, options.modifiers, maximum)?;
+    check_source_length(
+        SourceListRole::AdvantageSources,
+        options.advantage_sources,
+        maximum,
+    )?;
+    check_source_length(
+        SourceListRole::IndependentShifts,
+        options.independent_shifts,
+        maximum,
+    )
 }
 
 fn check_source_length(
@@ -884,8 +958,50 @@ fn widen_values(values: &[i64], collection: &'static str) -> Result<Vec<i128>, F
     widened
         .try_reserve_exact(values.len())
         .map_err(|_| FourFaam6Error::Profile(ProfileError::AllocationFailed { collection }))?;
-    widened.extend(values.iter().copied().map(i128::from));
+    widened.extend(values.iter().copied().map(widen_value));
     Ok(widened)
+}
+
+fn widen_value(value: i64) -> i128 {
+    i128::from(value)
+}
+
+#[cfg(all(feature = "expressions", feature = "probability"))]
+fn widen_values_probability(
+    values: &[i64],
+    widened: &mut Vec<i128>,
+    slot: MemorySlot,
+    collection: &'static str,
+    owner: &mut MemoryOwner,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    owner.reserve_vec(slot, widened, values.len(), collection, tracker)?;
+    for value in values {
+        probability_step(tracker)?;
+        widened.push(widen_value(*value));
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "expressions", feature = "probability"))]
+fn probability_step(tracker: &mut ProbabilityTracker<'_>) -> Result<(), ProbabilityError> {
+    tracker.checkpoint()?;
+    tracker.charge_operations(1)
+}
+
+/// Shared typed interpretation of the three integer codes projected by exact
+/// 4Faam6 statistics. The canonical profile remains the only rules evaluator.
+#[cfg(all(feature = "expressions", feature = "probability"))]
+pub(crate) fn interpret_probability_codes(
+    natural_critical: i128,
+    initial_tier: i128,
+    final_roller_tier: i128,
+) -> Result<(NaturalCriticalEvent, RollerTier, RollerTier), FourFaam6Error> {
+    Ok((
+        natural_critical_from_profile(natural_critical, StandardOutput::NaturalCritical)?,
+        RollerTier::from_profile(initial_tier, StandardOutput::InitialTier)?,
+        RollerTier::from_profile(final_roller_tier, StandardOutput::FinalRollerTier)?,
+    ))
 }
 
 struct MappedFacts {
@@ -1041,17 +1157,10 @@ fn map_outputs(
         .optional_integer(StandardOutput::MatchingFace)?
         .map(|value| face_from_profile(value, StandardOutput::MatchingFace))
         .transpose()?;
-    let natural_critical_event = match outputs.integer(StandardOutput::NaturalCritical)? {
-        -1 => NaturalCriticalEvent::Failure,
-        0 => NaturalCriticalEvent::None,
-        1 => NaturalCriticalEvent::Success,
-        _ => {
-            return Err(output_value_error(
-                StandardOutput::NaturalCritical,
-                "natural event code is not -1, 0, or 1",
-            ));
-        }
-    };
+    let natural_critical_event = natural_critical_from_profile(
+        outputs.integer(StandardOutput::NaturalCritical)?,
+        StandardOutput::NaturalCritical,
+    )?;
     let orientation = outputs
         .optional_integer(StandardOutput::OrientationRole)?
         .map(|value| match value {
@@ -1203,6 +1312,21 @@ impl OutputReader<'_, '_, '_, '_> {
             ));
         }
         Ok(())
+    }
+}
+
+fn natural_critical_from_profile(
+    value: i128,
+    output: StandardOutput,
+) -> Result<NaturalCriticalEvent, FourFaam6Error> {
+    match value {
+        -1 => Ok(NaturalCriticalEvent::Failure),
+        0 => Ok(NaturalCriticalEvent::None),
+        1 => Ok(NaturalCriticalEvent::Success),
+        _ => Err(output_value_error(
+            output,
+            "natural event code is not -1, 0, or 1",
+        )),
     }
 }
 
