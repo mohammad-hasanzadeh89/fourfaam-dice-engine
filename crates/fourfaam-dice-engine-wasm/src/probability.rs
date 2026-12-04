@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use super::{ABI_VERSION, ErrorBody, OptionalRawValue, Response};
 
+mod expression;
 mod universal;
 
+pub(super) use expression::{ExplodingDieSuccessResponse, FiniteExpressionSuccessResponse};
 pub(super) use universal::ProbabilitySuccessResponse as UniversalProbabilitySuccessResponse;
 
 const PROBABILITY_VERSION: u32 = 1;
@@ -207,6 +209,14 @@ pub(super) fn execute_universal(input: &[u8], operation: &str) -> Response {
     universal::execute(input, operation)
 }
 
+pub(super) fn execute_finite_expression(input: &[u8]) -> Response {
+    expression::execute_finite_expression(input)
+}
+
+pub(super) fn execute_exploding_die(input: &[u8]) -> Response {
+    expression::execute_exploding_die(input)
+}
+
 pub(super) fn execute(input: &[u8]) -> Response {
     if !has_json_object_root(input) {
         return Response::failure(
@@ -365,9 +375,23 @@ fn probability_error(error: ProbabilityError) -> Response {
             "resource_limit_exceeded",
             "probability analysis exceeded a computation or allocation limit",
         ),
+        ProbabilityError::Expression(error) => match error {
+            fourfaam_dice_engine::fdn::FdnError::ExpressionLimitExceeded { .. }
+            | fourfaam_dice_engine::fdn::FdnError::RepresentationLimit { .. }
+            | fourfaam_dice_engine::fdn::FdnError::Core(
+                fourfaam_dice_engine::Error::LimitExceeded { .. }
+                | fourfaam_dice_engine::Error::AllocationFailed { .. },
+            ) => Response::failure(
+                "resource_limit_exceeded",
+                "FDN probability input exceeds a validation or representation limit",
+            ),
+            _ => Response::failure(
+                "invalid_probability_input",
+                "FDN probability input is not valid under the default expression limits",
+            ),
+        },
         ProbabilityError::ArithmeticOverflow { .. }
         | ProbabilityError::AnalysisInvariant { .. }
-        | ProbabilityError::Expression(_)
         | ProbabilityError::Profile(_)
         | ProbabilityError::FourFaam6(_) => Response::failure(
             "probability_execution_error",

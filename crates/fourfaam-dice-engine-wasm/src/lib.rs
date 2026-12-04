@@ -288,6 +288,8 @@ enum Response {
     ProfileSuccess(ProfileSuccessResponse),
     ProbabilitySuccess(probability::ProbabilitySuccessResponse),
     UniversalProbabilitySuccess(probability::UniversalProbabilitySuccessResponse),
+    FiniteExpressionProbabilitySuccess(probability::FiniteExpressionSuccessResponse),
+    ExplodingDieProbabilitySuccess(probability::ExplodingDieSuccessResponse),
     Failure(FailureResponse),
 }
 
@@ -577,6 +579,8 @@ fn execute_json(input: &[u8]) -> Response {
         "evaluate_profile" => execute_profile(input, false),
         "roll_profile" => execute_profile(input, true),
         "probability_standard_dice" => probability::execute(input),
+        "probability_finite_expression" => probability::execute_finite_expression(input),
+        "probability_exploding_die" => probability::execute_exploding_die(input),
         "probability_numeric_faces"
         | "probability_weighted_numeric_dice"
         | "probability_weighted_face_positions" => {
@@ -1491,7 +1495,10 @@ impl Buffers {
             Err(_)
                 if matches!(
                     response,
-                    Response::ProbabilitySuccess(_) | Response::UniversalProbabilitySuccess(_)
+                    Response::ProbabilitySuccess(_)
+                        | Response::UniversalProbabilitySuccess(_)
+                        | Response::FiniteExpressionProbabilitySuccess(_)
+                        | Response::ExplodingDieProbabilitySuccess(_)
                 ) =>
             {
                 let resource_limit = Response::failure(
@@ -1632,6 +1639,34 @@ mod tests {
         serde_json::to_value(super::probability::execute(input)).unwrap()
     }
 
+    fn finite_expression_request(source: &str) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "probability_finite_expression",
+            "probability_version": 1,
+            "source": source,
+        })
+    }
+
+    fn exploding_die_request(
+        input_field: &str,
+        input: &str,
+        query: &str,
+        outcome: Option<&str>,
+    ) -> Value {
+        let mut request = json!({
+            "abi_version": 1,
+            "op": "probability_exploding_die",
+            "probability_version": 1,
+            "query": query,
+        });
+        request[input_field] = json!(input);
+        if let Some(outcome) = outcome {
+            request["outcome"] = json!(outcome);
+        }
+        request
+    }
+
     fn buffered_response(input: &[u8]) -> Value {
         let mut buffers = Buffers::new();
         buffers.input[..input.len()].copy_from_slice(input);
@@ -1652,6 +1687,301 @@ mod tests {
 
     fn raw_seed() -> Value {
         Value::Array((0..32).map(|byte| json!(byte)).collect())
+    }
+
+    #[test]
+    fn finite_expression_returns_ordered_exact_scalar_outcomes_and_failure_mass() {
+        let output = response(finite_expression_request("1d4/2"));
+        assert_eq!(output["ok"], true, "response: {output}");
+        assert_eq!(output["result"]["probability_version"], 1);
+        assert_eq!(
+            output["result"]["rows"],
+            json!([
+                {"outcome":{"numerator":"1","denominator":"2"},"mass":{"numerator":"1","denominator":"4"}},
+                {"outcome":{"numerator":"1","denominator":"1"},"mass":{"numerator":"1","denominator":"4"}},
+                {"outcome":{"numerator":"3","denominator":"2"},"mass":{"numerator":"1","denominator":"4"}},
+                {"outcome":{"numerator":"2","denominator":"1"},"mass":{"numerator":"1","denominator":"4"}},
+            ])
+        );
+        assert_eq!(
+            output["result"]["failure_mass"],
+            json!({"numerator":"0","denominator":"1"})
+        );
+        assert_eq!(output["result"]["usage"].as_object().unwrap().len(), 4);
+        assert!(output["result"].get("snapshot").is_none());
+        assert!(output["result"].get("trace").is_none());
+    }
+
+    #[test]
+    fn finite_expression_source_and_native_ast_have_identical_probability_results() {
+        let source = "4d6kh3-1/2";
+        let ast = response(parse_expression_ast_request(source));
+        assert_eq!(ast["ok"], true);
+        let ast_json = ast["result"]["ast_json"].as_str().unwrap();
+        let from_source = response(finite_expression_request(source));
+        let from_ast = response(json!({
+            "abi_version":1,
+            "op":"probability_finite_expression",
+            "probability_version":1,
+            "ast_json":ast_json,
+        }));
+        assert_eq!(from_source["ok"], true, "source result: {from_source}");
+        assert_eq!(from_ast["ok"], true, "AST result: {from_ast}");
+        assert_eq!(from_source["result"], from_ast["result"]);
+    }
+
+    #[test]
+    fn finite_expression_rounding_defaults_and_strict_overrides_are_applied() {
+        let default = response(finite_expression_request("round(1d4/2)"));
+        assert_eq!(default["ok"], true, "default rounding: {default}");
+        assert_eq!(
+            default["result"]["rows"],
+            json!([
+                {"outcome":{"numerator":"1","denominator":"1"},"mass":{"numerator":"1","denominator":"2"}},
+                {"outcome":{"numerator":"2","denominator":"1"},"mass":{"numerator":"1","denominator":"2"}},
+            ])
+        );
+
+        let mut overridden = finite_expression_request("round(1d4/2)");
+        overridden["rounding"] = json!({
+            "mode":"Down",
+            "convention":"Directional",
+            "minimum_magnitude":null,
+        });
+        let overridden = response(overridden);
+        assert_eq!(overridden["ok"], true, "override rounding: {overridden}");
+        assert_eq!(
+            overridden["result"]["rows"],
+            json!([
+                {"outcome":{"numerator":"0","denominator":"1"},"mass":{"numerator":"1","denominator":"4"}},
+                {"outcome":{"numerator":"1","denominator":"1"},"mass":{"numerator":"1","denominator":"2"}},
+                {"outcome":{"numerator":"2","denominator":"1"},"mass":{"numerator":"1","denominator":"4"}},
+            ])
+        );
+    }
+
+    #[test]
+    fn finite_expression_preserves_checked_numeric_failure_mass() {
+        let source = "170141183460469231731687303715884105727+1";
+        let output = response(finite_expression_request(source));
+        assert_eq!(output["ok"], true, "response: {output}");
+        assert_eq!(output["result"]["rows"], json!([]));
+        assert_eq!(
+            output["result"]["failure_mass"],
+            json!({"numerator":"1","denominator":"1"})
+        );
+    }
+
+    #[test]
+    fn exploding_die_analytical_queries_report_exact_holes_cdf_and_expectation() {
+        let probability = response(exploding_die_request(
+            "sides",
+            "6",
+            "probability_of",
+            Some("4"),
+        ));
+        assert_eq!(probability["ok"], true, "response: {probability}");
+        assert_eq!(
+            probability["result"],
+            json!({
+                "probability_version":1,
+                "range":{"minimum":"1","maximum":null},
+                "value":{"numerator":"1","denominator":"6"},
+            })
+        );
+        let hole = response(exploding_die_request(
+            "sides",
+            "6",
+            "probability_of",
+            Some("6"),
+        ));
+        assert_eq!(
+            hole["result"]["value"],
+            json!({"numerator":"0","denominator":"1"})
+        );
+        let cdf = response(exploding_die_request(
+            "sides",
+            "6",
+            "cumulative_probability",
+            Some("6"),
+        ));
+        assert_eq!(
+            cdf["result"]["value"],
+            json!({"numerator":"5","denominator":"6"})
+        );
+        let expectation = response(exploding_die_request("sides", "6", "expectation", None));
+        assert_eq!(
+            expectation["result"]["value"],
+            json!({"numerator":"21","denominator":"5"})
+        );
+        assert!(expectation["result"].get("usage").is_none());
+    }
+
+    #[test]
+    fn exploding_die_supports_full_width_sides_and_outcomes_without_truncation() {
+        let sides = u64::MAX.to_string();
+        let outcome = u128::MAX.to_string();
+        let hole = response(exploding_die_request(
+            "sides",
+            &sides,
+            "probability_of",
+            Some(&outcome),
+        ));
+        assert_eq!(hole["ok"], true, "response: {hole}");
+        assert_eq!(hole["result"]["range"]["minimum"], "1");
+        assert_eq!(hole["result"]["range"]["maximum"], Value::Null);
+        assert_eq!(
+            hole["result"]["value"],
+            json!({"numerator":"0","denominator":"1"})
+        );
+
+        let expectation = response(exploding_die_request("sides", &sides, "expectation", None));
+        assert_eq!(expectation["ok"], true, "response: {expectation}");
+        assert_ne!(expectation["result"]["value"]["numerator"], Value::Null);
+        assert_ne!(expectation["result"]["value"]["denominator"], Value::Null);
+    }
+
+    #[test]
+    fn exploding_die_recognizes_native_maximum_face_ast_and_rejects_other_shapes() {
+        let source = "1d6!";
+        let source_result = response(exploding_die_request("source", source, "expectation", None));
+        assert_eq!(
+            source_result["result"]["value"],
+            json!({"numerator":"21","denominator":"5"})
+        );
+        let parsed = response(parse_expression_ast_request(source));
+        let ast_json = parsed["result"]["ast_json"].as_str().unwrap();
+        let ast_result = response(exploding_die_request(
+            "ast_json",
+            ast_json,
+            "expectation",
+            None,
+        ));
+        assert_eq!(ast_result["result"], source_result["result"]);
+
+        for unsupported in ["1d6!>=5", "1d6!{1}", "2d6!"] {
+            let output = response(exploding_die_request(
+                "source",
+                unsupported,
+                "expectation",
+                None,
+            ));
+            assert_eq!(
+                output["error"]["code"], "unsupported_probability_analysis",
+                "{unsupported}: {output}"
+            );
+        }
+        let finite_unbounded = response(finite_expression_request("1d6!"));
+        assert_eq!(
+            finite_unbounded["error"]["code"],
+            "unsupported_probability_analysis"
+        );
+        let wide = response(exploding_die_request(
+            "source",
+            "1d18446744073709551615!",
+            "expectation",
+            None,
+        ));
+        assert_eq!(wide["ok"], true, "wide analytical source: {wide}");
+        assert_eq!(wide["result"]["range"]["maximum"], Value::Null);
+    }
+
+    #[test]
+    fn finite_probability_requests_reject_malformed_duplicate_and_ambiguous_fields() {
+        let invalid = [
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1}"#.as_slice(),
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":null}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","ast_json":"{}"}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"ast_json":null}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","source":"2"}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","extra":true}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","max_draws":"1"}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","rounding":null}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","rounding":{"mode":"Down","convention":"Directional"}}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","rounding":{"mode":"Down","mode":"Up","convention":"Directional","minimum_magnitude":null}}"#,
+        ];
+        for request in invalid {
+            assert_eq!(
+                response_raw(request)["error"]["code"],
+                "invalid_request",
+                "{}",
+                String::from_utf8_lossy(request),
+            );
+        }
+        let invalid_numeric = response_raw(
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","rounding":{"mode":"Down","convention":"Directional","minimum_magnitude":"01"}}"#,
+        );
+        assert_eq!(
+            invalid_numeric["error"]["code"],
+            "invalid_probability_input"
+        );
+        let invalid_ast = response(json!({
+            "abi_version":1,
+            "op":"probability_finite_expression",
+            "probability_version":1,
+            "ast_json":"not native AST",
+        }));
+        assert_eq!(invalid_ast["error"]["code"], "invalid_probability_input");
+    }
+
+    #[test]
+    fn exploding_probability_requests_enforce_one_of_query_outcome_and_strict_schema() {
+        let invalid = [
+            br#"{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"query":"expectation"}"#.as_slice(),
+            br#"{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"sides":null,"query":"expectation"}"#,
+            br#"{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"sides":"6","source":"1d6!","query":"expectation"}"#,
+            br#"{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"sides":"6","query":"probability_of"}"#,
+            br#"{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"sides":"6","query":"expectation","outcome":null}"#,
+            br#"{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"sides":"6","query":"expectation","outcome":"1"}"#,
+            br#"{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"sides":"6","query":"future_query"}"#,
+            br#"{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"sides":"6","query":"expectation","query":"probability_of"}"#,
+        ];
+        for request in invalid {
+            assert_eq!(
+                response_raw(request)["error"]["code"],
+                "invalid_request",
+                "{}",
+                String::from_utf8_lossy(request),
+            );
+        }
+        for noncanonical in [
+            exploding_die_request("sides", "06", "expectation", None),
+            exploding_die_request("sides", "6", "probability_of", Some("01")),
+        ] {
+            assert_eq!(
+                response(noncanonical)["error"]["code"],
+                "invalid_probability_input"
+            );
+        }
+    }
+
+    #[test]
+    fn probability_fdn_caps_and_response_overflow_are_structured_resource_errors() {
+        let source_over_cap = response(finite_expression_request(&" ".repeat(4_097)));
+        assert_eq!(source_over_cap["error"]["code"], "resource_limit_exceeded");
+
+        let ast_over_cap = response(json!({
+            "abi_version":1,
+            "op":"probability_finite_expression",
+            "probability_version":1,
+            "ast_json":"x".repeat(32 * 1024 + 1),
+        }));
+        assert_eq!(ast_over_cap["error"]["code"], "resource_limit_exceeded");
+
+        let mut budget = finite_expression_request("1d6");
+        budget["limits"] = json!({"max_distribution_entries":"0"});
+        assert_eq!(response(budget)["error"]["code"], "resource_limit_exceeded");
+
+        let request = serde_json::to_vec(&finite_expression_request("1d2000")).unwrap();
+        assert!(serde_json::to_vec(&execute_json(&request)).unwrap().len() > BUFFER_CAPACITY);
+        let output = buffered_response(&request);
+        assert_eq!(output["error"]["code"], "resource_limit_exceeded");
+        assert!(output.get("result").is_none());
+
+        let mut buffers = Buffers::new();
+        buffers.execute((BUFFER_CAPACITY as u32) + 1);
+        let output: Value = serde_json::from_slice(&buffers.output[..buffers.output_len]).unwrap();
+        assert_eq!(output["error"]["code"], "request_too_large");
     }
 
     #[test]
