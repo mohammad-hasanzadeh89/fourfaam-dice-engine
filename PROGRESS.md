@@ -635,6 +635,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5B closed at `223ac5a0ad4bdaaeae5b79d961e4673713b552df` (D048). Independent isolated Luna Max reviewer `bd879d48-5459-4ec` found no material blocker, syntax/diff passed, no artifact/compiler in reviewer checkout. Coordinator actual Node and both TS modes passed as above. H5C follows; Firefox/native parity and benchmarks remain open.
 
+- P09-H5C `4ec7276c-67e4-4f7` dispatched from `7475b07` in verified isolated Luna Max checkout, four JS/TS paths only. H6A native parity fixture contract committed independently of H5C; direct native host example has disjoint paths and no requirement on H5C JS implementation. H6B consumers wait for both.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
