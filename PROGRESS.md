@@ -659,6 +659,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H7A retry `15273795-ceb2-4e9` hit zero-turn `UND_ERR_CONNECT_TIMEOUT`, with no branch. Next isolated Luna Max worker `c5c2a432-bc14-4f1` saved `38156e2`, integrated as draft `68a7d2b`. The original coordinator fixture typo `2d[0,1]!1kh1` is an unbounded conditional explosion, not a bounded one (§16.3); corrected task contract to `2d[0,1]!{1}kh1`. The draft measured a fast unsupported rejection for that case, not a composed solve. Targeted benchmark fixture repair required before review; no production defect or change to language semantics.
 
+- P09-H7A R1 `4b6ce0bd-d301-49d` disconnected late but saved `5278de7`, integrated as `a2ead7a`. Coordinator release build reproduced E0277 (`Vec<Value>` vs `Value`, example lines 71–78; `/tmp/fourfaam-p09-h7a.tfTHfU/run.log`). Scoped build continuation `f5a74d7c-c276-42a` dispatched from `a2ead7a`; timings and review pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
