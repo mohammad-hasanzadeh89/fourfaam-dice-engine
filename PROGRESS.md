@@ -539,6 +539,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F3 source `eea93d8` → `757ac51` and independent fixtures `658d490` → `4f8ad1e` integrated for verification. Coordinator fmt/diff/protected, workspace (282) and probability-only (103) tests, all five strict Clippy configs, three bare WASM builds and strict mixed Rustdoc pass (`/tmp/fourfaam-p09-f3.Ofgozs`). Four of five typed reference tests pass; fifth passes production-vs-reference and fails a separate hardcoded initial-tier calibration using baseline counts despite double advantage's +4 before tier shifts. Independently computed initial `[63,93,88,83,306,302,298,63]`; oracle-only correction `15da6f80-6ce8-4cb` dispatched. Source reviewer `9106e858-c3ae-4ae` auditing candidate. Guide example compiled/ran in temporary locked/offline consumer (two unused local bindings only, `/tmp/fourfaam-p09-f3-guide.hWXj9j`). No closure or Phase 9 acceptance yet.
 
+- P09-F3 oracle correction `7e52329` → `57c8d2e` (`15da6f80-6ce8-4cb`), test-only double-advantage initial marginal `[63,93,88,83,306,302,298,63]`; joint/final counts, expectation checks, frozen independent oracle, and production unchanged. Coordinator locked/offline mixed/default+probability/full suites 324/343/413, strict mixed fixture Clippy, fmt/diff passed (`/tmp/fourfaam-p09-f3-oracle.6pQePs`). All five typed production-vs-reference tests now pass. Source review at production-identical `4f8ad1e` remains pending; no acceptance.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
