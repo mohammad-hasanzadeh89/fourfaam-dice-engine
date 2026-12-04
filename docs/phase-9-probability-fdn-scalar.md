@@ -25,7 +25,9 @@ unchanged. Technical spec v3 §§8 and 16.3–16.4 define the resource policy an
 modifier semantics. Future analytical FDN queries for infinite-support
 behavior are separate from this finite-PMF entry point, which cannot represent
 infinite support (spec §16.8). The standalone exploding-die analytical API
-also remains separate.
+also remains separate; its narrowly supported validated FDN linkage for a
+single unbounded maximum explosion is documented in
+[the infinite-probability guide](phase-9-probability-infinite.md#p09-e2d3-validated-fdn-linkage).
 
 ## Feature and public API
 

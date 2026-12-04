@@ -8,6 +8,9 @@ use core::mem::size_of;
 use num_bigint::BigInt;
 use num_traits::Zero;
 
+#[cfg(feature = "expressions")]
+use crate::fdn::{Comparison, Condition, PoolFaces, PoolModifier, ScalarNode};
+
 use super::{
     ExactProbability, ProbabilityControl, ProbabilityError, ProbabilityInvalidInput,
     ProbabilityLimits,
@@ -35,6 +38,59 @@ impl ExplodingStandardDie {
             });
         }
         Ok(Self { sides })
+    }
+
+    /// Construct this analytic distribution from the one supported FDN shape.
+    ///
+    /// The complete AST is revalidated under `expression_limits` before its
+    /// shape is classified. Only a single standard die with exactly one
+    /// unbounded explosion modifier whose trigger is precisely the maximum
+    /// physical face is supported. A default trigger (`!`) or an explicit
+    /// equivalent comparison is accepted. Other valid FDN shapes return a
+    /// structured [`ProbabilityError::Unsupported`].
+    ///
+    /// This constructor uses only expression-validation limits. Probability
+    /// budgets, cancellation, and progress callbacks are owned independently
+    /// by each later analytic query. Neither validation nor these mathematical
+    /// queries consume RNG state or the runtime draw budget, and no finite PMF
+    /// or finite-support claim is made for the resulting infinite distribution.
+    #[cfg(feature = "expressions")]
+    pub fn from_expression(
+        expression: &crate::fdn::Expression,
+        expression_limits: crate::fdn::ExpressionLimits,
+    ) -> Result<Self, ProbabilityError> {
+        expression
+            .validate(expression_limits)
+            .map_err(ProbabilityError::Expression)?;
+
+        if expression.scalar_node_count() != 1 {
+            return Err(unsupported_fdn_explosion());
+        }
+        let Some(ScalarNode::DicePool(pool)) = expression.node(expression.root()) else {
+            return Err(unsupported_fdn_explosion());
+        };
+        let PoolFaces::Standard { sides } = &pool.faces else {
+            return Err(unsupported_fdn_explosion());
+        };
+        if pool.count != 1 || *sides <= 1 {
+            return Err(unsupported_fdn_explosion());
+        }
+        let [
+            PoolModifier::Explode {
+                condition,
+                max_extra_rolls: None,
+            },
+        ] = pool.modifiers.as_slice()
+        else {
+            return Err(unsupported_fdn_explosion());
+        };
+        if condition
+            .as_ref()
+            .is_some_and(|condition| !is_maximum_face_condition(*condition, *sides))
+        {
+            return Err(unsupported_fdn_explosion());
+        }
+        Self::new(*sides)
     }
 
     /// Return the immutable number of sides.
@@ -180,6 +236,26 @@ impl ExplodingStandardDie {
             BigInt::from(denominator),
             &mut tracker,
         )
+    }
+}
+
+#[cfg(feature = "expressions")]
+fn unsupported_fdn_explosion() -> ProbabilityError {
+    ProbabilityError::Unsupported {
+        capability: "analytical FDN exploding die",
+        reason: "only one standard die with one unbounded maximum-face explosion is supported",
+    }
+}
+
+#[cfg(feature = "expressions")]
+fn is_maximum_face_condition(condition: Condition, sides: u64) -> bool {
+    let maximum = i128::from(sides);
+    match condition.comparison {
+        Comparison::Equal => condition.value == maximum,
+        Comparison::GreaterOrEqual => condition.value == maximum,
+        Comparison::Greater => condition.value == maximum - 1,
+        Comparison::NotEqual => sides == 2 && condition.value == 1,
+        Comparison::Less | Comparison::LessOrEqual => false,
     }
 }
 
