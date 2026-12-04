@@ -1,14 +1,15 @@
 //! Exact ordered-frontier analysis for bounded explosions composed with
-//! selection and with later bounded explosion stages.
+//! selection, rerolls, and later bounded explosion stages.
 //!
 //! Each frontier row keeps active values in creation order, an exact integer
-//! history weight, and the total number of physical face draws represented by
-//! that weight. Conditional reroll denominator factors are pooled across each
-//! frontier stage independently of physical draw exponents and survivor count.
-//! States merge only when their visible sequence, draw exponent, and current
-//! stage-continuation markers all agree. An explosion stage snapshots each
-//! row's active length on entry; extras are appended in complete root-chain
-//! order and become roots only when a later stage takes its own snapshot.
+//! history weight, and a physical-draw exponent counting only face draws.
+//! Conditional reroll denominator factors are pooled separately for each
+//! stage, not folded into the physical-draw exponent or inferred from survivor
+//! count. States merge only when their visible sequence, physical-draw
+//! exponent, and current stage-continuation markers all agree. An explosion
+//! stage snapshots each row's active length on entry; extras are appended in
+//! complete root-chain order and become roots only when a later stage takes its
+//! own snapshot.
 
 use alloc::vec::Vec;
 use core::{cmp::Ordering, mem};
@@ -48,10 +49,12 @@ struct RerollTransition<'a> {
     condition: Condition,
 }
 
-/// Analyze a validated pool containing a selection/explosion composition or
-/// more than one bounded explosion stage. The standalone one-stage/no-selection
-/// path remains in `fdn_explosion` so its established state and memory envelope
-/// is unchanged.
+/// Analyze a validated pool with bounded explosions composed with rerolls or
+/// selection, or with more than one bounded explosion stage. Modifier stages
+/// are applied in valid written order. The D1 one-stage fast path in
+/// `fdn_explosion` applies only when neither rerolls nor selection are present;
+/// reroll/explosion and selection/explosion compositions use this ordered
+/// frontier instead.
 pub(super) fn analyze_pool(
     pool: &DicePool,
     node: NodeId,
