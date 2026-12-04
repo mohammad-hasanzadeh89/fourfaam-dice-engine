@@ -388,6 +388,176 @@ assertEntropyError(() => engine.createEntropySnapshot({
 // Deterministic entry points remain fully usable independently of host entropy.
 assert.deepEqual(engine.rollDice(initial, 4n, 6n).values, [3n, 2n, 2n, 5n]);
 
+// H5A official universal exact-probability bindings delegate to the same
+// release WASM transport and retain all wide values and physical slots.
+const standardD6Pmf = engine.probabilityStandardDice(1n, 6n);
+assert.equal(standardD6Pmf.probability_version, 1);
+assert.deepEqual(standardD6Pmf.rows, Array.from({ length: 6 }, (_, index) => ({
+  outcome: BigInt(index + 1),
+  mass: { numerator: 1n, denominator: 6n },
+})), 'a standard d6 has six equiprobable exact outcomes');
+assert.deepEqual(standardD6Pmf.failure_mass, { numerator: 0n, denominator: 1n });
+assert.ok(Object.isFrozen(standardD6Pmf));
+assert.ok(Object.isFrozen(standardD6Pmf.rows));
+assert.ok(Object.isFrozen(standardD6Pmf.rows[0].mass));
+assert.ok(Object.values(standardD6Pmf.usage).every((counter) => typeof counter === 'bigint'));
+const standard2d3 = engine.probabilityStandardDice(2n, 3n);
+assert.deepEqual(standard2d3.rows, [
+  { outcome: 2n, mass: { numerator: 1n, denominator: 9n } },
+  { outcome: 3n, mass: { numerator: 2n, denominator: 9n } },
+  { outcome: 4n, mass: { numerator: 1n, denominator: 3n } },
+  { outcome: 5n, mass: { numerator: 2n, denominator: 9n } },
+  { outcome: 6n, mass: { numerator: 1n, denominator: 9n } },
+]);
+const duplicateNumericFaces = engine.probabilityNumericFaces(1n, [-1n, -1n, 2n]);
+assert.deepEqual(duplicateNumericFaces.rows, [
+  { outcome: -1n, mass: { numerator: 2n, denominator: 3n } },
+  { outcome: 2n, mass: { numerator: 1n, denominator: 3n } },
+], 'equal numeric face slots retain their duplicate physical mass');
+const duplicateNumericSum = engine.probabilityNumericFaces(2n, [-1n, -1n, 2n]);
+assert.deepEqual(duplicateNumericSum.rows, [
+  { outcome: -2n, mass: { numerator: 4n, denominator: 9n } },
+  { outcome: 1n, mass: { numerator: 4n, denominator: 9n } },
+  { outcome: 4n, mass: { numerator: 1n, denominator: 9n } },
+]);
+const weightedSlots = [
+  { value: 2n, weight: 1n },
+  { value: 2n, weight: 2n },
+  { value: -1n, weight: 1n },
+];
+const weightedSums = engine.probabilityWeightedNumericDice(2n, weightedSlots);
+assert.deepEqual(weightedSums.rows, [
+  { outcome: -2n, mass: { numerator: 1n, denominator: 16n } },
+  { outcome: 1n, mass: { numerator: 3n, denominator: 8n } },
+  { outcome: 4n, mass: { numerator: 9n, denominator: 16n } },
+]);
+const weightedPositions = engine.probabilityWeightedFacePositions(weightedSlots);
+assert.deepEqual(weightedPositions.rows, [
+  { outcome: 0n, mass: { numerator: 1n, denominator: 4n } },
+  { outcome: 1n, mass: { numerator: 1n, denominator: 2n } },
+  { outcome: 2n, mass: { numerator: 1n, denominator: 4n } },
+], 'weighted equal-valued positions remain distinct and in physical order');
+const wideProbabilityOutcome = engine.probabilityNumericFaces(
+  1n,
+  [9_007_199_254_740_993n],
+);
+assert.deepEqual(wideProbabilityOutcome.rows, [
+  { outcome: 9_007_199_254_740_993n, mass: { numerator: 1n, denominator: 1n } },
+]);
+assert.ok(wideProbabilityOutcome.rows[0].outcome > BigInt(Number.MAX_SAFE_INTEGER));
+const arbitraryWidthMassPmf = engine.probabilityStandardDice(129n, 2n);
+const arbitraryWidthTail = arbitraryWidthMassPmf.rows.find((row) => row.outcome === 130n);
+assert.deepEqual(arbitraryWidthTail.mass, {
+  numerator: 129n,
+  denominator: 1n << 129n,
+});
+assert.ok(arbitraryWidthTail.mass.denominator > exactU128Max);
+
+const assertProbabilityFailure = (operation, code) => assert.throws(operation, (error) =>
+  error instanceof FourFaamWasmError && error.code === code);
+assertProbabilityFailure(
+  () => engine.probabilityStandardDice(2n, 6n, { max_distribution_entries: 0n }),
+  'resource_limit_exceeded',
+);
+const oversizedProbabilityFaces = Array.from({ length: 1_024 }, (_, index) => BigInt(index));
+assertProbabilityFailure(
+  () => engine.probabilityNumericFaces(1n, oversizedProbabilityFaces),
+  'resource_limit_exceeded',
+);
+assert.deepEqual(engine.probabilityStandardDice(1n, 2n).rows, [
+  { outcome: 1n, mass: { numerator: 1n, denominator: 2n } },
+  { outcome: 2n, mass: { numerator: 1n, denominator: 2n } },
+], 'the engine remains usable after a no-partial-result response overflow');
+
+assert.throws(() => engine.probabilityStandardDice(1, 6n), TypeError);
+assert.throws(() => engine.probabilityStandardDice(0n, 6n), RangeError);
+assert.throws(() => engine.probabilityStandardDice(1n, 1n << 64n), RangeError);
+assert.throws(() => engine.probabilityStandardDice(1n, 6n, null), TypeError);
+assert.throws(() => engine.probabilityStandardDice(1n, 6n, { unknown: 1n }), TypeError);
+assert.throws(() => engine.probabilityStandardDice(1n, 6n, { max_distribution_entries: 1 }), TypeError);
+assert.throws(() => engine.probabilityStandardDice(1n, 6n, { max_distribution_entries: undefined }), TypeError);
+assert.throws(() => engine.probabilityStandardDice(1n, 6n, { max_distribution_entries: -1n }), RangeError);
+assert.throws(() => engine.probabilityStandardDice(1n, 6n, { max_distribution_entries: 1n << 64n }), RangeError);
+const symbolLimits = { max_distribution_entries: 1n, [Symbol('unknown')]: 2n };
+assert.throws(() => engine.probabilityStandardDice(1n, 6n, symbolLimits), TypeError);
+assert.throws(() => engine.probabilityNumericFaces(1n, []), RangeError);
+assert.throws(() => engine.probabilityNumericFaces(1n, '1'), TypeError);
+assert.throws(() => engine.probabilityNumericFaces(1n, [1]), TypeError);
+assert.throws(() => engine.probabilityNumericFaces(1n, [-(1n << 63n) - 1n]), RangeError);
+assert.throws(() => engine.probabilityNumericFaces(1n, [1n << 63n]), RangeError);
+assert.throws(() => engine.probabilityNumericFaces(1n, new Array(1)), TypeError);
+assertProbabilityFailure(
+  () => engine.probabilityNumericFaces(1n, Array(1_025).fill(1n)),
+  'resource_limit_exceeded',
+);
+assert.throws(() => engine.probabilityWeightedNumericDice(1n, []), RangeError);
+assert.throws(() => engine.probabilityWeightedNumericDice(1n, [[1n, 2n]]), TypeError);
+assert.throws(() => engine.probabilityWeightedNumericDice(1n, [{ value: 1n }]), TypeError);
+assert.throws(() => engine.probabilityWeightedNumericDice(1n, [{ value: 1n, weight: 1n, extra: true }]), TypeError);
+assert.throws(() => engine.probabilityWeightedNumericDice(1n, [{ value: 1n, weight: 0n }]), RangeError);
+assert.throws(() => engine.probabilityWeightedNumericDice(1n, [{ value: 1, weight: 1n }]), TypeError);
+assert.throws(() => engine.probabilityWeightedNumericDice(1n, [{ value: 1n, weight: 1 }]), TypeError);
+assert.throws(() => engine.probabilityWeightedNumericDice(1n, [
+  { value: 1n, weight: exactU128Max },
+  { value: 2n, weight: 1n },
+]), RangeError);
+assert.throws(() => engine.probabilityWeightedFacePositions([{ value: 1n, weight: 1n, [Symbol('extra')]: 0n }]), TypeError);
+
+const probabilityWireFixture = {
+  probability_version: 1,
+  rows: [{ outcome: '1', mass: { numerator: '1', denominator: '1' } }],
+  failure_mass: { numerator: '0', denominator: '1' },
+  usage: {
+    peak_distribution_entries: '1',
+    peak_intermediate_states: '1',
+    elementary_operations: '1',
+    peak_estimated_memory_bytes: '1',
+  },
+};
+const probabilityFixtureEngine = await engineWithProfileResponse(probabilityWireFixture);
+assert.deepEqual(
+  await probabilityFixtureEngine.probabilityStandardDice(1n, 1n),
+  {
+    probability_version: 1,
+    rows: [{ outcome: 1n, mass: { numerator: 1n, denominator: 1n } }],
+    failure_mass: { numerator: 0n, denominator: 1n },
+    usage: {
+      peak_distribution_entries: 1n,
+      peak_intermediate_states: 1n,
+      elementary_operations: 1n,
+      peak_estimated_memory_bytes: 1n,
+    },
+  },
+);
+const assertInvalidProbabilityWire = async (result, message) => {
+  const fixtureEngine = await engineWithProfileResponse(result);
+  assert.throws(() => fixtureEngine.probabilityStandardDice(1n, 1n), message);
+};
+await assertInvalidProbabilityWire(
+  { ...probabilityWireFixture, probability_version: 2 },
+  /probability result version is unsupported/,
+);
+await assertInvalidProbabilityWire(
+  { ...probabilityWireFixture, extra: true },
+  /unknown field extra/,
+);
+await assertInvalidProbabilityWire({
+  ...probabilityWireFixture,
+  rows: [{ outcome: '1', mass: { numerator: '2', denominator: '4' } }],
+}, /canonical probability fraction/);
+await assertInvalidProbabilityWire({
+  ...probabilityWireFixture,
+  failure_mass: { numerator: '0', denominator: '0' },
+}, /canonical probability fraction/);
+await assertInvalidProbabilityWire({
+  ...probabilityWireFixture,
+  rows: [{ outcome: '2', mass: { numerator: '1', denominator: '1' } }],
+}, /outside the supported result range/);
+await assertInvalidProbabilityWire({
+  ...probabilityWireFixture,
+  usage: { ...probabilityWireFixture.usage, elementary_operations: '18446744073709551616' },
+}, /usage\.elementary_operations exceeds its supported range/);
+
 // Independent raw ChaCha8 vectors in docs/phase-1-rng-vectors.md, combined
 // with the separately specified sampling-v1 multiply-high mapping, give these
 // exact native/WASM dice values and continuation.

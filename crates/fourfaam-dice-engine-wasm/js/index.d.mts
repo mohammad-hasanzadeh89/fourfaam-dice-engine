@@ -397,6 +397,46 @@ export interface BudgetUsage {
   readonly raw_rng_calls: bigint;
 }
 
+/** Optional u64 H1 budgets; supplied bigint values can only tighten native defaults. */
+export interface ProbabilityLimits {
+  readonly max_distribution_entries?: bigint;
+  readonly max_intermediate_states?: bigint;
+  readonly max_elementary_operations?: bigint;
+  readonly max_numerator_denominator_bits?: bigint;
+  readonly max_estimated_memory_bytes?: bigint;
+}
+
+/** Canonical nonnegative exact probability mass with unbounded-width components. */
+export interface ProbabilityFraction {
+  readonly numerator: bigint;
+  readonly denominator: bigint;
+}
+
+/** Exact H1 probability-analysis resource counters. */
+export interface ProbabilityUsage {
+  readonly peak_distribution_entries: bigint;
+  readonly peak_intermediate_states: bigint;
+  readonly elementary_operations: bigint;
+  readonly peak_estimated_memory_bytes: bigint;
+}
+
+/** Exact finite probability mass function, including reachable checked-failure mass. */
+export interface FiniteProbabilityResult<T> {
+  readonly probability_version: 1;
+  readonly rows: readonly {
+    readonly outcome: T;
+    readonly mass: ProbabilityFraction;
+  }[];
+  readonly failure_mass: ProbabilityFraction;
+  readonly usage: ProbabilityUsage;
+}
+
+/** One ordered weighted numeric face slot; repeated values remain distinct slots. */
+export interface WeightedProbabilityFace {
+  readonly value: bigint;
+  readonly weight: bigint;
+}
+
 /** Structured error returned by a failed request in the versioned WASM protocol. */
 export interface SourceSpan {
   /** Inclusive UTF-8 byte offset in the original FDN source. */
@@ -433,6 +473,29 @@ export interface FourFaamDiceEngine {
   validateSnapshot(snapshot: SnapshotInput): RngSnapshot;
   /** Roll 1..=1024 dice with full-u64 sides and explicit, immutable input state. */
   rollDice(snapshot: SnapshotInput, count: bigint, sides: bigint): NumericDiceRoll;
+  /** Exact PMF for equally likely standard dice; counts and sides are positive u64 values. */
+  probabilityStandardDice(
+    count: bigint,
+    sides: bigint,
+    limits?: ProbabilityLimits,
+  ): FiniteProbabilityResult<bigint>;
+  /** Exact sum PMF for ordered physical numeric-face slots (at most 1,024). */
+  probabilityNumericFaces(
+    count: bigint,
+    faces: readonly bigint[],
+    limits?: ProbabilityLimits,
+  ): FiniteProbabilityResult<bigint>;
+  /** Exact sum PMF for ordered weighted numeric-face slots (at most 1,024). */
+  probabilityWeightedNumericDice(
+    count: bigint,
+    faces: readonly WeightedProbabilityFace[],
+    limits?: ProbabilityLimits,
+  ): FiniteProbabilityResult<bigint>;
+  /** Exact per-position mass for ordered weighted face slots (at most 1,024). */
+  probabilityWeightedFacePositions(
+    faces: readonly WeightedProbabilityFace[],
+    limits?: ProbabilityLimits,
+  ): FiniteProbabilityResult<bigint>;
   /**
    * Parse and canonically format FDN v1 without consuming random state.
    * Host preflight rejects sources above 4096 UTF-8 bytes with no parse span.

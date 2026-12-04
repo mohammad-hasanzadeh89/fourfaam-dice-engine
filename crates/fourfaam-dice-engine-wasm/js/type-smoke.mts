@@ -18,8 +18,12 @@ import {
   type FdnExpressionVocabulary,
   type FdnOperandCardinality,
   type FdnTraceJsonValue,
+  type FiniteProbabilityResult,
   type NumericDiceRoll,
   type PortableRngSnapshot,
+  type ProbabilityFraction,
+  type ProbabilityLimits,
+  type ProbabilityUsage,
   type ProfileEvaluationResult,
   type ProfileEvaluationSnapshot,
   type ProfileEvaluationValue,
@@ -29,6 +33,7 @@ import {
   type RngSnapshot,
   type RoundingConfig,
   type SourceSpan,
+  type WeightedProbabilityFace,
 } from './index.mjs';
 
 const value: ExactRational = {
@@ -76,6 +81,47 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const draws: bigint = result.usage.logical_draws;
   const rawCalls: bigint = result.usage.raw_rng_calls;
   const first: bigint = result.values[0];
+  const probabilityLimits: ProbabilityLimits = {
+    max_distribution_entries: 0n,
+    max_elementary_operations: 10_000n,
+  };
+  const standardPmf: FiniteProbabilityResult<bigint> = engine.probabilityStandardDice(
+    2n,
+    6n,
+    probabilityLimits,
+  );
+  const numericPmf = engine.probabilityNumericFaces(2n, [-1n, -1n, 2n]);
+  const weightedFaces: readonly WeightedProbabilityFace[] = [
+    { value: 2n, weight: 1n },
+    { value: 2n, weight: 3n },
+    { value: -1n, weight: 1n },
+  ];
+  const weightedPmf: FiniteProbabilityResult<bigint> = engine.probabilityWeightedNumericDice(
+    2n,
+    weightedFaces,
+  );
+  const positionPmf = engine.probabilityWeightedFacePositions(weightedFaces, {});
+  const probabilityMass: ProbabilityFraction = standardPmf.rows[0].mass;
+  const probabilityUsage: ProbabilityUsage = standardPmf.usage;
+  const exactOutcome: bigint = numericPmf.rows[0].outcome;
+  const exactMassNumerator: bigint = probabilityMass.numerator;
+  const exactMassDenominator: bigint = probabilityMass.denominator;
+  const exactProbabilityCounter: bigint = probabilityUsage.elementary_operations;
+  const physicalPosition: bigint = positionPmf.rows[0].outcome;
+  void [weightedPmf, exactOutcome, exactMassNumerator, exactMassDenominator, exactProbabilityCounter, physicalPosition];
+  // @ts-expect-error Probability limits are exact bigint values.
+  engine.probabilityStandardDice(2n, 6n, { max_distribution_entries: 100 });
+  // @ts-expect-error Explicit null is not omission for probability limits.
+  engine.probabilityStandardDice(2n, 6n, null);
+  // @ts-expect-error Universal probability counts are bigint, not Number.
+  engine.probabilityNumericFaces(2, [-1n, 2n]);
+  // @ts-expect-error Numeric face values are bigint, not Number.
+  engine.probabilityNumericFaces(2n, [-1, 2n]);
+  // @ts-expect-error Weighted input slots use exact bigint fields.
+  engine.probabilityWeightedNumericDice(1n, [{ value: 1n, weight: 1 }]);
+  // @ts-expect-error Returned exact probability counters are bigint.
+  const lossyProbabilityCounter: number = probabilityUsage.peak_intermediate_states;
+  void lossyProbabilityCounter;
 
   const nativeAstJson: string = engine.parseExpression('4d6ro2kh3+1/3');
   const validationResult: void = engine.validateExpressionAst(nativeAstJson);

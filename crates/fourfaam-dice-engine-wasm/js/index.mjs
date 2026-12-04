@@ -1,6 +1,14 @@
 const ABI_VERSION = 1;
 const MAX_INPUT_BYTES = 65_536;
 const MAX_LOGICAL_DRAWS = 1_024n;
+const MAX_PROBABILITY_FACE_SLOTS = 1_024;
+const PROBABILITY_LIMIT_KEYS = Object.freeze([
+  'max_distribution_entries',
+  'max_intermediate_states',
+  'max_elementary_operations',
+  'max_numerator_denominator_bits',
+  'max_estimated_memory_bytes',
+]);
 const MAX_FDN_SOURCE_BYTES = 4_096;
 const MAX_FDN_LOGICAL_DRAWS = 256n;
 const MAX_FDN_TRACE_ENTRIES = 4_096n;
@@ -803,6 +811,143 @@ function greatestCommonDivisor(left, right) {
   return a;
 }
 
+function probabilityLimitsToWire(value) {
+  if (value === undefined) return undefined;
+  const limits = requireObject(value, 'limits');
+  for (const key of Reflect.ownKeys(limits)) {
+    if (typeof key !== 'string' || !PROBABILITY_LIMIT_KEYS.includes(key)) {
+      throw new TypeError(`limits contains unknown field ${String(key)}`);
+    }
+  }
+  const output = {};
+  for (const key of PROBABILITY_LIMIT_KEYS) {
+    if (Object.hasOwn(limits, key)) {
+      output[key] = requireBigInt(limits[key], `limits.${key}`, 0n, U64_MAX);
+    }
+  }
+  return output;
+}
+
+function probabilityFaceArrayToWire(value, label, convert) {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  if (value.length > MAX_PROBABILITY_FACE_SLOTS) {
+    throw new FourFaamWasmError(
+      'resource_limit_exceeded',
+      `${label} exceeds the ${MAX_PROBABILITY_FACE_SLOTS}-slot probability intake limit`,
+    );
+  }
+  if (value.length === 0) throw new RangeError(`${label} must contain at least one face`);
+  requireDenseArray(value, label);
+  return value.map((entry, index) => convert(entry, `${label}[${index}]`, index));
+}
+
+function weightedProbabilityFacesToWire(value) {
+  let totalWeight = 0n;
+  const faces = probabilityFaceArrayToWire(value, 'faces', (entry, label) => {
+    const face = requireObject(entry, label);
+    assertExactOwnKeys(face, ['value', 'weight'], label);
+    const faceValue = BigInt(requireBigInt(face.value, `${label}.value`, I64_MIN, I64_MAX));
+    const weight = BigInt(requireBigInt(face.weight, `${label}.weight`, 1n, U64_MAX));
+    totalWeight += weight;
+    if (totalWeight > U64_MAX) {
+      throw new RangeError('aggregate face weight exceeds the supported u64 range');
+    }
+    return { value: faceValue, weight };
+  });
+  return {
+    faces: faces.map(({ value: faceValue, weight }) => ({
+      value: faceValue.toString(10),
+      weight: weight.toString(10),
+    })),
+    values: faces.map(({ value: faceValue }) => faceValue),
+  };
+}
+
+function parseCanonicalUnboundedUnsigned(value, label) {
+  if (typeof value !== 'string' || !/^(?:0|[1-9][0-9]*)$/.test(value)) {
+    throw new Error(`${label} is not a canonical unsigned decimal string`);
+  }
+  return BigInt(value);
+}
+
+function probabilityFractionFromWire(value, label) {
+  const fraction = requireObject(value, label);
+  assertExactKeys(fraction, ['numerator', 'denominator'], label);
+  const numerator = parseCanonicalUnboundedUnsigned(fraction.numerator, `${label}.numerator`);
+  const denominator = parseCanonicalUnboundedUnsigned(fraction.denominator, `${label}.denominator`);
+  if (
+    denominator === 0n ||
+    numerator > denominator ||
+    greatestCommonDivisor(numerator, denominator) !== 1n
+  ) {
+    throw new Error(`${label} is not a canonical probability fraction`);
+  }
+  return Object.freeze({ numerator, denominator });
+}
+
+function probabilityUsageFromWire(value) {
+  const usage = requireObject(value, 'WASM probability usage');
+  const keys = [
+    'peak_distribution_entries',
+    'peak_intermediate_states',
+    'elementary_operations',
+    'peak_estimated_memory_bytes',
+  ];
+  assertExactKeys(usage, keys, 'WASM probability usage');
+  return Object.freeze(Object.fromEntries(keys.map((key) => [
+    key,
+    parseCanonicalUnsigned(usage[key], `usage.${key}`, U64_MAX),
+  ])));
+}
+
+function finiteProbabilityResultFromWire(value, parseOutcome, minimum, maximum) {
+  const result = requireObject(value, 'WASM finite probability result');
+  assertExactKeys(result, ['probability_version', 'rows', 'failure_mass', 'usage'], 'WASM finite probability result');
+  if (result.probability_version !== 1) {
+    throw new Error('WASM probability result version is unsupported');
+  }
+  const wireRows = requireDenseArray(result.rows, 'WASM probability rows');
+  let previous;
+  const rows = wireRows.map((rowValue, index) => {
+    const label = `probability rows[${index}]`;
+    const row = requireObject(rowValue, label);
+    assertExactKeys(row, ['outcome', 'mass'], label);
+    const outcome = parseOutcome(row.outcome, `${label}.outcome`);
+    if (outcome < minimum || outcome > maximum) {
+      throw new Error(`${label}.outcome is outside the supported result range`);
+    }
+    if (previous !== undefined && outcome <= previous) {
+      throw new Error('WASM probability rows are not in strictly ascending outcome order');
+    }
+    previous = outcome;
+    const mass = probabilityFractionFromWire(row.mass, `${label}.mass`);
+    if (mass.numerator === 0n) throw new Error(`${label}.mass must be positive`);
+    return Object.freeze({ outcome, mass });
+  });
+  const failureMass = probabilityFractionFromWire(result.failure_mass, 'failure_mass');
+  const usage = probabilityUsageFromWire(result.usage);
+  return Object.freeze({
+    probability_version: 1,
+    rows: Object.freeze(rows),
+    failure_mass: failureMass,
+    usage,
+  });
+}
+
+function standardProbabilityOutcome(value, label) {
+  const outcome = parseCanonicalUnsigned(value, label, U128_MAX);
+  if (outcome === 0n) throw new Error(`${label} must be positive`);
+  return outcome;
+}
+
+function numericProbabilityOutcome(value, label) {
+  return parseCanonicalSigned(value, label, I128_MIN, I128_MAX);
+}
+
+function positionProbabilityOutcome(value, label) {
+  return parseCanonicalUnsigned(value, label, U64_MAX);
+}
+
 function exactRationalToWire(value, label) {
   const rational = requireObject(value, label);
   assertExactOwnKeys(rational, ['numerator', 'denominator'], label);
@@ -1438,6 +1583,18 @@ export async function createFourFaamDiceEngine(source) {
     }
   }
 
+  function probabilityRequest(operation, fields, limits) {
+    const wireLimits = probabilityLimitsToWire(limits);
+    const input = {
+      abi_version: ABI_VERSION,
+      op: operation,
+      probability_version: 1,
+      ...fields,
+    };
+    if (wireLimits !== undefined) input.limits = wireLimits;
+    return request(input);
+  }
+
   function createSnapshot(seed, stream = 0n) {
     if (!(seed instanceof Uint8Array)) {
       throw new TypeError('seed must be a Uint8Array');
@@ -1587,6 +1744,78 @@ export async function createFourFaamDiceEngine(source) {
         sides: sidesText,
       });
       return rollResponse(result, count, sides);
+    },
+    /** Analyze the exact finite law of equally likely standard dice. */
+    probabilityStandardDice(count, sides, limits) {
+      const countText = requireBigInt(count, 'count', 1n, U64_MAX);
+      const sidesText = requireBigInt(sides, 'sides', 1n, U64_MAX);
+      const countValue = BigInt(countText);
+      const sidesValue = BigInt(sidesText);
+      const result = probabilityRequest(
+        'probability_standard_dice',
+        { count: countText, sides: sidesText },
+        limits,
+      );
+      return finiteProbabilityResultFromWire(
+        result,
+        standardProbabilityOutcome,
+        countValue,
+        countValue * sidesValue,
+      );
+    },
+    /** Analyze sums over ordered, equally likely numeric face slots. */
+    probabilityNumericFaces(count, faces, limits) {
+      const countText = requireBigInt(count, 'count', 1n, U64_MAX);
+      const faceValues = [];
+      const wireFaces = probabilityFaceArrayToWire(faces, 'faces', (entry, label) => {
+        const value = BigInt(requireBigInt(entry, label, I64_MIN, I64_MAX));
+        faceValues.push(value);
+        return value.toString(10);
+      });
+      const countValue = BigInt(countText);
+      const minimumSum = countValue * faceValues.reduce((left, right) => left < right ? left : right);
+      const maximumSum = countValue * faceValues.reduce((left, right) => left > right ? left : right);
+      const minimum = minimumSum < I128_MIN ? I128_MIN : minimumSum;
+      const maximum = maximumSum > I128_MAX ? I128_MAX : maximumSum;
+      const result = probabilityRequest(
+        'probability_numeric_faces',
+        { count: countText, faces: wireFaces },
+        limits,
+      );
+      return finiteProbabilityResultFromWire(result, numericProbabilityOutcome, minimum, maximum);
+    },
+    /** Analyze sums over ordered weighted numeric face slots. */
+    probabilityWeightedNumericDice(count, faces, limits) {
+      const countText = requireBigInt(count, 'count', 1n, U64_MAX);
+      const plannedFaces = weightedProbabilityFacesToWire(faces);
+      const countValue = BigInt(countText);
+      const minimumFace = plannedFaces.values.reduce((left, right) => left < right ? left : right);
+      const maximumFace = plannedFaces.values.reduce((left, right) => left > right ? left : right);
+      const minimumSum = countValue * minimumFace;
+      const maximumSum = countValue * maximumFace;
+      const minimum = minimumSum < I128_MIN ? I128_MIN : minimumSum;
+      const maximum = maximumSum > I128_MAX ? I128_MAX : maximumSum;
+      const result = probabilityRequest(
+        'probability_weighted_numeric_dice',
+        { count: countText, faces: plannedFaces.faces },
+        limits,
+      );
+      return finiteProbabilityResultFromWire(result, numericProbabilityOutcome, minimum, maximum);
+    },
+    /** Analyze exact probability mass by ordered weighted physical face position. */
+    probabilityWeightedFacePositions(faces, limits) {
+      const plannedFaces = weightedProbabilityFacesToWire(faces);
+      const result = probabilityRequest(
+        'probability_weighted_face_positions',
+        { faces: plannedFaces.faces },
+        limits,
+      );
+      return finiteProbabilityResultFromWire(
+        result,
+        positionProbabilityOutcome,
+        0n,
+        BigInt(plannedFaces.faces.length - 1),
+      );
     },
     /** Parse an FDN v1 expression and return its canonical core-formatted notation. */
     formatExpression(source) {
