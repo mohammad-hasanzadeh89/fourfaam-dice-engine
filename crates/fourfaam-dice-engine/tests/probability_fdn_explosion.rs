@@ -124,7 +124,7 @@ fn pre_bounds_do_not_change_extra_faces_but_post_bounds_do() {
 }
 
 #[test]
-fn expansion_memory_floor_counts_raw_support_once_at_the_frontier_boundary() {
+fn final_scalar_builder_releases_moved_raw_mass_at_the_two_thousand_byte_cap() {
     let expression = pool(
         1,
         PoolFaces::Custom(vec![1, 2]),
@@ -134,7 +134,7 @@ fn expansion_memory_floor_counts_raw_support_once_at_the_frontier_boundary() {
         }],
     );
     let limits = ProbabilityLimits {
-        max_estimated_memory_bytes: Some(2_024),
+        max_estimated_memory_bytes: Some(2_000),
         ..ProbabilityLimits::default()
     };
     let pmf = finite_expression(
@@ -144,12 +144,13 @@ fn expansion_memory_floor_counts_raw_support_once_at_the_frontier_boundary() {
         limits,
         ProbabilityControl::new(),
     )
-    .expect("the one-die frontier fits the reconciled 2,024-byte memory cap");
+    .expect("moved raw masses must not remain charged beside their aggregates");
 
     // Independently enumerate the three equiprobable paths: root 1, and root
     // 2 followed by either physical extra face.
     assert_integer_rows(&pmf, &[(1, q(1, 2)), (3, q(1, 4)), (4, q(1, 4))]);
-    assert!(pmf.usage().peak_estimated_memory_bytes <= 2_024);
+    assert_eq!(pmf.failure_mass(), &q(0, 1));
+    assert!(pmf.usage().peak_estimated_memory_bytes <= 2_000);
 }
 
 #[test]
