@@ -547,3 +547,127 @@ cannot fit becomes `resource_limit_exceeded`, never a truncated result. The
 estimated-memory probability budget is engine accounting, not an allocator or
 process-wide RSS bound. H4A makes no process-wide memory or broader runtime
 support claim.
+
+# Phase 9 H4B — typed 4Faam6 probability statistics
+
+H4B adds the ABI v1 operation `probability_fourfaam6_statistics`. It delegates
+to the canonical `fourfaam6_statistics` analyzer with the bundled
+`standard_profile()`; it does not resolve or sample a second time and does not
+implement a separate 4Faam6 solver. The request describes standard-profile
+options and optional percentage tables, not caller faces or a caller profile.
+It neither reads nor returns a snapshot, consumes RNG, nor applies runtime
+sampling limits.
+
+## Request and Phase 8 configuration shapes
+
+A complete default request is:
+
+```json
+{
+  "abi_version": 1,
+  "op": "probability_fourfaam6_statistics",
+  "probability_version": 1,
+  "configuration": {
+    "target_difficulty": "14",
+    "modifiers": [],
+    "advantage_sources": [],
+    "independent_shifts": [],
+    "natural_criticals_enabled": true,
+    "combined_shift_limit": null
+  }
+}
+```
+
+Both versions are numeric `1`. `configuration` is required and uses the
+existing strict Phase 8 native schema: all six fields shown above are required,
+including explicit `combined_shift_limit: null` for no cap. The target,
+ordered modifier/source/shift values, and any shift-limit bounds are canonical
+signed `i64` decimal strings (`0` or an unpadded signed decimal; no `+`, `-0`,
+leading zeroes, or out-of-range values). Each of the three ordered lists
+accepts at most 256 values. A non-null combined limit is the Phase 8 tagged object
+`{"kind":"symmetric","maximum":"2"}` or
+`{"kind":"asymmetric","lower":"-1","upper":"3"}`; its native
+validation rules still apply.
+
+`percentages` is optional. Omission selects the native defaults:
+`direct = [30,45,60,75,90,100,120,150]` and
+`saving_throw = [150,120,100,90,75,60,45,30]`. When present, the
+`percentages` value has exactly the Phase 8 native v1 object shape below; each
+array must contain exactly eight canonical signed `i128` decimal strings in
+tier 1–8 order:
+
+```json
+{
+  "direct": ["-37", "0", "123", "-5", "200", "17", "-80", "46"],
+  "saving_throw": ["91", "-120", "0", "44", "-33", "180", "7", "-4"]
+}
+```
+
+The two tables are independent. Both are indexed by the **final roller tier**;
+a custom saving-throw table is not inferred by inverting the direct table.
+Explicit `percentages: null` is invalid, not omission. H4B calls the existing
+native configuration and percentage decoders on the original request bytes and
+does not broaden or alter legacy resolve/roll decoding.
+
+Optional `limits` uses the five H1 non-time probability limit fields and their
+H1 semantics: each canonical unsigned decimal `u64` string can only tighten
+its native default, including to zero. Omission uses defaults. No timeout,
+`max_elapsed`, callback, or clock field is accepted. The fixed 65,536-byte
+request/response bounds and no-partial-result policy are unchanged.
+
+## Exact result and axes
+
+Success uses the H1 ABI envelope. `result` contains exactly
+`probability_version`, `joint`, `natural`, `initial`, `final`, `failure_mass`,
+`expected_direct_percentage`, `expected_saving_throw_percentage`, and `usage`.
+Every probability value is an exact H1 fraction object
+`{"numerator":"…","denominator":"…"}` with canonical decimal strings and
+a positive denominator. The arrays have fixed shapes, retain every cell
+including zero-mass cells, and use these axes:
+
+- `joint` is 3 × 8: rows are natural event `None`, `Failure`, `Success`, in
+  that order; columns are final roller tiers 1 through 8 in ascending order.
+- `natural` is the three natural-event marginals in that same order.
+- `initial` and `final` are each eight entries in ascending roller-tier order.
+
+`natural` is marginalized from the joint table. `initial` is the distribution
+before 4Faam6 tier shifts; `final` is after them. These distinguish the natural
+event from the final tier rather than conflating natural and effective
+criticals. The joint table and marginals describe successful histories;
+`failure_mass` is reported separately for reachable sample-dependent profile
+numerical failures; invalid configuration, unsupported analysis, and budget
+exhaustion are errors, not failure mass. Failure mass is never silently
+conditioned away or used to renormalize the successful distributions.
+
+Each expected value is an exact **signed percentage-point expectation**. For each successful history, its final roller tier indexes the selected table,
+and that signed integer entry is weighted into the expectation. Natural event
+does not change the lookup. The direct and saving-throw tables are applied
+independently. The values are not divided by 100, rounded, or conditioned on
+success, and no compatibility effect-tier inversion is applied. For the
+request above, focused host tests check the independent reference counts
+`natural = [1170, 63, 63] / 1296` and both `initial` and `final` tier counts
+`[63, 181, 172, 163, 218, 218, 218, 63] / 1296`; the default expectations
+are exactly `54805/648` and `52085/648` percentage points, respectively.
+
+`usage` contains only the four H1 decimal-string counters:
+`peak_distribution_entries`, `peak_intermediate_states`,
+`elementary_operations`, and `peak_estimated_memory_bytes`; it contains no
+native probability schema version. The estimated-memory count is engine
+accounting, not an allocator or process-wide RSS bound. If a valid response
+exceeds the fixed buffer, H1 returns `resource_limit_exceeded`, never a partial
+statistics object.
+
+## Errors and support boundary
+
+The top-level request must be a strict JSON object. Unknown or duplicate
+fields, missing required request fields (including configuration), and wrong
+top-level shapes are `invalid_request`. A non-object or invalid value in
+`configuration`, or options rejected by the standard profile, is
+`invalid_configuration`; explicit null or an invalid non-object/value in
+`percentages` is `invalid_percentages`. Failure to construct the canonical
+profile is `profile_unavailable`. ABI/probability version, limit, resource,
+execution, and response-capacity failures use the H1 error envelope and policy.
+
+This describes the Rust host transport only. No JavaScript/TypeScript
+probability API, Node.js or browser runtime support, process-wide memory bound,
+or broader runtime-support claim is made here.
