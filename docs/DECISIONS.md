@@ -76,6 +76,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D041 (Phase 9 concrete native probability Serde, reviewed `a991ce4`): v1 analytical die definitions, ordered typed profile keys, and typed 4Faam6 sufficient statistics use checked reconstruction and reuse G1 strict exact-decimal and positional/map conventions. Natural/final marginals are derived from the joint table, unit mass and initial success totals checked on the canonical 1,296-history lattice, and signed expectations checked for lattice and feasible bounds. Diagnosed usage and absent originating tables do not authenticate results. Scalar tags accept matching unsigned Serde indexes as well as names; tested JSON and custom Serde visitor paths, not an external binary codec. See [the Serde guide](phase-9-probability-serde.md).
 
+- D042 (Phase 9 Rust WASM probability foundation, reviewed `4ccddff`): ABI v1 `probability_standard_dice` introduces independent `probability_version: 1` wire DTOs, strict original-byte request and object-only limits decoding. Caller limits can only tighten native defaults; no deadline, callback, RNG or snapshot. Ordered rows, exact signed/unbounded-size decimal fractions, explicit failure mass and decimal usage are written through the fixed buffer without whole-row staging or partial results. A response too large is `resource_limit_exceeded`. Host tests and release WASM build verified; no runtime or JS/TS claim at this slice. See [the WASM probability guide](phase-9-probability-wasm.md).
+
 ## Entry template
 
 - ID / date / phase / status:

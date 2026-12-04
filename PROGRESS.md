@@ -575,6 +575,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H1 attempted repair `d609bcc0-54e6-479` had a zero-turn `UND_ERR_CONNECT_TIMEOUT`, no saved changes; retry `c725c42b-bc9a-4a4` (verified isolated Luna Max) `8bb1cca` → `4ccddff` guards the probability request and raw limits root token before strict original-byte decoding, adds regression controls, and leaves legacy dispatch unchanged. Coordinator locked/offline workspace 470 / wrapper 37 tests, strict workspace Clippy/wrapper Rustdoc, fmt/diff/protected and bare release WASM build passed (`/tmp/fourfaam-p09-h1-final.T0xGt2`; WASM SHA-256 `c82e4faacc9e42c3dd062a2caf732d6d2f63968db01f5b80a0cbf642b55a611d`, compile only). Final independent reviewer `3bf3034b-ac39-481` dispatched from exact `4ccddff`, verified separate detached checkout. H1 remains pending review.
 
+- P09-H1 closed at `4ccddff` (D042). Independent `3bf3034b-ac39-481`, verified isolated Luna Max, confirmed top-level and limits object guards, formerly accepted arrays now rejected, valid reordered/whitespace and zero-cap behavior intact, original bytes and legacy ABI retained. Ten focused host tests and fmt/diff passed; coordinator final matrix above. No WASM runtime or web API claim. H2 universal contract recorded in `task/09-probability.md`.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
