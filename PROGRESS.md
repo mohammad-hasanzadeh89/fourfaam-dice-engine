@@ -517,6 +517,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F1 closed at `e48a3f3` after read-only independent reviewer `cee9830d-efd0-49d` confirmed the scoped release fix and no remaining blocker; 8 mixed meter tests plus full default and mixed (`std,expressions,probability`) package suites, strict mixed Clippy, fmt/diff passed independently. See D037; ordinary APIs unchanged. F2 contract recorded in `task/09-probability.md`, including ordered fixed-size scalar keys and exact sample pool prefix failure handling; F1 is not acceptance of Phase 9.
 
+- P09-F2 dispatched from `f582505` in two verified distinct detached worktrees: production `92146d19-54b8-47f` (probability-only module/ledger plus removal of temporary hook allowances), independent raw-slot fixtures `b6fb7923-2bd1-481` (one integration test file only). Both pinned OpenAI Luna Max, settled API in task record, no shared write paths. F3 remains dependent on a verified F2.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
