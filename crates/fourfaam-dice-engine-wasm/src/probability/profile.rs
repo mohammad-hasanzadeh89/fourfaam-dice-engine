@@ -766,13 +766,14 @@ mod tests {
     }
 
     #[test]
-    fn existing_native_ast_samples_are_not_formatted_and_reparsed() {
+    fn native_profile_with_canonical_source_over_default_parser_limit_is_evaluated() {
         let mut expression_builder = ExpressionBuilder::with_limits(ExpressionLimits::unlimited());
         let root = expression_builder
-            .pool(1, PoolFaces::Custom(vec![7; 2_100]), Vec::new())
+            .pool(1, PoolFaces::Custom(vec![i128::MAX; 110]), Vec::new())
             .unwrap();
         let expression = expression_builder.build(root).unwrap();
         let canonical = format_canonical(&expression).unwrap();
+        // The AST is representable; only its formatted source exceeds the default parser cap.
         assert!(canonical.len() > 4_096);
         assert!(parse(&canonical).is_err());
 
@@ -792,12 +793,15 @@ mod tests {
             .unwrap();
         let profile = serde_json::to_string(&builder.build().unwrap()).unwrap();
         assert!(profile.len() <= 32 * 1024);
-        let output = response(&request(&profile, json!([]), json!([0])));
+        let raw_request = request(&profile, json!([]), json!([0]));
+        assert!(raw_request.len() <= BUFFER_CAPACITY);
+
+        let output = response(&raw_request);
         assert_eq!(output["ok"], true, "{output}");
         assert_eq!(
             output["result"]["rows"],
             json!([{
-                "outcome": [{"integer": "7"}],
+                "outcome": [{"integer": i128::MAX.to_string()}],
                 "mass": {"numerator": "1", "denominator": "1"}
             }])
         );
@@ -1031,45 +1035,73 @@ mod tests {
         assert_eq!(output["error"]["code"], "resource_limit_exceeded");
 
         let mut builder = ProfileBuilder::new("transport.tests", "large-pmf", 1).unwrap();
-        let faces = (0..1_023)
-            .map(|value| value.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
         let sample = builder
-            .add_sample("large", parse(&format!("1d[{faces}]")).unwrap())
+            .add_sample("ordered", parse("2d32").unwrap())
             .unwrap();
-        let value = builder
+        let first = builder
             .add_derived(
-                "value",
+                "first",
                 PureOperation::Index {
                     values: ValueRef::SampleList(sample),
                     index: 0,
                 },
             )
             .unwrap();
+        let second = builder
+            .add_derived(
+                "second",
+                PureOperation::Index {
+                    values: ValueRef::SampleList(sample),
+                    index: 1,
+                },
+            )
+            .unwrap();
         builder
-            .add_output("value", ValueRef::Derived(value))
+            .add_output("first", ValueRef::Derived(first))
+            .unwrap();
+        builder
+            .add_output("second", ValueRef::Derived(second))
             .unwrap();
         let large_profile = serde_json::to_string(&builder.build().unwrap()).unwrap();
-        let request = request(&large_profile, json!([]), json!([0]));
-        let full_response = crate::execute_json(&request);
+        assert!(large_profile.len() <= 32 * 1024);
+        let raw_request = request(&large_profile, json!([]), json!([0, 1]));
+        assert!(raw_request.len() <= BUFFER_CAPACITY);
+
+        let full_response = crate::execute_json(&raw_request);
         assert!(
             matches!(&full_response, Response::FiniteProfileProbabilitySuccess(_)),
             "full response was not a successful PMF: {:?}",
             serde_json::to_value(&full_response).unwrap()
         );
         let full_bytes = serde_json::to_vec(&full_response).unwrap();
-        assert!(full_bytes.len() > BUFFER_CAPACITY);
+        assert!(
+            full_bytes.len() > BUFFER_CAPACITY,
+            "successful full response is only {} bytes (buffer capacity {})",
+            full_bytes.len(),
+            BUFFER_CAPACITY
+        );
         let full_output: Value = serde_json::from_slice(&full_bytes).unwrap();
         assert_eq!(full_output["ok"], true);
-        assert_eq!(
-            full_output["result"]["rows"].as_array().unwrap().len(),
-            1_023
-        );
+        let rows = full_output["result"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 32 * 32);
+        for (index, row) in rows.iter().enumerate() {
+            let first = (index / 32 + 1).to_string();
+            let second = (index % 32 + 1).to_string();
+            assert_eq!(
+                row["outcome"],
+                json!([{"integer": first}, {"integer": second}]),
+                "ordered tuple at row {index}"
+            );
+            assert_eq!(
+                row["mass"],
+                json!({"numerator": "1", "denominator": "1024"}),
+                "mass at row {index}"
+            );
+        }
 
         let mut buffers = Buffers::new();
-        buffers.input[..request.len()].copy_from_slice(&request);
-        buffers.execute(request.len() as u32);
+        buffers.input[..raw_request.len()].copy_from_slice(&raw_request);
+        buffers.execute(raw_request.len() as u32);
         let output: Value = serde_json::from_slice(&buffers.output[..buffers.output_len]).unwrap();
         assert_eq!(output["ok"], false);
         assert_eq!(output["error"]["code"], "resource_limit_exceeded");
