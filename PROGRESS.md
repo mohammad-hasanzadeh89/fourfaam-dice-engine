@@ -703,6 +703,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Phase 10 resumed after owner authorization to finalize package metadata, perform anonymous registry reads, install necessary isolated nonprivileged local tools, run automated audits/runtime checks, and regenerate artifacts; no credentials, push/publication, reservation, purchase or remote creation. Anonymous JSON GET to `https://registry.npmjs.org/fourfaam-dice-engine` and `https://crates.io/api/v1/crates/fourfaam-dice-engine` both HTTP 404 at 2026-12-04 22:31 UTC (`target/p10-resume.S2Watz`). This is no registered listing observed, not a reservation or guarantee. Owner chose npm `fourfaam-dice-engine`. Year is 2026; holder supplied as `[COPYRIGHT HOLDER]`, clarification requested, no final project attribution invented. Continue local packaging and audits independently.
 
+- P10-G Rust automation: installed MIT `cargo-deny 0.22.3` under `target/p10-resume.S2Watz/audit/tools` with isolated empty HOME/CARGO_HOME, locked tool install and no elevated privileges or credentials. Public locked fetch populated only the isolated cache, then `cargo-deny --locked --offline --all-features check licenses bans sources`: licenses and sources pass; concrete `bans FAILED` wildcard private wrapper path dependency at `crates/fourfaam-dice-engine-wasm/Cargo.toml:13` (`target/p10-resume.S2Watz/audit/rust-check.log`). Delegate minimal exact Cargo version constraint; no relaxation of the audit policy or accepted functionality. P10-F private named npm package worker `50031e20-6fcf-40c` at `a248104` is independent.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
