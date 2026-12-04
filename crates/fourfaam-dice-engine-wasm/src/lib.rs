@@ -291,6 +291,7 @@ enum Response {
     FiniteExpressionProbabilitySuccess(probability::FiniteExpressionSuccessResponse),
     ExplodingDieProbabilitySuccess(probability::ExplodingDieSuccessResponse),
     FiniteProfileProbabilitySuccess(probability::FiniteProfileSuccessResponse),
+    FourFaam6StatisticsProbabilitySuccess(Box<probability::FourFaam6StatisticsSuccessResponse>),
     Failure(FailureResponse),
 }
 
@@ -583,6 +584,7 @@ fn execute_json(input: &[u8]) -> Response {
         "probability_finite_expression" => probability::execute_finite_expression(input),
         "probability_exploding_die" => probability::execute_exploding_die(input),
         "probability_finite_profile" => probability::execute_finite_profile(input),
+        "probability_fourfaam6_statistics" => probability::execute_fourfaam6_statistics(input),
         "probability_numeric_faces"
         | "probability_weighted_numeric_dice"
         | "probability_weighted_face_positions" => {
@@ -1502,6 +1504,7 @@ impl Buffers {
                         | Response::FiniteExpressionProbabilitySuccess(_)
                         | Response::ExplodingDieProbabilitySuccess(_)
                         | Response::FiniteProfileProbabilitySuccess(_)
+                        | Response::FourFaam6StatisticsProbabilitySuccess(_)
                 ) =>
             {
                 let resource_limit = Response::failure(

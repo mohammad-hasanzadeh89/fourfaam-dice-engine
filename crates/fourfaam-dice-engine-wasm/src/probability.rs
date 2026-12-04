@@ -15,10 +15,12 @@ use serde::{Deserialize, Serialize, Serializer};
 use super::{ABI_VERSION, ErrorBody, OptionalRawValue, Response};
 
 mod expression;
+mod fourfaam6;
 mod profile;
 mod universal;
 
 pub(super) use expression::{ExplodingDieSuccessResponse, FiniteExpressionSuccessResponse};
+pub(super) use fourfaam6::FourFaam6StatisticsSuccessResponse;
 pub(super) use profile::FiniteProfileSuccessResponse;
 pub(super) use universal::ProbabilitySuccessResponse as UniversalProbabilitySuccessResponse;
 
@@ -221,6 +223,10 @@ pub(super) fn execute_exploding_die(input: &[u8]) -> Response {
 
 pub(super) fn execute_finite_profile(input: &[u8]) -> Response {
     profile::execute(input)
+}
+
+pub(super) fn execute_fourfaam6_statistics(input: &[u8]) -> Response {
+    fourfaam6::execute(input)
 }
 
 pub(super) fn execute(input: &[u8]) -> Response {
