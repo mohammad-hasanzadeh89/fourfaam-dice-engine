@@ -641,6 +641,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5C isolated Luna Max `4ec7276c-67e4-4f7` saved `f05417e` at turn limit → `a33c238`, four authorized JS/TS paths. Coordinator actual Node smoke, syntax/diff and matching release checksum passed; strict TS both modes failed with duplicate local `profileJson` and use-before-declaration of statistics smoke locals (`/tmp/fourfaam-p09-h5c.JxObPa`). Source review found missing per-row repeat-ID consistency required by H5C contract. Targeted repair 1 `1bbc5dad-0bec-4fe` and independent draft reviewer `6412b117-29ee-42f` (other surfaces) dispatched from exact detached candidate. No acceptance or actual cross-target parity claim.
 
+- P09-H6A closed at `5c94adc3cc5acabbdc0fe4afef02800aea476c37`. Independent isolated Luna Max reviewer `5c725d89-23c9-4bb` found no blocker and verified the locked/offline release example, 15 unique cases/all 8 families, byte-identical repeatability, fmt/diff and strict example Clippy. No runtime parity claim. H6B local Node/Firefox driver contract recorded; awaits repaired, reviewed H5C bindings.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
