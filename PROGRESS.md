@@ -639,6 +639,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H6A isolated Luna Max `2dabab11-f717-48a` hit provider `UND_ERR_CONNECT_TIMEOUT` late; saved `9d1fd9d` → `5c94adc`, authorized example only. Coordinator release `cargo run --locked --offline -p fourfaam-dice-engine-wasm --example probability_parity` (with `--release`), two byte-identical direct invocations (15 cases / 8 operations, manifest SHA-256 `691fd0f9f1832e52a2d5c5c5432bf5e6848cf65b6a0031dbbeec07dbf718d4c6`), fmt/diff and strict wrapper Clippy passed (`/tmp/fourfaam-p09-h6a.r86KG4`). Independent reviewer `5c725d89-23c9-4bb` dispatched at exact candidate; H6A not yet closed. H6B still waits for H5C and H6A.
 
+- P09-H5C isolated Luna Max `4ec7276c-67e4-4f7` saved `f05417e` at turn limit → `a33c238`, four authorized JS/TS paths. Coordinator actual Node smoke, syntax/diff and matching release checksum passed; strict TS both modes failed with duplicate local `profileJson` and use-before-declaration of statistics smoke locals (`/tmp/fourfaam-p09-h5c.JxObPa`). Source review found missing per-row repeat-ID consistency required by H5C contract. Targeted repair 1 `1bbc5dad-0bec-4fe` and independent draft reviewer `6412b117-29ee-42f` (other surfaces) dispatched from exact detached candidate. No acceptance or actual cross-target parity claim.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
