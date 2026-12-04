@@ -637,6 +637,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5C `4ec7276c-67e4-4f7` dispatched from `7475b07` in verified isolated Luna Max checkout, four JS/TS paths only. H6A native parity fixture contract committed independently of H5C; direct native host example has disjoint paths and no requirement on H5C JS implementation. H6B consumers wait for both.
 
+- P09-H6A isolated Luna Max `2dabab11-f717-48a` hit provider `UND_ERR_CONNECT_TIMEOUT` late; saved `9d1fd9d` → `5c94adc`, authorized example only. Coordinator release `cargo run --locked --offline -p fourfaam-dice-engine-wasm --example probability_parity` (with `--release`), two byte-identical direct invocations (15 cases / 8 operations, manifest SHA-256 `691fd0f9f1832e52a2d5c5c5432bf5e6848cf65b6a0031dbbeec07dbf718d4c6`), fmt/diff and strict wrapper Clippy passed (`/tmp/fourfaam-p09-h6a.r86KG4`). Independent reviewer `5c725d89-23c9-4bb` dispatched at exact candidate; H6A not yet closed. H6B still waits for H5C and H6A.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
