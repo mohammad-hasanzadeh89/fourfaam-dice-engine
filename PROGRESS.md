@@ -619,6 +619,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H4B closed at reviewed source `46eebad24c069ff6b994739b037160599c96de0d`, guide `ae2690b` (D046). Isolated Luna Max retry `d4e4cb50-9fc6-4a4` saved `932758c` at turn limit; three authorized wrapper paths only. Coordinator locked/offline wrapper/workspace 74/507, strict workspace Clippy/Rustdoc, fmt/diff/protected including core/lock, and bare release WASM passed (`/tmp/fourfaam-p09-h4b-draft.lRXUpD`; SHA-256 `d5b4894f7c1ae2f11bc36d68cc4fb3f0b53de5c62cf6afe9ff2af4c2f31467be`). Isolated Luna Max reviewer `c0a143df-0bdb-47d` found no blockers: 4 focused/74 wrapper/5 independent core statistics tests, strict wrapper Clippy/fmt/diff; confirmed independent baseline `109610/1296`, `104170/1296` and custom `25247/1296`, `49323/1296`. Isolated Luna Max guide worker `67757ff7-4c0d-497` produced docs-only `def9bdb` → `ae2690b`; coordinator checked no source changes and reran all 4 focused tests. No runtime claim. Next: official JS/TS universal probabilities, contract H5A in task record.
 
+- P09-H5A worker `ffdf2f2b-f94a-4d4` dispatched from `85df74bceb637bad13b13c20dcd4c8aa9ca9a636` (isolated detached checkout and Luna Max transcript confirmed). Four universal JS/TS methods and common exact probability marshalling; actual Node smoke and strict TypeScript in both optional-property modes. No Rust, docs, Firefox/native parity, other probability bindings or benchmark assigned in this slice.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
