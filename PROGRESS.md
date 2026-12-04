@@ -551,6 +551,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G1 repair 1 worker `29831ad7-3993-44c` timed out after harness retained `a9e94e4`; integrated `d7a87a3`. Three approved paths only; all six positional visitors, shared validators, early `RejectExtraSeed`, private excess-payload and two integration regression tests. Coordinator fmt/diff/protected, workspace/standalone tests+Clippy, two bare WASM compile and strict Rustdoc green, but combined-feature tests/Clippy stop on test-only `E0308` at `tests/serde_probability.rs:101` (`pmf.usage()` yields a value; assertion borrows expected value), `/tmp/fourfaam-p09-g1-r1.6Hqb6U`. Transport continuation `2a0daabf-41ce-4f3` dispatched from `d7a87a3` for gate completion, no separate substantive repair charged. G2 still pending.
 
+- G1 repair 1 continuation `fd4423d` → `5b05e9a` (`2a0daabf-41ce-4f3`) fixes only the usage assertion type. Coordinator reran fmt/diff/protected, workspace/native matrix tests (282/103/70/126/404/428), all six corresponding strict Clippy configs, strict isolated Rustdoc and both bare WASM compile gates successfully (`/tmp/fourfaam-p09-g1-final.gX0sF2`). Independent final reviewer `2a1837be-9bde-45a` dispatched from exact `5b05e9a` in separate detached worktree. No closure until review; positional verification through JSON arrays/custom Serde visitors is not a tested binary codec.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
