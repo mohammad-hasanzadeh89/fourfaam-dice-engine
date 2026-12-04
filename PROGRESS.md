@@ -617,6 +617,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H4B worker `bdce686e-84d1-43a` dispatched with pinned OpenAI Luna Max, detached at `a8b1cc8d47f4287aa53887dd3367291cbbae345f`. Scope: typed 4Faam6 probability Rust ABI via canonical native adapter, strict configuration/tables and H1 limits, exact joint/marginals/expectations/error contract. No JS/TS or runtime tests assigned in this slice. First dispatch hit zero-turn `UND_ERR_CONNECT_TIMEOUT` with no output or implementation; transport retry, not a repair.
 
+- P09-H4B closed at reviewed source `46eebad24c069ff6b994739b037160599c96de0d`, guide `ae2690b` (D046). Isolated Luna Max retry `d4e4cb50-9fc6-4a4` saved `932758c` at turn limit; three authorized wrapper paths only. Coordinator locked/offline wrapper/workspace 74/507, strict workspace Clippy/Rustdoc, fmt/diff/protected including core/lock, and bare release WASM passed (`/tmp/fourfaam-p09-h4b-draft.lRXUpD`; SHA-256 `d5b4894f7c1ae2f11bc36d68cc4fb3f0b53de5c62cf6afe9ff2af4c2f31467be`). Isolated Luna Max reviewer `c0a143df-0bdb-47d` found no blockers: 4 focused/74 wrapper/5 independent core statistics tests, strict wrapper Clippy/fmt/diff; confirmed independent baseline `109610/1296`, `104170/1296` and custom `25247/1296`, `49323/1296`. Isolated Luna Max guide worker `67757ff7-4c0d-497` produced docs-only `def9bdb` → `ae2690b`; coordinator checked no source changes and reran all 4 focused tests. No runtime claim. Next: official JS/TS universal probabilities, contract H5A in task record.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
