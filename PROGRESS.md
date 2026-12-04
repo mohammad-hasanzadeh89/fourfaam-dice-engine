@@ -521,6 +521,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P09-F2 raw-slot fixtures `b6fb7923-2bd1-481` saved `f64c1fe` from `f582505` (verified OpenAI Luna Max, one new `tests/probability_fdn_profile.rs` file). Review of diff confirms six public tests with manually counted 27-branch ordered projections, empty product, checked-prefix failure `4/9`, lazy pure failure `1/2` vs static error, selection validation, caps and cancellation. Worker ran fmt, no-default zero-test gating/strict fixture Clippy, and 11 existing profile tests; mixed fixture compilation requires the pending API. Kept isolated until production and oracle can be gated together; no positive production result yet.
 
+- P09-F2 draft worker `92146d19-54b8-47f` saved `3d4213d` at turn limit; integrated production `83068b8` and independent fixture `f64c1fe` → `77c1187` for review. Twelve private profile-probability tests passed per worker. Coordinator fmt/diff/protected, workspace tests (282), workspace and isolated probability-only strict Clippy, strict mixed Rustdoc and bare mixed WASM compile passed; mixed integration 5/6 (two equal `[3,3]` oracle branches incorrectly marked `None`, independent `UniqueFrequency(min=2)` gives `Some(3)`); strict mixed Clippy fails `type_complexity` at `fdn_profile.rs:371` and `too_many_arguments` around `:505` (`/tmp/fourfaam-p09-f2.HsV2d6`). No gate waiver. Independent reviewer `e727bc76-2658-43c`, guide `8a7bf570-a6d0-456`, and oracle-only correction `366df5d8-ebb7-4c5` dispatched separately from `77c1187`; wait for source review before combining any production repairs. F3 not yet started.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
