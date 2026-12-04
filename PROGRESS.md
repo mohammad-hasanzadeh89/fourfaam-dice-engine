@@ -473,6 +473,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2D2A oracle retry `869b0bdf-edc0-4d0` (OpenAI `gpt-6-luna`, Max confirmed) ended with a Responses stream error but retained test-only commit `b445f25`, inspected and integrated at `e578fe1`. All eight new independent cases fail solely with the preexisting composition `Unsupported`; D1 explosion (7), bounds (6), and scalar (12) remain green. Fmt, diff check, and strict no-default mixed Clippy passed (`/tmp/fourfaam-p09-d2a-oracles.Sieh7W`). D2A production will use stage-local root boundaries and probability weights independent of survivor length, preserve the D1 fast path, and use the D1 owner accounting for the new path. No Phase 9 acceptance.
 
+- P09-E2D2A production worker `7facb661-f2f1-4d1` running on committed prerequisites `62099d3` in a verified separate detached worktree (OpenAI `gpt-6-luna`, Max confirmed). Scope: repeated bounded explosion with keep/drop, ordered bounds and terminal count, no reroll; independent eight-case oracle frozen. Candidate review and gates pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
