@@ -523,6 +523,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F2 draft worker `92146d19-54b8-47f` saved `3d4213d` at turn limit; integrated production `83068b8` and independent fixture `f64c1fe` → `77c1187` for review. Twelve private profile-probability tests passed per worker. Coordinator fmt/diff/protected, workspace tests (282), workspace and isolated probability-only strict Clippy, strict mixed Rustdoc and bare mixed WASM compile passed; mixed integration 5/6 (two equal `[3,3]` oracle branches incorrectly marked `None`, independent `UniqueFrequency(min=2)` gives `Some(3)`); strict mixed Clippy fails `type_complexity` at `fdn_profile.rs:371` and `too_many_arguments` around `:505` (`/tmp/fourfaam-p09-f2.HsV2d6`). No gate waiver. Independent reviewer `e727bc76-2658-43c`, guide `8a7bf570-a6d0-456`, and oracle-only correction `366df5d8-ebb7-4c5` dispatched separately from `77c1187`; wait for source review before combining any production repairs. F3 not yet started.
 
+- P09-F2 oracle correction `5844457` → `c22db94` (`366df5d8-ebb7-4c5`, confirmed isolated Luna Max) changes only the two equal-3 expected optional values, with counts and production unchanged. Coordinator reran six public tests, fmt/diff, then locked/offline native matrix: probability-only 103, mixed 315, default+probability 334, full 404 (all pass, `/tmp/fourfaam-p09-f2-oracle.iftICD`). Independent source review and the guide are pending; strict mixed Clippy still needs the two structural fixes. No phase acceptance.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
