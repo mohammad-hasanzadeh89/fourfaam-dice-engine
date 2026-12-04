@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         &standard_times,
     ));
 
-    let scalar_source = "2d[0,1]!1kh1";
+    let scalar_source = "2d[0,1]!{1}kh1";
     let scalar_expression = fdn::parse(scalar_source)?;
     let scalar_expression_limits = ExpressionLimits::default();
     let scalar_rounding = RoundingConfig::default();
@@ -61,32 +61,39 @@ fn main() -> Result<(), Box<dyn Error>> {
                 ProbabilityControl::default(),
             )
         },
-        require_composed_scalar_rejection,
+        require_success,
     )?;
-    let scalar_outcome = match scalar_result {
-        Err(ProbabilityError::Unsupported {
-            capability: "finite FDN pool modifiers",
-            reason: "unbounded explosions do not compose with finite pool modifiers",
-        }) => json!({
-            "kind":"solver_failure",
-            "error":{
-                "kind":"unsupported",
-                "capability":"finite FDN pool modifiers",
-                "reason":"unbounded explosions do not compose with finite pool modifiers"
-            }
-        }),
-        Err(error) => return Err(Box::new(error)),
-        Ok(_) => return Err(
-            "composed scalar unexpectedly succeeded; expected the documented unsupported result"
-                .into(),
-        ),
-    };
+    let scalar_pmf = scalar_result?;
+    let scalar_rows = scalar_pmf
+        .rows()
+        .map(|(outcome, mass)| json!({"outcome":outcome.to_string(),"mass":fraction(mass)}))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        scalar_rows,
+        json!([
+            {"outcome":"0","mass":{"numerator":"1","denominator":"4"}},
+            {"outcome":"1","mass":{"numerator":"3","denominator":"4"}}
+        ]),
+        "composed scalar exact sorted outcomes and masses"
+    );
+    assert_eq!(
+        fraction(scalar_pmf.failure_mass()),
+        json!({"numerator":"0","denominator":"1"}),
+        "composed scalar failure mass"
+    );
+    let scalar_row_count = scalar_rows.len();
+    let scalar_outcome = json!({
+        "kind":"finite_pmf",
+        "row_count":scalar_row_count,
+        "rows":scalar_rows,
+        "failure_mass":fraction(scalar_pmf.failure_mass())
+    });
     cases.push(case_record(
         "composed-scalar-2d-custom-exploding-keep-highest",
         "finite_expression",
         json!({"source":scalar_source}),
         scalar_limits,
-        None,
+        Some(scalar_pmf.usage()),
         scalar_outcome,
         &scalar_times,
     ));
@@ -294,22 +301,6 @@ fn require_success<T>(result: &Result<T, ProbabilityError>) -> Result<(), Box<dy
     match result {
         Ok(_) => Ok(()),
         Err(error) => Err(Box::new(*error)),
-    }
-}
-
-fn require_composed_scalar_rejection<T>(
-    result: &Result<T, ProbabilityError>,
-) -> Result<(), Box<dyn Error>> {
-    match result {
-        Err(ProbabilityError::Unsupported {
-            capability: "finite FDN pool modifiers",
-            reason: "unbounded explosions do not compose with finite pool modifiers",
-        }) => Ok(()),
-        Err(error) => Err(format!(
-            "expected the documented composed-scalar unsupported result, got {error:?}"
-        )
-        .into()),
-        Ok(_) => Err("expected composed-scalar unsupported result, but solver succeeded".into()),
     }
 }
 
