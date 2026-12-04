@@ -545,6 +545,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-G1 native fraction/PMF/limits/usage codec worker `6fffa358-f748-441` dispatched from `e409f22` in a verified separate detached worktree, pinned OpenAI Luna Max. Plan: bounded, versioned, precision-preserving generic codec; strict checked reconstruction; decoded usage diagnostic only; no new dependencies or changes to accepted native Serde contracts. G2 concrete types and web transport await this foundation.
 
+- P09-G1 draft `a179764` → `7ef5f90` (`6fffa358-f748-441`, verified Luna Max), four authorized files only. Added native v1 PMF/limits/usage and fraction field adapter with strict row/decimal bounds and default-budget shared reconstruction, no dependency change. Coordinator fmt/diff/protected, workspace/native matrix tests (282/103/70/124/402/426 for workspace/probability/Serde/probability+Serde/mixed/full), strict workspace/standalone Clippy, strict isolated Rustdoc and two bare WASM compiles passed. Isolated probability+Serde, mixed and full strict Clippy fail at `serde_probability.rs:1017,1061` (`collapsible_if`); logs `/tmp/fourfaam-p09-g1.lT2l50`. Independent reviewer `f5f1d323-7652-4be` dispatched from committed draft, verified detached isolation; await resource/invariant audit before targeted repairs. G2 not started.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
