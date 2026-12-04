@@ -607,6 +607,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H4A initial worker `0a8c643b-b896-42d` (verified isolated Luna Max) hit turn limit; `c221056` → draft `ae97946` (four authorized wrapper paths). Coordinator fmt/diff and strict workspace Clippy passed; wrapper 67 passed/1 failed (oversized-response fixture at `probability/profile.rs:1047`), logs `/tmp/fourfaam-p09-h4a.FLa0uS`. Draft rebuilds the decoded profile and canonical-format/reparses samples to obtain opaque `OutputId`s, which can reject a valid opaque AST and duplicates work. Targeted repair 1 `1ec990f5-baa2-44b` to add narrowly scoped checked native `Profile::output_id` lookup and remove reconstruction, and fix oversized-response fixture without weakening it. Independent reviewer `106fe579-78d2-452` auditing remaining scope and docs worker `509cc8b7-659a-43e` dispatched from same draft. No H4A acceptance or runtime result.
 
+- Independent H4A reviewer `106fe579-78d2-452` (verified isolated Luna Max at `ae97946`) found no additional reproducible defect in strict original-byte shapes, aggregate intake, native delegation, streamed responses or legacy handlers. Fmt and strict wrapper Clippy passed; unfiltered wrapper 67 pass/1 known overflow-fixture failure, filtered 67 pass, native default package tests pass. A filter selected zero native probability profile tests and is not gate evidence. Assigned repair and docs still pending; nothing accepted.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
