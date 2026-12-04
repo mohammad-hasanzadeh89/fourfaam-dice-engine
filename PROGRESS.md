@@ -565,6 +565,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G2 initial gate continuation `03e96880-abab-4b4` timed out after retaining `1b0882a`; verified Luna Max and integrated as `c94d158`. Four allowed paths; cfg, fmt and runnable early-rejection unit fixture, no production wire changes. Coordinator fmt/diff/protected plus locked/offline native `probability,serde`/`probability,expressions`/combined/full tests (126/324/410/434) and all four corresponding strict Clippy configs passed (`/tmp/fourfaam-p09-g2-build.6HyjSl`). Targeted semantic repair 1 `52c8458c-7462-428` dispatched from exact `c94d158` in a verified separate detached worktree to address independently reproduced numeric enum identifier issue. Final review and closure pending.
 
+- G2 repair 1 `c241104` → `a991ce4` (`52c8458c-7462-428`, verified isolated Luna Max), narrow scalar-name/unsigned-index visitor, custom numeric enum regression with invalid-tag payload guard, and contract note. Coordinator workspace/isolated `probability,serde`/`probability,expressions`/combined/full tests 282/126/324/411/435 and corresponding strict Clippy, both strict isolated docs and bare WASM compile gates, fmt/diff/protected passed (`/tmp/fourfaam-p09-g2-final.9ev8Ad`). Final independent reviewer `c28d7fb4-0b8b-426` dispatched from exact `a991ce4` with detached checkout verified. No closure until review; custom enum tests are not a tested binary codec.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
