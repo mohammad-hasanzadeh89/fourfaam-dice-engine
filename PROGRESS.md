@@ -563,6 +563,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent G2 reviewer `20295fd2-804f-4df` (verified isolated Luna Max at `20c15b5`) confirmed 5 concrete + 12 G1 JSON integration tests, and reproduced integer Serde enum identifier `0` rejection in `ProfileScalar` via a custom `EnumAccess` probe (`/tmp/g2-wire-probe`, not a binary format). `serialize_newtype_variant` emits indexes 0–2 as well as names; the tag visitor only accepts strings (`serde_probability_concrete.rs:132–152,304–305` in draft). Plan targeted repair after mechanical continuation, with regression using a non-human-readable enum access seed and strict rejection of out-of-range tags. Reviewer also reproduced strict probability+expressions without Serde lint failures from ungated codec helpers; steered `03e96880-abab-4b4` to cover that config as part of build completion. Neither G2 nor Phase 9 is accepted.
 
+- G2 initial gate continuation `03e96880-abab-4b4` timed out after retaining `1b0882a`; verified Luna Max and integrated as `c94d158`. Four allowed paths; cfg, fmt and runnable early-rejection unit fixture, no production wire changes. Coordinator fmt/diff/protected plus locked/offline native `probability,serde`/`probability,expressions`/combined/full tests (126/324/410/434) and all four corresponding strict Clippy configs passed (`/tmp/fourfaam-p09-g2-build.6HyjSl`). Targeted semantic repair 1 `52c8458c-7462-428` dispatched from exact `c94d158` in a verified separate detached worktree to address independently reproduced numeric enum identifier issue. Final review and closure pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
