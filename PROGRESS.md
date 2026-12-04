@@ -603,6 +603,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H3 closed at `d2593d3` with corrected docs `0536f4b` (D044). Independent `79e93023-3465-4b1` verified isolated Luna Max, 61 wrapper tests and fmt/diff. Confirmed source/AST `10001d1` exact law, ordinary `10000d1`/`10001d1` boundary, analysis zero-cap control, strict rounding and compact error semantics. No blocking source defect; guide caveat in reviewer checkout since fixed by docs-only commit. Coordinator matrix above; no runtime claim. Next H4A generic finite profile transport with recorded contract.
 
+- P09-H4A worker `0a8c643b-b896-42d` dispatched from `ca453ee`, OpenAI Luna Max pinned and separate detached checkout confirmed. Scope: strict bounded generic finite profile Rust ABI with ordered scalar projection, no changes to legacy profile wire or sampling. Typed standard statistics and official JS/TS remain separate.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
