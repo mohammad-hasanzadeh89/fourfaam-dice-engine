@@ -593,6 +593,10 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H3 mechanical continuation `b1ad8974-3cbc-44e` (verified isolated Luna Max) `72f4e7d` → `4786dea`: derives default and passes compact `ErrorBody` through helpers instead of the large `Response` enum, preserving probability error codes/messages and legacy ABI. Coordinator fmt/diff/protected plus locked/offline workspace tests, strict workspace Clippy/wrapper Rustdoc and release bare WASM rebuild passed (`/tmp/fourfaam-p09-h3-lint.EWvstd`; SHA-256 `562fdd1f55d2db4c6159ddd5216ba5e51b46a29abf821062529d1742cfd70035`, compile only). Independent review and guide remain pending.
 
+- H3 guide draft `189abd0` → `7f247e8` (`7833c089-1121-47e`, verified isolated Luna Max), docs-only; worker parsed nine JSON examples and passed three focused wrapper runs (13/4/3). Its report and text claimed unknown rounding fields were ignored, but direct verification shows `#[serde(deny_unknown_fields)]` on `RoundingRequest` and strict `from_str` on original raw object on both `f6a895b` and `4786dea`. Docs-only factual correction `0008fb3a-8356-43f` dispatched from `7f247e8`; the caveat is not accepted. Independent source review still pending.
+
+- Independent H3 review `fa881c3d-d957-40a` (verified isolated Luna Max at `f6a895b`) passed 60 wrapper tests but found inherited runtime sampling limits: default source/AST validation rejects `10001d1` at 10,000 logical draws, while independent native probe without that cap yields exact mass 1 at 10001, zero failure. Native validator/parser also apply raw-call and sampling work minima from the default dice policy. Targeted repair 1 `c9606b18-01fc-436` dispatched from `7f247e8` to use one structural-default/roll-caps-disabled H3 limits constructor for parse and analysis and prove source/AST parity. Docs correction steered to distinguish structural and sampling policy. H3 remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
