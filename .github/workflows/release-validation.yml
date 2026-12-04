@@ -1,0 +1,162 @@
+name: Release validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native ${{ matrix.platform }} / ${{ matrix.features }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Explicit native runner labels; see the official GitHub-hosted runner
+        # reference for their OS and architecture mappings:
+        # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+        platform: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15]
+        features: [default, minimal, full]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      - name: Assert native OS and architecture; record tool versions
+        shell: bash
+        env:
+          RUNNER_LABEL: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          case "$RUNNER_LABEL" in
+            ubuntu-24.04) expected_os=Linux; expected_arch=X64; expected_host=x86_64-unknown-linux-gnu ;;
+            ubuntu-24.04-arm) expected_os=Linux; expected_arch=ARM64; expected_host=aarch64-unknown-linux-gnu ;;
+            windows-2025) expected_os=Windows; expected_arch=X64; expected_host=x86_64-pc-windows-msvc ;;
+            macos-15) expected_os=macOS; expected_arch=ARM64; expected_host=aarch64-apple-darwin ;;
+            *) echo "unexpected runner label: $RUNNER_LABEL" >&2; exit 2 ;;
+          esac
+          observed_host="$(rustc -vV | sed -n 's/^host: //p')"
+          printf 'Runner label: %s; observed runner: %s/%s; Rust host target: %s\n' \
+            "$RUNNER_LABEL" "$RUNNER_OS" "$RUNNER_ARCH" "$observed_host"
+          [[ "$RUNNER_OS" == "$expected_os" ]]
+          [[ "$RUNNER_ARCH" == "$expected_arch" ]]
+          [[ "$observed_host" == "$expected_host" ]]
+          rustc --version --verbose
+          cargo --version --verbose
+
+      - name: Test isolated core feature preset and native deterministic goldens
+        shell: bash
+        env:
+          FEATURE_SET: ${{ matrix.features }}
+        run: |
+          set -euo pipefail
+          case "$FEATURE_SET" in
+            default)
+              cargo test --locked -p fourfaam-dice-engine
+              cargo test --locked -p fourfaam-dice-engine --test sampling_golden
+              cargo test --locked -p fourfaam-dice-engine --test rng_golden
+              ;;
+            minimal)
+              cargo test --locked -p fourfaam-dice-engine --no-default-features
+              cargo test --locked -p fourfaam-dice-engine --no-default-features --test sampling_golden
+              ;;
+            full)
+              cargo test --locked -p fourfaam-dice-engine --no-default-features --features full
+              cargo test --locked -p fourfaam-dice-engine --no-default-features --features full --test sampling_golden
+              cargo test --locked -p fourfaam-dice-engine --no-default-features --features full --test rng_golden
+              ;;
+            *)
+              echo "unknown core feature preset: $FEATURE_SET" >&2
+              exit 2
+              ;;
+          esac
+
+  web-linux-x64:
+    name: Web WASM, Node, Firefox (Linux x64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain and WASM target
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install pinned Node.js runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+
+      - name: Assert Linux x64 and required runtimes; record tool versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_OS" == Linux ]]
+          [[ "$RUNNER_ARCH" == X64 ]]
+          observed_host="$(rustc -vV | sed -n 's/^host: //p')"
+          [[ "$observed_host" == x86_64-unknown-linux-gnu ]]
+          [[ "$(node --version)" == v22.14.0 ]]
+          command -v firefox >/dev/null || {
+            echo 'Firefox must be preinstalled on the hosted runner; parity validation will not be skipped.' >&2
+            exit 1
+          }
+          rustc --version --verbose
+          cargo --version --verbose
+          node --version
+          firefox --version
+          rustup target list --installed | grep -Fxq wasm32-unknown-unknown
+
+      - name: Fetch locked Rust dependencies
+        run: cargo fetch --locked
+
+      - name: Run 433-byte core legacy bare-WASM smoke
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          output="$(./scripts/phase-1-wasm-smoke.sh)"
+          printf '%s\n' "$output"
+          grep -Fq 'compared 433 report bytes' <<< "$output"
+
+      - name: Build release bare WASM
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: >-
+          cargo build --locked --offline --release --target wasm32-unknown-unknown
+          -p fourfaam-dice-engine-wasm --lib
+
+      - name: Run actual Node.js release-WASM smoke
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: >-
+          node crates/fourfaam-dice-engine-wasm/js/node-smoke.mjs
+          target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm
+
+      - name: Produce native parity manifest
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/probability-parity-manifest.json"
+          cargo run --locked --offline --release -p fourfaam-dice-engine-wasm \
+            --example probability_parity > "$manifest"
+          test -s "$manifest"
+          echo "PROBABILITY_PARITY_MANIFEST=$manifest" >> "$GITHUB_ENV"
+
+      - name: Run Node and headless Firefox parity against native manifest
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          firefox_path="$(command -v firefox)"
+          node crates/fourfaam-dice-engine-wasm/js/probability-parity-node.mjs \
+            --wasm target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm \
+            --manifest "$PROBABILITY_PARITY_MANIFEST" \
+            --firefox "$firefox_path"
