@@ -597,6 +597,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent H3 review `fa881c3d-d957-40a` (verified isolated Luna Max at `f6a895b`) passed 60 wrapper tests but found inherited runtime sampling limits: default source/AST validation rejects `10001d1` at 10,000 logical draws, while independent native probe without that cap yields exact mass 1 at 10001, zero failure. Native validator/parser also apply raw-call and sampling work minima from the default dice policy. Targeted repair 1 `c9606b18-01fc-436` dispatched from `7f247e8` to use one structural-default/roll-caps-disabled H3 limits constructor for parse and analysis and prove source/AST parity. Docs correction steered to distinguish structural and sampling policy. H3 remains open.
 
+- H3 targeted repair 1 `4aae0a5` → `d2593d3` (`c9606b18-01fc-436`, verified isolated Luna Max), structural defaults plus disabled sampling-only roll work/logical draws/raw RNG calls for H3 source/AST/analytical validation. `10001d1` exact source/AST parity regression, native probability budget and ordinary roll controls, explicit strict rounding extra-key check. Coordinator locked/offline workspace 494/wrapper 61, strict workspace Clippy/wrapper Rustdoc, fmt/diff/protected and bare release WASM build passed (`/tmp/fourfaam-p09-h3-final.OI3GjY`; SHA-256 `f44a1c80b7d1932ae56ef79572d5480adcc989c34f33879b61af65c4f352f360`, compile only). Final independent reviewer `79e93023-3465-4b1` dispatched from exact `d2593d3`, separate detached checkout confirmed. Docs correction and review pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
