@@ -314,7 +314,7 @@ fn reject_pool_modifiers(
                 _ => {}
             }
         }
-        if has_reroll && explosion_count > 0 {
+        if has_reroll && has_unbounded_explosion {
             return Err(ProbabilityError::Unsupported {
                 capability: "FDN reroll with selection or explosion",
                 reason: "finite reroll analysis composes with selection but not explosions",
@@ -401,9 +401,19 @@ fn analyze_pool(
             _ => {}
         }
     }
+    if has_explosion && has_reroll {
+        return super::fdn_explosion_composed::analyze_pool(
+            pool,
+            node,
+            slots_memory,
+            retained_pmf_memory,
+            tracker,
+        );
+    }
     if has_explosion && (has_selection || explosion_count > 1) {
         return super::fdn_explosion_composed::analyze_pool(
             pool,
+            node,
             slots_memory,
             retained_pmf_memory,
             tracker,
