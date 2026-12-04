@@ -675,6 +675,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent H7B reviewer `f3f8a69a-a5da-485` passed syntax/diff and actual Node seven case groups at `40be95c`, but found one P2 benchmark-gate gap: TD14 checked shapes, normalization and marginals derived from the same joint, not known exact native/reference expectations. H7B R1 `662ee628-bef7-455` dispatched from `4a5e9ea` to pin exact expectations and independently specified marginal law outside timing. No production solver/binding defect; H7B not closed until the stricter benchmark passes review.
 
+- P09-H7C guide worker `690b2a08-83e0-4d7` saved `27c869a`, integrated as `9c77ae5` (new `docs/phase-9-probability-validation.md`, link from WASM guide). Coordinator checked scoped diff, reproduction commands and recorded report/manifest hashes. Timing tables are historical measurements from the named original runs; the pending H7B stricter TD14 validation is separate. Independent guide review `11a1cfee-1a57-4ae` dispatched from `9c77ae5`.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
