@@ -28,7 +28,12 @@ mod fdn_selection;
 mod fourfaam6;
 mod infinite;
 pub(crate) mod memory;
+#[cfg(feature = "serde")]
+mod serde_probability;
 mod universal;
+
+#[cfg(feature = "serde")]
+pub use self::serde_probability::serde_fraction;
 
 use alloc::vec::Vec;
 use core::{cmp::Ordering, ops::ControlFlow, time::Duration};
