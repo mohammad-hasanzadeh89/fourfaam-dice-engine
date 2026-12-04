@@ -70,10 +70,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect::<Vec<_>>();
     assert_eq!(
         scalar_rows,
-        json!([
-            {"outcome":"0","mass":{"numerator":"1","denominator":"4"}},
-            {"outcome":"1","mass":{"numerator":"3","denominator":"4"}}
-        ]),
+        [
+            json!({"outcome":"0","mass":{"numerator":"1","denominator":"4"}}),
+            json!({"outcome":"1","mass":{"numerator":"3","denominator":"4"}}),
+        ],
         "composed scalar exact sorted outcomes and masses"
     );
     assert_eq!(
