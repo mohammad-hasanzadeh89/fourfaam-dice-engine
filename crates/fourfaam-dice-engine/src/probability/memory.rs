@@ -41,6 +41,18 @@ pub(crate) enum MemorySlot {
     PmfScratch,
     #[cfg(feature = "expressions")]
     SelectionScratch,
+    #[cfg(feature = "expressions")]
+    ConditionalSupport,
+    #[cfg(feature = "expressions")]
+    ConditionalScratch,
+    #[cfg(feature = "expressions")]
+    ConditionalDenominator,
+    #[cfg(feature = "expressions")]
+    ConditionalScale,
+    #[cfg(feature = "expressions")]
+    ConditionalPower,
+    #[cfg(feature = "expressions")]
+    ConditionalNextDenominator,
     PmfResult,
 }
 
