@@ -643,6 +643,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H6A closed at `5c94adc3cc5acabbdc0fe4afef02800aea476c37`. Independent isolated Luna Max reviewer `5c725d89-23c9-4bb` found no blocker and verified the locked/offline release example, 15 unique cases/all 8 families, byte-identical repeatability, fmt/diff and strict example Clippy. No runtime parity claim. H6B local Node/Firefox driver contract recorded; awaits repaired, reviewed H5C bindings.
 
+- P09-H5C targeted repair 1 `1bbc5dad-0bec-4fe` saved `8f7f83f` → `bd131f66246a32ef0ec355bcb4b56d95250ecbff`. Scope: repeated-ID equality per row (negative malformed response and positive real WASM), and TS smoke declarations without weakening type checks. Coordinator actual Node, strict TS both modes, syntax/diff/protected and bare release rebuild with unchanged checksum all passed (`/tmp/fourfaam-p09-h5c-r1.FhV0ZP`). Independent final repair reviewer `f9378c40-b039-49a` at exact detached candidate; draft review remains pending. Not accepted.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
