@@ -98,7 +98,7 @@ fn positional_struct_sequences_decode_nested_pmf_fraction_usage_and_limits_durat
     assert_eq!(pmf.failure_mass(), &q(1, 2));
     assert_eq!(
         pmf.usage(),
-        &ProbabilityUsage {
+        ProbabilityUsage {
             peak_distribution_entries: 1,
             peak_intermediate_states: 2,
             elementary_operations: 3,
