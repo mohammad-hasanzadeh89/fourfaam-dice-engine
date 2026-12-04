@@ -623,6 +623,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5A isolated Luna Max worker `ffdf2f2b-f94a-4d4` saved `0001843` → `ca651f97749904be4a0495edb161a0744fa97b42` (four authorized JS/TS files). Coordinator locked/offline release WASM, actual Node v26.13.0 smoke, strict TS 5.9.3 both optional modes, syntax, diff and unchanged protected sources passed (`/tmp/fourfaam-p09-h5a.C8Jt6o`); artifact SHA-256 unchanged from H4B. Final isolated Luna Max reviewer `397b1963-490a-4e9` at candidate; not closed pending report. H5B scalar and analytical JS/TS contract prepared in task record, with dependent dispatch after H5A review.
 
+- P09-H5A reviewer `397b1963-490a-4e9` hit `UND_ERR_CONNECT_TIMEOUT` mid-run with no verdict; independent isolated Luna Max retry `4d64bda0-9030-443` detached at `9f19768`, source-identical to `ca651f9`. H5C profile/statistics JS contract recorded ahead of sequential implementation; no additional claims or acceptance while H5A review is outstanding.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
