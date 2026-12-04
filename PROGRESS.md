@@ -485,6 +485,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - D2B oracle-only worker `b067b8e4-f465-433` reached its turn limit with saved test commit `7a256a9`, integrated at `3d7f0fb`. All six independent positive fixtures fail solely at the expected existing reroll/explosion `Unsupported`, after oracle assertions. Examples: duplicate-slot recursive masses `4/15, 3/5, 2/15`; mixed once-only/discarded history `1023/1024, 1/1024`; append-order checked failure `31/32` versus in-place comparator `119/128`. Stale explicit unsupported tests now use valid unbounded combinations while preserving validation and cross-pool checks. Coordinator bounds/scalar/reroll/D2A tests 42 passed; fmt, diff and strict no-default mixed Clippy passed (`/tmp/fourfaam-p09-d2b-oracles.CeEbWj`). Independent oracle inputs and expected results are frozen before production.
 
+- D2B production worker `121aec34-c512-4d6` dispatched at committed baseline `2ff9316` in a verified separate detached worktree, pinned OpenAI Luna Max. Scope: once-only and terminating recursive reroll with repeated bounded stages and variable active cardinality, preserving D1/non-explosion paths, history law and composed budget ownership. No production result or acceptance yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
