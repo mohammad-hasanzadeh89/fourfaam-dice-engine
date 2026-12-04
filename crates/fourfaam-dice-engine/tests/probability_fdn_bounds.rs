@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use fourfaam_dice_engine::exact::{ExactRational, RoundingConfig};
 use fourfaam_dice_engine::fdn::{
     BinaryOperator, Condition, Expression, ExpressionBuilder, ExpressionLimits, FaceBound,
-    PoolFaces, PoolModifier,
+    PoolFaces, PoolModifier, RerollMode,
 };
 use fourfaam_dice_engine::probability::{
     BigInt, ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError, ProbabilityLimits,
@@ -222,6 +222,10 @@ fn unsupported_suffixes_are_rejected_after_supported_modifiers_and_across_pools(
         vec![
             PoolModifier::FaceBound(FaceBound::Minimum(2)),
             PoolModifier::KeepHighest(1),
+            PoolModifier::Reroll {
+                mode: RerollMode::Once,
+                condition: Condition::equal(1),
+            },
             PoolModifier::Explode {
                 condition: None,
                 max_extra_rolls: Some(1),
@@ -237,7 +241,7 @@ fn unsupported_suffixes_are_rejected_after_supported_modifiers_and_across_pools(
             ProbabilityControl::new(),
         ),
         Err(ProbabilityError::Unsupported {
-            capability: "finite FDN pool modifiers",
+            capability: "FDN reroll with selection or explosion",
             ..
         })
     ));
@@ -256,6 +260,10 @@ fn unsupported_suffixes_are_rejected_after_supported_modifiers_and_across_pools(
             PoolFaces::Standard { sides: 6 },
             vec![
                 PoolModifier::KeepHighest(1),
+                PoolModifier::Reroll {
+                    mode: RerollMode::Once,
+                    condition: Condition::equal(1),
+                },
                 PoolModifier::Explode {
                     condition: None,
                     max_extra_rolls: Some(1),
@@ -274,7 +282,7 @@ fn unsupported_suffixes_are_rejected_after_supported_modifiers_and_across_pools(
             ProbabilityControl::new(),
         ),
         Err(ProbabilityError::Unsupported {
-            capability: "finite FDN pool modifiers",
+            capability: "FDN reroll with selection or explosion",
             ..
         })
     ));

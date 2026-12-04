@@ -8,7 +8,7 @@ use fourfaam_dice_engine::exact::{
 };
 use fourfaam_dice_engine::fdn::{
     BinaryOperator, Expression, ExpressionBuilder, ExpressionLimits, Function, PoolFaces,
-    PoolModifier, UnaryOperator,
+    PoolModifier, RerollMode, UnaryOperator,
 };
 use fourfaam_dice_engine::probability::{
     BigInt, ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError, ProbabilityLimits,
@@ -637,6 +637,10 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
             PoolFaces::Standard { sides: 6 },
             vec![
                 PoolModifier::KeepHighest(1),
+                PoolModifier::Reroll {
+                    mode: RerollMode::Once,
+                    condition: fourfaam_dice_engine::fdn::Condition::equal(1),
+                },
                 PoolModifier::Explode {
                     condition: None,
                     max_extra_rolls: Some(1),
@@ -654,7 +658,7 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
             ProbabilityControl::new(),
         ),
         Err(ProbabilityError::Unsupported {
-            capability: "finite FDN pool modifiers",
+            capability: "FDN reroll with selection or explosion",
             ..
         })
     ));
@@ -714,9 +718,9 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
                         condition: None,
                         max_extra_rolls: Some(1),
                     },
-                    PoolModifier::Explode {
-                        condition: None,
-                        max_extra_rolls: None,
+                    PoolModifier::Reroll {
+                        mode: RerollMode::Once,
+                        condition: fourfaam_dice_engine::fdn::Condition::equal(1),
                     },
                 ],
             )
@@ -733,7 +737,7 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
     assert!(matches!(
         unsupported,
         Err(ProbabilityError::Unsupported {
-            capability: "finite FDN pool modifiers",
+            capability: "FDN reroll with selection or explosion",
             ..
         })
     ));
