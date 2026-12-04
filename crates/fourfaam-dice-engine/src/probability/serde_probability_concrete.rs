@@ -274,11 +274,60 @@ mod expressions {
         }
     }
 
-    field_enum!(ScalarVariant {
-        Integer => "integer",
-        Boolean => "boolean",
-        OptionalInteger => "optional_integer"
-    });
+    enum ScalarVariant {
+        Integer,
+        Boolean,
+        OptionalInteger,
+    }
+
+    impl<'de> Deserialize<'de> for ScalarVariant {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            struct ScalarVariantVisitor;
+            impl ScalarVariantVisitor {
+                fn from_index<E: de::Error>(index: u128) -> Result<ScalarVariant, E> {
+                    match index {
+                        0 => Ok(ScalarVariant::Integer),
+                        1 => Ok(ScalarVariant::Boolean),
+                        2 => Ok(ScalarVariant::OptionalInteger),
+                        _ => Err(E::custom("unknown profile scalar variant index")),
+                    }
+                }
+            }
+            impl Visitor<'_> for ScalarVariantVisitor {
+                type Value = ScalarVariant;
+                fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    formatter.write_str("a profile scalar name or unsigned variant index")
+                }
+                fn visit_str<E: de::Error>(self, value: &str) -> Result<ScalarVariant, E> {
+                    match value {
+                        "integer" => Ok(ScalarVariant::Integer),
+                        "boolean" => Ok(ScalarVariant::Boolean),
+                        "optional_integer" => Ok(ScalarVariant::OptionalInteger),
+                        _ => Err(E::custom("unknown profile scalar tag")),
+                    }
+                }
+                fn visit_u8<E: de::Error>(self, value: u8) -> Result<ScalarVariant, E> {
+                    Self::from_index(value.into())
+                }
+                fn visit_u16<E: de::Error>(self, value: u16) -> Result<ScalarVariant, E> {
+                    Self::from_index(value.into())
+                }
+                fn visit_u32<E: de::Error>(self, value: u32) -> Result<ScalarVariant, E> {
+                    Self::from_index(value.into())
+                }
+                fn visit_u64<E: de::Error>(self, value: u64) -> Result<ScalarVariant, E> {
+                    Self::from_index(value.into())
+                }
+                fn visit_u128<E: de::Error>(self, value: u128) -> Result<ScalarVariant, E> {
+                    Self::from_index(value)
+                }
+            }
+            deserializer.deserialize_identifier(ScalarVariantVisitor)
+        }
+    }
 
     struct ProfileScalarSeed<'a> {
         budget: &'a mut DecimalByteBudget,

@@ -231,6 +231,294 @@ fn profile_outcome_and_scalars_preserve_order_duplicates_null_and_i128_extrema()
     assert!(serde_json::from_str::<ProfileScalar>("{}").is_err());
 }
 
+mod numeric_scalar_variant_tests {
+    use core::cell::Cell;
+
+    use serde::Deserialize;
+    use serde::de::{self, DeserializeSeed, Deserializer, EnumAccess, VariantAccess, Visitor};
+
+    use super::ProfileScalar;
+
+    enum IdentifierValue {
+        U32(u32),
+        I32(i32),
+        Text(&'static str),
+    }
+
+    struct IdentifierDeserializer(IdentifierValue);
+    impl<'de> Deserializer<'de> for IdentifierDeserializer {
+        type Error = serde_json::Error;
+
+        fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            match self.0 {
+                IdentifierValue::U32(value) => visitor.visit_u32(value),
+                IdentifierValue::I32(value) => visitor.visit_i32(value),
+                IdentifierValue::Text(value) => visitor.visit_str(value),
+            }
+        }
+
+        fn deserialize_identifier<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            self.deserialize_any(visitor)
+        }
+
+        fn is_human_readable(&self) -> bool {
+            false
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+            byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
+            ignored_any
+        }
+    }
+
+    enum ScalarPayload {
+        Integer(&'static str),
+        Boolean(bool),
+        OptionalNone,
+        OptionalSome(&'static str),
+    }
+
+    struct ScalarDeserializer<'a> {
+        identifier: IdentifierValue,
+        payload: ScalarPayload,
+        payload_read: &'a Cell<bool>,
+    }
+
+    impl<'de> Deserializer<'de> for ScalarDeserializer<'_> {
+        type Error = serde_json::Error;
+
+        fn deserialize_any<V>(self, _visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            Err(de::Error::custom("expected a scalar enum"))
+        }
+
+        fn deserialize_enum<V>(
+            self,
+            _name: &'static str,
+            _variants: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            visitor.visit_enum(ScalarEnumAccess {
+                identifier: self.identifier,
+                payload: self.payload,
+                payload_read: self.payload_read,
+            })
+        }
+
+        fn is_human_readable(&self) -> bool {
+            false
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+            byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct
+            identifier ignored_any
+        }
+    }
+
+    struct ScalarEnumAccess<'a> {
+        identifier: IdentifierValue,
+        payload: ScalarPayload,
+        payload_read: &'a Cell<bool>,
+    }
+
+    impl<'de, 'a> EnumAccess<'de> for ScalarEnumAccess<'a> {
+        type Error = serde_json::Error;
+        type Variant = ScalarVariantAccess<'a>;
+
+        fn variant_seed<V>(self, seed: V) -> Result<(V::Value, Self::Variant), Self::Error>
+        where
+            V: DeserializeSeed<'de>,
+        {
+            let variant = seed.deserialize(IdentifierDeserializer(self.identifier))?;
+            Ok((
+                variant,
+                ScalarVariantAccess {
+                    payload: self.payload,
+                    payload_read: self.payload_read,
+                },
+            ))
+        }
+    }
+
+    struct ScalarVariantAccess<'a> {
+        payload: ScalarPayload,
+        payload_read: &'a Cell<bool>,
+    }
+
+    impl<'de> VariantAccess<'de> for ScalarVariantAccess<'_> {
+        type Error = serde_json::Error;
+
+        fn unit_variant(self) -> Result<(), Self::Error> {
+            self.payload_read.set(true);
+            Err(de::Error::custom("expected a newtype scalar payload"))
+        }
+
+        fn newtype_variant_seed<T>(self, seed: T) -> Result<T::Value, Self::Error>
+        where
+            T: DeserializeSeed<'de>,
+        {
+            self.payload_read.set(true);
+            seed.deserialize(ScalarPayloadDeserializer(self.payload))
+        }
+
+        fn tuple_variant<V>(self, _len: usize, _visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            self.payload_read.set(true);
+            Err(de::Error::custom("expected a newtype scalar payload"))
+        }
+
+        fn struct_variant<V>(
+            self,
+            _fields: &'static [&'static str],
+            _visitor: V,
+        ) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            self.payload_read.set(true);
+            Err(de::Error::custom("expected a newtype scalar payload"))
+        }
+    }
+
+    struct ScalarPayloadDeserializer(ScalarPayload);
+    impl<'de> Deserializer<'de> for ScalarPayloadDeserializer {
+        type Error = serde_json::Error;
+
+        fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            match self.0 {
+                ScalarPayload::Integer(value) | ScalarPayload::OptionalSome(value) => {
+                    visitor.visit_str(value)
+                }
+                ScalarPayload::Boolean(value) => visitor.visit_bool(value),
+                ScalarPayload::OptionalNone => visitor.visit_unit(),
+            }
+        }
+
+        fn deserialize_bool<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            match self.0 {
+                ScalarPayload::Boolean(value) => visitor.visit_bool(value),
+                _ => Err(de::Error::custom("mock scalar payload is not a Boolean")),
+            }
+        }
+
+        fn deserialize_str<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            match self.0 {
+                ScalarPayload::Integer(value) | ScalarPayload::OptionalSome(value) => {
+                    visitor.visit_str(value)
+                }
+                _ => Err(de::Error::custom("mock scalar payload is not a string")),
+            }
+        }
+
+        fn deserialize_string<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            self.deserialize_str(visitor)
+        }
+
+        fn deserialize_option<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            match self.0 {
+                ScalarPayload::OptionalNone => visitor.visit_none(),
+                ScalarPayload::OptionalSome(value) => {
+                    visitor.visit_some(Self(ScalarPayload::Integer(value)))
+                }
+                _ => Err(de::Error::custom("mock scalar payload is not optional")),
+            }
+        }
+
+        fn is_human_readable(&self) -> bool {
+            false
+        }
+
+        serde::forward_to_deserialize_any! {
+            i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char bytes byte_buf unit
+            unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier
+            ignored_any
+        }
+    }
+
+    fn decode(
+        identifier: IdentifierValue,
+        payload: ScalarPayload,
+    ) -> (Result<ProfileScalar, serde_json::Error>, bool) {
+        let payload_read = Cell::new(false);
+        let value = ProfileScalar::deserialize(ScalarDeserializer {
+            identifier,
+            payload,
+            payload_read: &payload_read,
+        });
+        (value, payload_read.get())
+    }
+
+    #[test]
+    fn unsigned_serde_variant_indexes_decode_and_unknown_identifiers_reject_before_payload() {
+        for (index, payload, expected) in [
+            (
+                0,
+                ScalarPayload::Integer("-17"),
+                ProfileScalar::Integer(-17),
+            ),
+            (
+                1,
+                ScalarPayload::Boolean(true),
+                ProfileScalar::Boolean(true),
+            ),
+            (
+                2,
+                ScalarPayload::OptionalNone,
+                ProfileScalar::OptionalInteger(None),
+            ),
+            (
+                2,
+                ScalarPayload::OptionalSome("23"),
+                ProfileScalar::OptionalInteger(Some(23)),
+            ),
+        ] {
+            let (decoded, payload_read) = decode(IdentifierValue::U32(index), payload);
+            assert_eq!(decoded.unwrap(), expected);
+            assert!(payload_read, "recognized variant should decode its payload");
+        }
+
+        for identifier in [
+            IdentifierValue::U32(3),
+            IdentifierValue::I32(-1),
+            IdentifierValue::Text("unrecognized"),
+        ] {
+            let (decoded, payload_read) = decode(identifier, ScalarPayload::Integer("not read"));
+            assert!(decoded.is_err());
+            assert!(!payload_read, "invalid variant identifier read its payload");
+        }
+    }
+}
+
 #[test]
 fn statistics_roundtrip_extreme_signed_expectations_and_rebuilds_marginals() {
     let statistics = stats_with_extrema();
