@@ -533,6 +533,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F2 closed at `36eb6a0` after independent reviewer `f5e4aa4e-9d42-430` confirmed final repair: 12 private and 6 public targeted tests, strict combined-feature Clippy, fmt/diff, and a fresh public 4,304/4,303 modeled-memory boundary probe passed. Delta preserves enumeration, accounting and success cleanup; early error field drop order changes without ledger/result effect. See D038 and coordinator matrix above. F3 typed statistics API recorded before dispatch; Phase 9 remains open.
 
+- P09-F3 dispatched from `1eb123d` in distinct detached worktrees: production `72be7ae9-18a6-40b` (typed statistics via canonical options/F2/shared budget and exact independent table expectations), independent fixtures `b2f6cd05-9713-4c3` (new integration test only, frozen reference untouched). Pinned OpenAI Luna Max, settled API and no overlapping path writes. Probability Serde/web and Phase 10 still pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
