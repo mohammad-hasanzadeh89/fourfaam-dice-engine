@@ -160,3 +160,19 @@ jobs:
             --wasm target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm \
             --manifest "$PROBABILITY_PARITY_MANIFEST" \
             --firefox "$firefox_path"
+
+      - name: Stage, pack, and offline-audit private web candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          local_root="$(mktemp -d "$RUNNER_TEMP/fourfaam-web-audit.XXXXXXXX")"
+          chmod 700 "$local_root"
+          stage_base="$local_root/staging"
+          artifact_base="$local_root/artifacts"
+          mkdir -m 700 "$stage_base" "$artifact_base"
+          stage_dir="$(./scripts/stage-web-candidate.sh \
+            "$PWD/target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm" \
+            "$stage_base")"
+          archive="$(./scripts/pack-web-candidate.sh "$stage_dir" "$artifact_base")"
+          ./scripts/audit-web-candidate.sh "$archive"
