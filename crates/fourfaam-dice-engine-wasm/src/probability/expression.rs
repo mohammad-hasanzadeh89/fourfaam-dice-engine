@@ -261,7 +261,7 @@ pub(super) fn execute_finite_expression(input: &[u8]) -> Response {
 
     match finite_expression(
         &expression,
-        ExpressionLimits::default(),
+        probability_expression_limits(),
         rounding,
         limits,
         ProbabilityControl::default(),
@@ -437,7 +437,7 @@ fn select_exploding_die(
             OptionalAstJson::Missing,
         ) => {
             let expression = parse_source(&source)?;
-            ExplodingStandardDie::from_expression(&expression, ExpressionLimits::default())
+            ExplodingStandardDie::from_expression(&expression, probability_expression_limits())
                 .map_err(super::probability_error_body)
         }
         (
@@ -446,7 +446,7 @@ fn select_exploding_die(
             OptionalAstJson::Value(AstJsonText::Text(ast_json)),
         ) => {
             let expression = decode_ast(&ast_json)?;
-            ExplodingStandardDie::from_expression(&expression, ExpressionLimits::default())
+            ExplodingStandardDie::from_expression(&expression, probability_expression_limits())
                 .map_err(super::probability_error_body)
         }
         (
@@ -490,8 +490,19 @@ fn decode_query_outcome(
     }
 }
 
+fn probability_expression_limits() -> ExpressionLimits {
+    let mut limits = ExpressionLimits::default();
+    // Exact analysis has its own independent probability budgets. Preserve
+    // default parser, AST, side-count, and custom-face policies, but do not
+    // apply runtime sampling work/draw/RNG-call budgets to a mathematical law.
+    limits.dice.max_work_units = None;
+    limits.dice.max_logical_draws = None;
+    limits.dice.max_raw_rng_calls = None;
+    limits
+}
+
 fn parse_source(source: &str) -> Result<Expression, ErrorBody> {
-    let limits = ExpressionLimits::default();
+    let limits = probability_expression_limits();
     if limits.validate_source_bytes(source.len()).is_err() {
         return Err(resource_limit_exceeded(
             "FDN source exceeds the default 4096-byte parser limit",

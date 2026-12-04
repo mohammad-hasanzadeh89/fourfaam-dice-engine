@@ -1731,6 +1731,66 @@ mod tests {
     }
 
     #[test]
+    fn finite_expression_probability_uses_analysis_not_runtime_sampling_limits() {
+        let source = "10001d1";
+        let from_source = response(finite_expression_request(source));
+        assert_eq!(from_source["ok"], true, "source result: {from_source}");
+        assert_eq!(
+            from_source["result"]["rows"],
+            json!([{
+                "outcome":{"numerator":"10001","denominator":"1"},
+                "mass":{"numerator":"1","denominator":"1"},
+            }])
+        );
+        assert_eq!(
+            from_source["result"]["failure_mass"],
+            json!({"numerator":"0","denominator":"1"})
+        );
+
+        // Ordinary FDN parsing still enforces the runtime-facing logical draw
+        // cap, including at the existing boundary.
+        let at_default_boundary = response(parse_expression_ast_request("10000d1"));
+        assert_eq!(
+            at_default_boundary["ok"], true,
+            "boundary: {at_default_boundary}"
+        );
+        let over_default_boundary = response(parse_expression_ast_request(source));
+        assert_eq!(
+            over_default_boundary["error"]["code"],
+            "resource_limit_exceeded"
+        );
+
+        // Construct an opaque native AST under the same structural policy but
+        // without runtime sampling caps; probability revalidation must honor
+        // the analysis-specific limit constructor as the source path does.
+        let mut native_limits = fourfaam_dice_engine::fdn::ExpressionLimits::default();
+        native_limits.dice.max_work_units = None;
+        native_limits.dice.max_logical_draws = None;
+        native_limits.dice.max_raw_rng_calls = None;
+        let native_expression = fdn::parse_with_limits(source, native_limits).unwrap();
+        let ast_json = super::expression_ast::serialize_expression_ast(&native_expression).unwrap();
+        let from_native_ast = response(json!({
+            "abi_version":1,
+            "op":"probability_finite_expression",
+            "probability_version":1,
+            "ast_json":ast_json,
+        }));
+        assert_eq!(from_native_ast["ok"], true, "AST result: {from_native_ast}");
+        assert_eq!(from_native_ast["result"], from_source["result"]);
+
+        // The FDN runtime cap is disabled only for analysis. Independent
+        // probability budgets still reject the otherwise valid exact query.
+        let mut probability_limited = finite_expression_request(source);
+        probability_limited["limits"] = json!({"max_distribution_entries":"0"});
+        let probability_limited = response(probability_limited);
+        assert_eq!(probability_limited["ok"], false);
+        assert_eq!(
+            probability_limited["error"]["code"],
+            "resource_limit_exceeded"
+        );
+    }
+
+    #[test]
     fn finite_expression_rounding_defaults_and_strict_overrides_are_applied() {
         let default = response(finite_expression_request("round(1d4/2)"));
         assert_eq!(default["ok"], true, "default rounding: {default}");
@@ -1899,6 +1959,7 @@ mod tests {
             br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","rounding":null}"#,
             br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","rounding":{"mode":"Down","convention":"Directional"}}"#,
             br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","rounding":{"mode":"Down","mode":"Up","convention":"Directional","minimum_magnitude":null}}"#,
+            br#"{"abi_version":1,"op":"probability_finite_expression","probability_version":1,"source":"1","rounding":{"mode":"Down","convention":"Directional","minimum_magnitude":null,"unexpected":true}}"#,
         ];
         for request in invalid {
             assert_eq!(
