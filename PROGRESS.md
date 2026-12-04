@@ -491,6 +491,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent D2B reviewer `81608bd6-3299-4a9` completed review of `e82ffa6` despite the turn limit; no concrete algorithm or accounting defect found. Scratch candidate probe: two initial dice, bounded explosion, recursive rerolls on `0` and `1` with conditional bases 3 and 4; exact independent PMF `{0:1/36,2:5/36,3:1/12,4:25/144,5:17/72,6:13/144,7:5/72,8:1/9,9:1/24,10:1/144,11:1/72,12:1/144}`, zero failure, modeled cap 25,986 passes and 25,985 rejects at 25,986. Reviewer's scratch tests are separate from coordinator full suites and not allocator measurements. R1 `ebe42879-68d5-440` dispatched in verified isolated checkout at `4c21022` for concrete format/lint gates and stale unbounded diagnostic wording, not algorithm changes. Guide remains disjoint. One targeted repair remains if needed.
 
+- D2B guide-only worker `7bec45cb-9579-44c` saved `cb98665`, integrated at `1146b39`. Coordinator verified diff hygiene and that the guide integration changed no source/tests/manifests/lock/spec/license-template. Guide describes pooled denominators for both reroll modes, physical exponent for initial/explosion draws, conditional and ordering rules, and the unchanged finite/unbounded boundary. R1 and final gates remain pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
