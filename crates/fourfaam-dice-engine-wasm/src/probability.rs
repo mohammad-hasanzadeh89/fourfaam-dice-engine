@@ -359,19 +359,23 @@ fn invalid_request(message: &'static str) -> ErrorBody {
 }
 
 fn probability_error(error: ProbabilityError) -> Response {
-    match error {
-        ProbabilityError::InvalidInput { .. } => Response::failure(
+    Response::failure_body(probability_error_body(error))
+}
+
+pub(super) fn probability_error_body(error: ProbabilityError) -> ErrorBody {
+    let (code, message) = match error {
+        ProbabilityError::InvalidInput { .. } => (
             "invalid_probability_input",
             "probability analysis rejected invalid dice or probability input",
         ),
-        ProbabilityError::Unsupported { .. } => Response::failure(
+        ProbabilityError::Unsupported { .. } => (
             "unsupported_probability_analysis",
             "the requested exact probability analysis is unsupported",
         ),
         ProbabilityError::BudgetExceeded { .. }
         | ProbabilityError::Cancelled
         | ProbabilityError::TimedOut
-        | ProbabilityError::AllocationFailed { .. } => Response::failure(
+        | ProbabilityError::AllocationFailed { .. } => (
             "resource_limit_exceeded",
             "probability analysis exceeded a computation or allocation limit",
         ),
@@ -381,11 +385,11 @@ fn probability_error(error: ProbabilityError) -> Response {
             | fourfaam_dice_engine::fdn::FdnError::Core(
                 fourfaam_dice_engine::Error::LimitExceeded { .. }
                 | fourfaam_dice_engine::Error::AllocationFailed { .. },
-            ) => Response::failure(
+            ) => (
                 "resource_limit_exceeded",
                 "FDN probability input exceeds a validation or representation limit",
             ),
-            _ => Response::failure(
+            _ => (
                 "invalid_probability_input",
                 "FDN probability input is not valid under the default expression limits",
             ),
@@ -393,10 +397,15 @@ fn probability_error(error: ProbabilityError) -> Response {
         ProbabilityError::ArithmeticOverflow { .. }
         | ProbabilityError::AnalysisInvariant { .. }
         | ProbabilityError::Profile(_)
-        | ProbabilityError::FourFaam6(_) => Response::failure(
+        | ProbabilityError::FourFaam6(_) => (
             "probability_execution_error",
             "exact probability analysis failed during checked execution",
         ),
+    };
+    ErrorBody {
+        code,
+        message,
+        span: None,
     }
 }
 

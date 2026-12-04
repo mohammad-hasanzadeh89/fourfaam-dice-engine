@@ -15,7 +15,7 @@ use serde::ser::{SerializeSeq, SerializeStruct};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::expression_ast::AstJsonText;
-use crate::{OptionalRawValue, RequiredNullableString, Response};
+use crate::{ErrorBody, OptionalRawValue, RequiredNullableString, Response};
 
 use super::{ABI_VERSION, PROBABILITY_VERSION, ProbabilityUsageResult};
 
@@ -71,17 +71,12 @@ enum ExplodingQuery {
     Expectation,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 enum OptionalAstJson<'a> {
+    #[default]
     Missing,
     Null,
     Value(AstJsonText<'a>),
-}
-
-impl Default for OptionalAstJson<'_> {
-    fn default() -> Self {
-        Self::Missing
-    }
 }
 
 impl<'de: 'a, 'a> Deserialize<'de> for OptionalAstJson<'a> {
@@ -261,7 +256,7 @@ pub(super) fn execute_finite_expression(input: &[u8]) -> Response {
     };
     let expression = match select_expression(request.source, request.ast_json) {
         Ok(expression) => expression,
-        Err(response) => return response,
+        Err(error) => return Response::failure_body(error),
     };
 
     match finite_expression(
@@ -311,7 +306,7 @@ pub(super) fn execute_exploding_die(input: &[u8]) -> Response {
     }
     let outcome = match decode_query_outcome(request.query, request.outcome) {
         Ok(outcome) => outcome,
-        Err(response) => return response,
+        Err(error) => return Response::failure_body(error),
     };
     let limits = match super::decode_limits(request.limits) {
         Ok(limits) => limits,
@@ -320,7 +315,7 @@ pub(super) fn execute_exploding_die(input: &[u8]) -> Response {
 
     let die = match select_exploding_die(request.sides, request.source, request.ast_json) {
         Ok(die) => die,
-        Err(response) => return response,
+        Err(error) => return Response::failure_body(error),
     };
     let result = match request.query {
         ExplodingQuery::ProbabilityOf => die.probability_of(
@@ -403,20 +398,16 @@ fn decode_rounding(value: OptionalRawValue) -> Result<RoundingConfig, crate::Err
 fn select_expression(
     source: RequiredNullableString,
     ast_json: OptionalAstJson<'_>,
-) -> Result<Expression, Response> {
+) -> Result<Expression, ErrorBody> {
     match (source, ast_json) {
         (RequiredNullableString::Value(source), OptionalAstJson::Missing) => parse_source(&source),
         (RequiredNullableString::Missing, OptionalAstJson::Value(AstJsonText::Text(ast_json))) => {
             decode_ast(&ast_json)
         }
-        (RequiredNullableString::Missing, OptionalAstJson::Value(AstJsonText::TooLarge)) => {
-            Err(Response::failure(
-                "resource_limit_exceeded",
-                "native FDN AST JSON exceeds the 32768-byte transport limit",
-            ))
-        }
-        _ => Err(Response::failure(
-            "invalid_request",
+        (RequiredNullableString::Missing, OptionalAstJson::Value(AstJsonText::TooLarge)) => Err(
+            resource_limit_exceeded("native FDN AST JSON exceeds the 32768-byte transport limit"),
+        ),
+        _ => Err(super::invalid_request(
             "exactly one non-null source or ast_json field is required",
         )),
     }
@@ -426,7 +417,7 @@ fn select_exploding_die(
     sides: RequiredNullableString,
     source: RequiredNullableString,
     ast_json: OptionalAstJson<'_>,
-) -> Result<ExplodingStandardDie, Response> {
+) -> Result<ExplodingStandardDie, ErrorBody> {
     match (sides, source, ast_json) {
         (
             RequiredNullableString::Value(sides),
@@ -438,7 +429,7 @@ fn select_exploding_die(
                     "sides must be a canonical unsigned u64 decimal string",
                 ));
             };
-            ExplodingStandardDie::new(sides).map_err(super::probability_error)
+            ExplodingStandardDie::new(sides).map_err(super::probability_error_body)
         }
         (
             RequiredNullableString::Missing,
@@ -447,7 +438,7 @@ fn select_exploding_die(
         ) => {
             let expression = parse_source(&source)?;
             ExplodingStandardDie::from_expression(&expression, ExpressionLimits::default())
-                .map_err(super::probability_error)
+                .map_err(super::probability_error_body)
         }
         (
             RequiredNullableString::Missing,
@@ -456,18 +447,16 @@ fn select_exploding_die(
         ) => {
             let expression = decode_ast(&ast_json)?;
             ExplodingStandardDie::from_expression(&expression, ExpressionLimits::default())
-                .map_err(super::probability_error)
+                .map_err(super::probability_error_body)
         }
         (
             RequiredNullableString::Missing,
             RequiredNullableString::Missing,
             OptionalAstJson::Value(AstJsonText::TooLarge),
-        ) => Err(Response::failure(
-            "resource_limit_exceeded",
+        ) => Err(resource_limit_exceeded(
             "native FDN AST JSON exceeds the 32768-byte transport limit",
         )),
-        _ => Err(Response::failure(
-            "invalid_request",
+        _ => Err(super::invalid_request(
             "exactly one non-null sides, source, or ast_json field is required",
         )),
     }
@@ -476,11 +465,10 @@ fn select_exploding_die(
 fn decode_query_outcome(
     query: ExplodingQuery,
     outcome: RequiredNullableString,
-) -> Result<Option<u128>, Response> {
+) -> Result<Option<u128>, ErrorBody> {
     match (query, outcome) {
         (ExplodingQuery::Expectation, RequiredNullableString::Missing) => Ok(None),
-        (ExplodingQuery::Expectation, _) => Err(Response::failure(
-            "invalid_request",
+        (ExplodingQuery::Expectation, _) => Err(super::invalid_request(
             "expectation forbids the outcome field",
         )),
         (_, RequiredNullableString::Value(outcome)) => {
@@ -495,26 +483,24 @@ fn decode_query_outcome(
                 .map_err(|_| invalid_probability_input("outcome is outside the u128 range"))
         }
         (_, RequiredNullableString::Missing | RequiredNullableString::Null) => {
-            Err(Response::failure(
-                "invalid_request",
+            Err(super::invalid_request(
                 "probability_of and cumulative_probability require a non-null outcome field",
             ))
         }
     }
 }
 
-fn parse_source(source: &str) -> Result<Expression, Response> {
+fn parse_source(source: &str) -> Result<Expression, ErrorBody> {
     let limits = ExpressionLimits::default();
     if limits.validate_source_bytes(source.len()).is_err() {
-        return Err(Response::failure(
-            "resource_limit_exceeded",
+        return Err(resource_limit_exceeded(
             "FDN source exceeds the default 4096-byte parser limit",
         ));
     }
     fdn::parse_with_limits(source, limits).map_err(parse_error)
 }
 
-fn parse_error(error: ParseError) -> Response {
+fn parse_error(error: ParseError) -> ErrorBody {
     let code = match error.kind() {
         ParseErrorKind::Ast(fourfaam_dice_engine::fdn::FdnError::ExpressionLimitExceeded {
             ..
@@ -530,27 +516,39 @@ fn parse_error(error: ParseError) -> Response {
         | ParseErrorKind::AllocationFailed(_) => "resource_limit_exceeded",
         _ => "invalid_probability_input",
     };
-    Response::failure(
+    ErrorBody {
         code,
-        if code == "resource_limit_exceeded" {
+        message: if code == "resource_limit_exceeded" {
             "FDN source exceeds a parser, representation, or allocation limit"
         } else {
             "FDN source syntax or semantics are invalid for exact probability analysis"
         },
-    )
+        span: None,
+    }
 }
 
-fn decode_ast(ast_json: &str) -> Result<Expression, Response> {
-    serde_json::from_str::<Expression>(ast_json).map_err(|_| {
-        Response::failure(
-            "invalid_probability_input",
-            "ast_json is not a valid native Phase 7 FDN expression",
-        )
+fn decode_ast(ast_json: &str) -> Result<Expression, ErrorBody> {
+    serde_json::from_str::<Expression>(ast_json).map_err(|_| ErrorBody {
+        code: "invalid_probability_input",
+        message: "ast_json is not a valid native Phase 7 FDN expression",
+        span: None,
     })
 }
 
-fn invalid_probability_input(message: &'static str) -> Response {
-    Response::failure("invalid_probability_input", message)
+fn invalid_probability_input(message: &'static str) -> ErrorBody {
+    ErrorBody {
+        code: "invalid_probability_input",
+        message,
+        span: None,
+    }
+}
+
+fn resource_limit_exceeded(message: &'static str) -> ErrorBody {
+    ErrorBody {
+        code: "resource_limit_exceeded",
+        message,
+        span: None,
+    }
 }
 
 #[cfg(test)]
