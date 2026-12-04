@@ -1,22 +1,22 @@
 # Resume checkpoint
 
-Status: Phases 1 and 2 are accepted and archived. The owner accepted Phase 2 at `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294` and granted standing authorization for autonomous development and milestone acceptance through Phase 10. Phases 3 through 7 are accepted and archived. Phase 8 is in progress.
+Status: Phases 1–9 are accepted and archived. The owner accepted Phase 2 at `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294` and granted standing authorization for development and milestone acceptance through Phase 10. Publication remains separately authorized.
 
-Current phase: 02 — FDN language.
-Next: implement the lexer/parser against the verified typed AST while the independent exact arithmetic work proceeds; then build bounded evaluation and formatting/tooling on the committed contracts. No production probability or later-phase rule/profile implementation.
+Current phase: 10 — release validation and packaging.
+Next: validate local package candidates and the release matrix; record external release-gate limitations without claiming unsupported platforms or publishing.
 
 | Phase | Status |
 |---|---|
 | 01 | Accepted (`2fd8877`) |
-| 02 | In progress |
-| 03 | Pending |
-| 04 | Pending |
-| 05 | Pending |
-| 06 | Pending |
-| 07 | Pending |
-| 08 | Pending |
-| 09 | Pending |
-| 10 | Pending |
+| 02 | Accepted (`6ea7aead`) |
+| 03 | Accepted (`4b07f3a`) |
+| 04 | Accepted (`d72cb12`) |
+| 05 | Accepted (`32964d5`) |
+| 06 | Accepted (`01a1c77`) |
+| 07 | Accepted (`f6f7d7c`) |
+| 08 | Accepted (`32659ee`) |
+| 09 | Accepted (`34c49cd`) |
+| 10 | In progress |
 
 ## Phase 1 preflight checkpoint
 
@@ -680,6 +680,9 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 - P09-H7B R1 `662ee628-bef7-455` saved `763077b`, integrated as `4af3624`; only 22 assertion lines outside the timed interval pin default TD14 expectations and independently fixed initial/final tier masses, retaining joint consistency. Coordinator actual Node v26.13.0 benchmark rerun, syntax and diff passed; report `/tmp/fourfaam-p09-h7b-r1.3BKYmK/node.json`, SHA-256 `910eab66bfc02974d5fba6e984d0da2ea2547a63349b9c4f2e46b1234cc42d43`. Exact repair review `321c8c44-c464-4b1` pending. No changes to native runtime, WASM, or timing scope.
 
 - P09-H7B closed at `4af3624`: isolated Luna Max reviewer `321c8c44-c464-4b1` found no findings. Independently passed five core typed-reference tests, syntax/diff, identical locked/offline release WASM, and actual Node benchmark all seven groups with the pinned default TD14 expectations and tier marginals. H7C guide review is the remaining documented independent check before acceptance.
+
+- P09-H7C reviewer `11a1cfee-1a57-4ae` checked all report hashes, tables, limits, reproduction commands and claims at `9c77ae5`, with one wording fix: API-internal validation is timed; only benchmark-side assertions are excluded. Docs-only worker `c5254cd9-9ed3-4e0` saved `95d6312`, integrated as `34c49cd`; coordinator verified exact wording and scoped diff, no measurements changed.
+- Phase 9 **accepted** under standing authorization at verified candidate `34c49cde954bd1f79e348412b7dea3c902ca2339`, D050. Final candidate rerun: 507 workspace tests, strict workspace Clippy/Rustdoc, fmt, JS syntax, diff and source/lock/spec/oracle integrity passed (`/tmp/fourfaam-p09-accept.bOx0hx`). The 22 native/test/lint and 20 bare WASM configurations, legacy runtime, strict TS, actual Node/Firefox native parity and manual dependency evidence above remain source-identical for production; independent benchmarks and reruns include final TD14 validation. Default budgets unchanged. No claim of automated release license audit, remote CI, other host/platform support, packaging or publication. Archived `done_tasks/09-probability.md` and opening Phase 10 per standing authorization.
 
 ## Gate report template
 - Phase / starting and candidate commit:

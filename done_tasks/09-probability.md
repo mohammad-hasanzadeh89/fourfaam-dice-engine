@@ -1,6 +1,6 @@
 # Phase 09 — Exact probability analysis
 
-Status: authorized and in progress. P09-E2D3 closed at `4a16e4aedc25c501361af21161055cb55c7c5f3f`; exact profile statistics and numeric mappings are next. See `PROGRESS.md` for evidence. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`.
+Status: **accepted** under standing owner authorization at verified candidate `34c49cde954bd1f79e348412b7dea3c902ca2339`. See `PROGRESS.md` and `docs/phase-9-probability-validation.md` for gate and timing evidence. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`. Phase 10 release validation and packaging are separate; no publication is authorized.
 
 Source: technical spec v3 §§8, 14.1, 16.8–16.9, 17.6.
 
