@@ -599,6 +599,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H3 targeted repair 1 `4aae0a5` → `d2593d3` (`c9606b18-01fc-436`, verified isolated Luna Max), structural defaults plus disabled sampling-only roll work/logical draws/raw RNG calls for H3 source/AST/analytical validation. `10001d1` exact source/AST parity regression, native probability budget and ordinary roll controls, explicit strict rounding extra-key check. Coordinator locked/offline workspace 494/wrapper 61, strict workspace Clippy/wrapper Rustdoc, fmt/diff/protected and bare release WASM build passed (`/tmp/fourfaam-p09-h3-final.OI3GjY`; SHA-256 `f44a1c80b7d1932ae56ef79572d5480adcc989c34f33879b61af65c4f352f360`, compile only). Final independent reviewer `79e93023-3465-4b1` dispatched from exact `d2593d3`, separate detached checkout confirmed. Docs correction and review pending.
 
+- H3 guide factual correction `dcec23b` → `0536f4b` (`0008fb3a-8356-43f`, verified isolated Luna Max), docs-only. Removed incorrect rounding caveat; now distinguishes strict shape vs decimal-value errors, AST text cap vs native decoder errors, and retained structural limits vs disabled runtime-only sampling caps. Reviewed docs-only diff and cumulative diff check passed. Await final independent source review.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
