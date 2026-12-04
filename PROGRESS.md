@@ -487,6 +487,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - D2B production worker `121aec34-c512-4d6` dispatched at committed baseline `2ff9316` in a verified separate detached worktree, pinned OpenAI Luna Max. Scope: once-only and terminating recursive reroll with repeated bounded stages and variable active cardinality, preserving D1/non-explosion paths, history law and composed budget ownership. No production result or acceptance yet.
 
+- D2B production worker `121aec34-c512-4d6` (Luna Max confirmed) reached turn limit with saved `c969e1e`, integrated at `e82ffa6` for verification. Coordinator locked/offline probability-only 103, no-default mixed 282, default plus probability 301, full 371 and workspace 282 tests all passed (including 6 frozen positives, 1 public deterministic denominator budget and 1 private overlap regression). Three bare WASM compile configurations and strict mixed Rustdoc passed; no runtime WASM tested. Diff and protected inputs passed. Fmt fails; strict mixed/default+probability/full Clippy fails with needless borrow `fdn_explosion_composed.rs:395` and eight-argument `apply_reroll_transition` at line 625. Probability-only and baseline workspace Clippy passed. Logs `/tmp/fourfaam-p09-d2b-candidate.YvkWI6`. Independent reviewer `81608bd6-3299-4a9` and guide-only worker `7bec45cb-9579-44c` verified isolated, Luna Max at committed `e82ffa6`; no targeted repair consumed pending review. D2B remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
