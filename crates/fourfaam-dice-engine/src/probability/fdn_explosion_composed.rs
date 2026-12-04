@@ -1,0 +1,980 @@
+//! Exact ordered-frontier analysis for bounded explosions composed with
+//! selection and with later bounded explosion stages.
+//!
+//! Each frontier row keeps active values in creation order, an exact integer
+//! history weight, and the total number of physical face draws represented by
+//! that weight. States merge only when their visible sequence, draw exponent,
+//! and current stage-continuation markers all agree. A stage snapshots each
+//! row's active length on entry; extras are appended in complete root-chain
+//! order and become roots only when a later stage takes its own snapshot.
+
+use alloc::vec::Vec;
+use core::{cmp::Ordering, mem};
+use num_traits::{One, Zero};
+
+use crate::exact::ExactRational;
+use crate::fdn::{Condition, DicePool, FaceBound, PoolModifier};
+
+use super::budget::{bigint_payload_estimate, rational_storage_estimate, vector_storage_estimate};
+use super::fdn_explosion::{apply_face_bound, collect_physical_faces, original_max_face};
+use super::fdn_reroll::{add_bigints, multiply_bigints};
+use super::fdn_reroll_ordered::integer_power;
+use super::fdn_selection::{OrderedSelectionScratch, apply_ordered_selection};
+use super::memory::{MemoryOwner, MemorySlot};
+use super::{
+    BigInt, ExactProbability, FinitePmf, ProbabilityError, ProbabilityTracker,
+    fallible_sort_by_checked, fdn_finite::integer_pool_support_to_scalar,
+};
+
+#[derive(Default)]
+struct OrderedState {
+    values: Vec<i128>,
+    weight: BigInt,
+    /// Number of original physical face draws represented in `weight`'s law.
+    draw_exponent: u64,
+    /// Active length captured at entry to the current explosion stage.
+    root_count: usize,
+    /// This row's current stage root chain still needs another raw face.
+    pending: bool,
+}
+
+/// Analyze a validated pool containing a selection/explosion composition or
+/// more than one bounded explosion stage. The standalone one-stage/no-selection
+/// path remains in `fdn_explosion` so its established state and memory envelope
+/// is unchanged.
+pub(super) fn analyze_pool(
+    pool: &DicePool,
+    slots_memory: u64,
+    retained_pmf_memory: u64,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
+    let external_memory = slots_memory.checked_add(retained_pmf_memory).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "counting retained composed FDN explosion inputs",
+        },
+    )?;
+    let mut owner = MemoryOwner::new();
+    owner.replace(MemorySlot::External, external_memory, tracker)?;
+
+    let physical_count = pool
+        .faces
+        .face_count()
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "converting composed FDN explosion physical face count",
+        })?;
+    let physical_count_usize =
+        usize::try_from(physical_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting composed FDN explosion face count to usize",
+        })?;
+    let raw_faces = collect_physical_faces(&pool.faces, physical_count_usize, &mut owner, tracker)?;
+
+    let mut states = initial_product(pool.count, &raw_faces, &mut owner, tracker)?;
+    for modifier in &pool.modifiers {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        match modifier {
+            PoolModifier::FaceBound(bound) => {
+                apply_bound(&mut states, *bound, &mut owner, tracker)?;
+            }
+            PoolModifier::KeepHighest(_)
+            | PoolModifier::KeepLowest(_)
+            | PoolModifier::DropHighest(_)
+            | PoolModifier::DropLowest(_) => {
+                apply_selection(&mut states, modifier, &mut owner, tracker)?;
+            }
+            PoolModifier::Explode {
+                condition,
+                max_extra_rolls: Some(maximum),
+            } => {
+                let trigger = match condition {
+                    Some(condition) => *condition,
+                    None => Condition::equal(original_max_face(&pool.faces, tracker)?),
+                };
+                states = apply_explosion_stage(
+                    states, &raw_faces, trigger, *maximum, &mut owner, tracker,
+                )?;
+            }
+            PoolModifier::CountSuccess(_) | PoolModifier::CountFailure(_) => {
+                // The validated count modifier is terminal and is applied while
+                // scoring the completed ordered frontier.
+            }
+            PoolModifier::Reroll { .. } | PoolModifier::Explode { .. } => {
+                return Err(ProbabilityError::AnalysisInvariant {
+                    description: "unsupported modifier reached composed FDN explosion analysis",
+                });
+            }
+        }
+    }
+
+    let count_condition = pool.modifiers.last().and_then(|modifier| match modifier {
+        PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {
+            Some(*condition)
+        }
+        _ => None,
+    });
+    let face_base_bits = u64::from(u64::BITS - physical_count.leading_zeros());
+    let face_base_memory = bigint_payload_estimate(face_base_bits)?;
+    let initial_denominator_memory = bigint_payload_estimate(1)?;
+    owner.preflight(
+        face_base_memory
+            .checked_add(initial_denominator_memory)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "preflighting composed FDN score producer captures",
+            })?,
+        tracker,
+    )?;
+    let face_base = BigInt::from(physical_count);
+    let mut current_denominator = BigInt::one();
+    owner.replace(
+        MemorySlot::ProducerCapture,
+        face_base_memory
+            .checked_add(bigint_payload_estimate(current_denominator.bits())?)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "accounting composed FDN score producer captures",
+            })?,
+        tracker,
+    )?;
+
+    let mut next_index = 0_usize;
+    let mut current_exponent = None;
+    let support = FinitePmf::try_new_generated_accounted_with_tracker(
+        move |tracker, owner| {
+            let Some(state) = states.get(next_index) else {
+                return Ok(None);
+            };
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
+
+            if current_exponent != Some(state.draw_exponent) {
+                let upper_denominator_bits = if state.draw_exponent == 0 || physical_count == 1 {
+                    1
+                } else {
+                    face_base_bits.checked_mul(state.draw_exponent).ok_or(
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "preflighting composed FDN denominator width",
+                        },
+                    )?
+                };
+                tracker.check_bits(upper_denominator_bits)?;
+                let next_memory = bigint_payload_estimate(upper_denominator_bits)?;
+                owner.preflight(next_memory, tracker)?;
+                let next_denominator = integer_power(&face_base, state.draw_exponent, tracker)?;
+                tracker.check_bits(next_denominator.bits())?;
+                let capture_memory = face_base_memory
+                    .checked_add(bigint_payload_estimate(next_denominator.bits())?)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "updating composed FDN score producer captures",
+                    })?;
+                current_denominator = next_denominator;
+                owner.replace(MemorySlot::ProducerCapture, capture_memory, tracker)?;
+                current_exponent = Some(state.draw_exponent);
+            }
+
+            let outcome = if let Some(condition) = count_condition {
+                let mut count = 0_u64;
+                for value in &state.values {
+                    tracker.checkpoint()?;
+                    tracker.charge_operations(1)?;
+                    if condition.comparison.matches(*value, condition.value) {
+                        count =
+                            count
+                                .checked_add(1)
+                                .ok_or(ProbabilityError::ArithmeticOverflow {
+                                    operation: "counting composed FDN terminal matches",
+                                })?;
+                    }
+                }
+                Some(i128::from(count))
+            } else {
+                let mut sum = 0_i128;
+                let mut result = Some(0_i128);
+                for value in &state.values {
+                    tracker.checkpoint()?;
+                    tracker.charge_operations(1)?;
+                    let Some(next) = sum.checked_add(*value) else {
+                        result = None;
+                        break;
+                    };
+                    sum = next;
+                }
+                result.map(|_| sum)
+            };
+
+            tracker.check_bits(state.weight.bits())?;
+            tracker.check_bits(current_denominator.bits())?;
+            let row_memory =
+                rational_storage_estimate(state.weight.bits(), current_denominator.bits())?;
+            owner.preflight(row_memory, tracker)?;
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
+            let mass = ExactProbability::new_raw(state.weight.clone(), current_denominator.clone());
+            owner.replace(MemorySlot::ProducerRow, row_memory, tracker)?;
+            next_index = next_index
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "advancing composed FDN score rows",
+                })?;
+            Ok(Some((outcome, mass)))
+        },
+        ExactProbability::zero(),
+        tracker,
+        &mut owner,
+    )?;
+
+    let source_memory = owner.get(MemorySlot::PmfResult);
+    drop(raw_faces);
+    owner.replace(MemorySlot::RawFaceRows, 0, tracker)?;
+    owner.replace(MemorySlot::RawFacePayload, 0, tracker)?;
+    owner.replace(MemorySlot::FrontierRows, 0, tracker)?;
+    owner.replace(MemorySlot::FrontierPayload, 0, tracker)?;
+    owner.replace(MemorySlot::ProducerCapture, 0, tracker)?;
+    if owner.get(MemorySlot::ProducerRow) != 0 {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "composed FDN producer row charge survived PMF handoff",
+        });
+    }
+    let expected_live =
+        external_memory
+            .checked_add(source_memory)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "handing off composed FDN support PMF",
+            })?;
+    if owner.total() != expected_live {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "composed FDN explosion memory owner did not reconcile at handoff",
+        });
+    }
+    integer_pool_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
+}
+
+fn initial_product(
+    pool_count: u64,
+    raw_faces: &[(i128, BigInt)],
+    owner: &mut MemoryOwner,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<Vec<OrderedState>, ProbabilityError> {
+    let mut states = Vec::new();
+    owner.reserve_vec(
+        MemorySlot::FrontierRows,
+        &mut states,
+        1,
+        "composed FDN initial frontier",
+        tracker,
+    )?;
+    let seed_weight = BigInt::one();
+    owner.add(
+        MemorySlot::FrontierPayload,
+        bigint_payload_estimate(seed_weight.bits())?,
+        tracker,
+    )?;
+    states.push(OrderedState {
+        weight: seed_weight,
+        ..OrderedState::default()
+    });
+
+    let pool_count =
+        usize::try_from(pool_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting composed FDN initial pool count",
+        })?;
+    for _ in 0..pool_count {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        let candidate_count = states.len().checked_mul(raw_faces.len()).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "counting composed FDN initial histories",
+            },
+        )?;
+        tracker.check_intermediate_states(candidate_count)?;
+        let maximum_state_bits = max_state_weight_bits(&states, tracker)?;
+        let maximum_face_bits = max_face_weight_bits(raw_faces, tracker)?;
+        tracker.check_bits(maximum_state_bits.checked_add(maximum_face_bits).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "preflighting composed FDN initial weights",
+            },
+        )?)?;
+
+        let mut candidates = Vec::new();
+        owner.reserve_vec(
+            MemorySlot::NextFrontierRows,
+            &mut candidates,
+            candidate_count,
+            "composed FDN initial history candidates",
+            tracker,
+        )?;
+        let previous = mem::take(&mut states);
+        for state in previous {
+            tracker.checkpoint()?;
+            let source_memory = state_payload_memory(&state)?;
+            for (face, face_weight) in raw_faces {
+                tracker.checkpoint()?;
+                tracker.charge_operations(1)?;
+                let next_length = state.values.len().checked_add(1).ok_or(
+                    ProbabilityError::ArithmeticOverflow {
+                        operation: "growing composed FDN initial values",
+                    },
+                )?;
+                tracker.charge_operations(u64::try_from(state.values.len()).map_err(|_| {
+                    ProbabilityError::ArithmeticOverflow {
+                        operation: "metering composed FDN initial value copies",
+                    }
+                })?)?;
+                let mut values = Vec::new();
+                owner.preflight(vector_storage_estimate::<i128>(next_length)?, tracker)?;
+                values.try_reserve_exact(next_length).map_err(|_| {
+                    ProbabilityError::AllocationFailed {
+                        collection: "composed FDN initial values",
+                    }
+                })?;
+                owner.add(
+                    MemorySlot::NextFrontierPayload,
+                    vector_storage_estimate::<i128>(values.capacity())?,
+                    tracker,
+                )?;
+                values.extend_from_slice(&state.values);
+                values.push(*face);
+                let weight = multiply_bigints(&state.weight, face_weight, tracker)?;
+                owner.add(
+                    MemorySlot::NextFrontierPayload,
+                    bigint_payload_estimate(weight.bits())?,
+                    tracker,
+                )?;
+                let draw_exponent = state.draw_exponent.checked_add(1).ok_or(
+                    ProbabilityError::ArithmeticOverflow {
+                        operation: "counting composed FDN physical draws",
+                    },
+                )?;
+                candidates.push(OrderedState {
+                    values,
+                    weight,
+                    draw_exponent,
+                    root_count: 0,
+                    pending: false,
+                });
+            }
+            drop(state);
+            owner.release(MemorySlot::FrontierPayload, source_memory, tracker)?;
+        }
+        if candidates.len() != candidate_count {
+            return Err(ProbabilityError::AnalysisInvariant {
+                description: "composed FDN initial product emitted an unexpected row count",
+            });
+        }
+        owner.replace(MemorySlot::FrontierRows, 0, tracker)?;
+        if owner.get(MemorySlot::FrontierPayload) != 0 {
+            return Err(ProbabilityError::AnalysisInvariant {
+                description: "composed FDN initial source payload did not drain",
+            });
+        }
+        aggregate_states(
+            &mut candidates,
+            MemorySlot::NextFrontierPayload,
+            owner,
+            tracker,
+        )?;
+        tracker.check_distribution_entries(candidates.len())?;
+        transfer_next_frontier(&mut states, candidates, owner, tracker)?;
+    }
+    Ok(states)
+}
+
+fn apply_bound(
+    states: &mut Vec<OrderedState>,
+    bound: FaceBound,
+    owner: &mut MemoryOwner,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    for state in states.iter_mut() {
+        tracker.checkpoint()?;
+        for value in &mut state.values {
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
+            *value = apply_face_bound(*value, bound);
+        }
+    }
+    aggregate_states(states, MemorySlot::FrontierPayload, owner, tracker)?;
+    tracker.check_distribution_entries(states.len())
+}
+
+fn apply_selection(
+    states: &mut Vec<OrderedState>,
+    modifier: &PoolModifier,
+    owner: &mut MemoryOwner,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    let mut maximum_count = 0_usize;
+    for state in states.iter() {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        maximum_count = maximum_count.max(state.values.len());
+    }
+    let maximum_count =
+        u64::try_from(maximum_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting composed FDN selection scratch size",
+        })?;
+    let mut scratch = OrderedSelectionScratch::new(maximum_count, tracker)?;
+    owner.replace(MemorySlot::SelectionScratch, scratch.memory()?, tracker)?;
+    for state in states.iter_mut() {
+        tracker.checkpoint()?;
+        apply_ordered_selection(&mut state.values, modifier, &mut scratch, tracker)?;
+    }
+    drop(scratch);
+    owner.replace(MemorySlot::SelectionScratch, 0, tracker)?;
+    aggregate_states(states, MemorySlot::FrontierPayload, owner, tracker)?;
+    tracker.check_distribution_entries(states.len())
+}
+
+fn apply_explosion_stage(
+    mut states: Vec<OrderedState>,
+    raw_faces: &[(i128, BigInt)],
+    trigger: Condition,
+    maximum: u64,
+    owner: &mut MemoryOwner,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<Vec<OrderedState>, ProbabilityError> {
+    if maximum == 0 || states.is_empty() {
+        return Ok(states);
+    }
+    let mut maximum_roots = 0_usize;
+    for state in &mut states {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        state.root_count = state.values.len();
+        state.pending = false;
+        maximum_roots = maximum_roots.max(state.root_count);
+    }
+
+    // `root_index` and `extras_rolled` are shared continuation markers for this
+    // entire frontier pass. `root_count` and `pending` remain in every state key
+    // so rows with different per-state snapshots or chain status cannot merge.
+    for root_index in 0..maximum_roots {
+        for state in &mut states {
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
+            state.pending = state.root_count > root_index
+                && state
+                    .values
+                    .get(root_index)
+                    .is_some_and(|value| trigger.comparison.matches(*value, trigger.value));
+        }
+
+        let mut extras_rolled = 0_u64;
+        loop {
+            let pending_count = pending_state_count(&states, tracker)?;
+            if pending_count == 0 {
+                break;
+            }
+            if extras_rolled >= maximum {
+                return Err(ProbabilityError::AnalysisInvariant {
+                    description: "composed FDN explosion exceeded its per-root cap",
+                });
+            }
+            states = expand_pending_level(
+                states,
+                pending_count,
+                raw_faces,
+                trigger,
+                extras_rolled,
+                maximum,
+                owner,
+                tracker,
+            )?;
+            extras_rolled =
+                extras_rolled
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "counting composed FDN extra rolls",
+                    })?;
+        }
+    }
+
+    for state in &mut states {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        state.root_count = 0;
+        state.pending = false;
+    }
+    aggregate_states(&mut states, MemorySlot::FrontierPayload, owner, tracker)?;
+    tracker.check_distribution_entries(states.len())?;
+    Ok(states)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand_pending_level(
+    states: Vec<OrderedState>,
+    pending_count: usize,
+    raw_faces: &[(i128, BigInt)],
+    trigger: Condition,
+    extras_rolled: u64,
+    maximum: u64,
+    owner: &mut MemoryOwner,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<Vec<OrderedState>, ProbabilityError> {
+    let completed_count =
+        states
+            .len()
+            .checked_sub(pending_count)
+            .ok_or(ProbabilityError::AnalysisInvariant {
+                description: "composed FDN pending count exceeds frontier size",
+            })?;
+    let branch_count =
+        pending_count
+            .checked_mul(raw_faces.len())
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "counting composed FDN explosion branches",
+            })?;
+    let candidate_count =
+        completed_count
+            .checked_add(branch_count)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "counting composed FDN explosion candidates",
+            })?;
+    tracker.check_intermediate_states(candidate_count)?;
+    let maximum_weight_bits = max_state_weight_bits(&states, tracker)?;
+    let maximum_face_bits = max_face_weight_bits(raw_faces, tracker)?;
+    tracker.check_bits(maximum_weight_bits.checked_add(maximum_face_bits).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "preflighting composed FDN explosion weights",
+        },
+    )?)?;
+
+    // Keep the old frontier and nested payloads charged while reserving all
+    // candidate rows and creating the replacement values/weights.
+    let mut candidates = Vec::new();
+    owner.reserve_vec(
+        MemorySlot::NextFrontierRows,
+        &mut candidates,
+        candidate_count,
+        "composed FDN explosion candidates",
+        tracker,
+    )?;
+    let next_extras = extras_rolled
+        .checked_add(1)
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "advancing composed FDN explosion chain depth",
+        })?;
+    for state in states {
+        tracker.checkpoint()?;
+        let source_memory = state_payload_memory(&state)?;
+        if !state.pending {
+            owner.transfer(
+                MemorySlot::FrontierPayload,
+                MemorySlot::NextFrontierPayload,
+                source_memory,
+                tracker,
+            )?;
+            candidates.push(state);
+            continue;
+        }
+        for (face, face_weight) in raw_faces {
+            tracker.checkpoint()?;
+            tracker.charge_operations(1)?;
+            let next_length =
+                state
+                    .values
+                    .len()
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "growing composed FDN explosion values",
+                    })?;
+            tracker.charge_operations(u64::try_from(state.values.len()).map_err(|_| {
+                ProbabilityError::ArithmeticOverflow {
+                    operation: "metering composed FDN explosion value copies",
+                }
+            })?)?;
+            let mut values = Vec::new();
+            owner.preflight(vector_storage_estimate::<i128>(next_length)?, tracker)?;
+            values.try_reserve_exact(next_length).map_err(|_| {
+                ProbabilityError::AllocationFailed {
+                    collection: "composed FDN explosion values",
+                }
+            })?;
+            owner.add(
+                MemorySlot::NextFrontierPayload,
+                vector_storage_estimate::<i128>(values.capacity())?,
+                tracker,
+            )?;
+            values.extend_from_slice(&state.values);
+            values.push(*face);
+
+            let weight = multiply_bigints(&state.weight, face_weight, tracker)?;
+            owner.add(
+                MemorySlot::NextFrontierPayload,
+                bigint_payload_estimate(weight.bits())?,
+                tracker,
+            )?;
+            let draw_exponent =
+                state
+                    .draw_exponent
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "counting composed FDN physical draws",
+                    })?;
+            let pending = next_extras < maximum && trigger.comparison.matches(*face, trigger.value);
+            candidates.push(OrderedState {
+                values,
+                weight,
+                draw_exponent,
+                root_count: state.root_count,
+                pending,
+            });
+        }
+        drop(state);
+        owner.release(MemorySlot::FrontierPayload, source_memory, tracker)?;
+    }
+    if candidates.len() != candidate_count {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "composed FDN explosion emitted an unexpected candidate count",
+        });
+    }
+    owner.replace(MemorySlot::FrontierRows, 0, tracker)?;
+    if owner.get(MemorySlot::FrontierPayload) != 0 {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "composed FDN explosion source payload did not drain",
+        });
+    }
+    aggregate_states(
+        &mut candidates,
+        MemorySlot::NextFrontierPayload,
+        owner,
+        tracker,
+    )?;
+    tracker.check_distribution_entries(candidates.len())?;
+    let mut result = Vec::new();
+    transfer_next_frontier(&mut result, candidates, owner, tracker)?;
+    Ok(result)
+}
+
+fn pending_state_count(
+    states: &[OrderedState],
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<usize, ProbabilityError> {
+    let mut count = 0_usize;
+    for state in states {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        count = count.checked_add(usize::from(state.pending)).ok_or(
+            ProbabilityError::ArithmeticOverflow {
+                operation: "counting composed FDN pending chains",
+            },
+        )?;
+    }
+    Ok(count)
+}
+
+fn transfer_next_frontier(
+    current: &mut Vec<OrderedState>,
+    next: Vec<OrderedState>,
+    owner: &mut MemoryOwner,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    let rows = owner.get(MemorySlot::NextFrontierRows);
+    let payload = owner.get(MemorySlot::NextFrontierPayload);
+    owner.transfer(
+        MemorySlot::NextFrontierRows,
+        MemorySlot::FrontierRows,
+        rows,
+        tracker,
+    )?;
+    owner.transfer(
+        MemorySlot::NextFrontierPayload,
+        MemorySlot::FrontierPayload,
+        payload,
+        tracker,
+    )?;
+    *current = next;
+    Ok(())
+}
+
+fn aggregate_states(
+    states: &mut Vec<OrderedState>,
+    payload_slot: MemorySlot,
+    owner: &mut MemoryOwner,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    let mut maximum_weight_bits = 0_u64;
+    for state in states.iter() {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        maximum_weight_bits = maximum_weight_bits.max(state.weight.bits());
+    }
+    let aggregation_scratch = aggregate_weight_scratch_memory(states.len(), maximum_weight_bits)?;
+    owner.preflight(aggregation_scratch, tracker)?;
+    fallible_sort_by_checked(states, compare_states, tracker)?;
+
+    let mut read = 0_usize;
+    let mut write = 0_usize;
+    while read < states.len() {
+        tracker.checkpoint()?;
+        let mut current = mem::take(&mut states[read]);
+        read += 1;
+        while read < states.len() {
+            tracker.checkpoint()?;
+            if compare_states(&current, &states[read], tracker)? != Ordering::Equal {
+                break;
+            }
+            let next = mem::take(&mut states[read]);
+            let old_current_memory = state_payload_memory(&current)?;
+            let next_memory = state_payload_memory(&next)?;
+            let weight = add_bigints(&current.weight, &next.weight, tracker)?;
+            let new_weight_memory = bigint_payload_estimate(weight.bits())?;
+            let new_current_memory = vector_storage_estimate::<i128>(current.values.capacity())?
+                .checked_add(new_weight_memory)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating aggregated composed FDN state",
+                })?;
+            let retained_payload = owner
+                .get(payload_slot)
+                .checked_sub(old_current_memory)
+                .and_then(|bytes| bytes.checked_sub(next_memory))
+                .and_then(|bytes| bytes.checked_add(new_current_memory))
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "reconciling aggregated composed FDN state",
+                })?;
+            let previous_weight = mem::replace(&mut current.weight, weight);
+            drop(previous_weight);
+            drop(next);
+            owner.replace(payload_slot, retained_payload, tracker)?;
+            read += 1;
+        }
+        states[write] = current;
+        write += 1;
+    }
+    states.truncate(write);
+    Ok(())
+}
+
+fn compare_states(
+    left: &OrderedState,
+    right: &OrderedState,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<Ordering, ProbabilityError> {
+    let order = left
+        .draw_exponent
+        .cmp(&right.draw_exponent)
+        .then_with(|| left.root_count.cmp(&right.root_count))
+        .then_with(|| left.pending.cmp(&right.pending))
+        .then_with(|| left.values.len().cmp(&right.values.len()));
+    if order != Ordering::Equal {
+        return Ok(order);
+    }
+    for (left_value, right_value) in left.values.iter().zip(&right.values) {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        let order = left_value.cmp(right_value);
+        if order != Ordering::Equal {
+            return Ok(order);
+        }
+    }
+    Ok(Ordering::Equal)
+}
+
+fn state_payload_memory(state: &OrderedState) -> Result<u64, ProbabilityError> {
+    vector_storage_estimate::<i128>(state.values.capacity())?
+        .checked_add(bigint_payload_estimate(state.weight.bits())?)
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "estimating composed FDN state payload",
+        })
+}
+
+fn max_state_weight_bits(
+    states: &[OrderedState],
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<u64, ProbabilityError> {
+    let mut bits = 0_u64;
+    for state in states {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        bits = bits.max(state.weight.bits());
+    }
+    Ok(bits)
+}
+
+fn max_face_weight_bits(
+    faces: &[(i128, BigInt)],
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<u64, ProbabilityError> {
+    let mut bits = 0_u64;
+    for (_, weight) in faces {
+        tracker.checkpoint()?;
+        tracker.charge_operations(1)?;
+        bits = bits.max(weight.bits());
+    }
+    Ok(bits)
+}
+
+fn aggregate_weight_scratch_memory(
+    candidate_count: usize,
+    maximum_weight_bits: u64,
+) -> Result<u64, ProbabilityError> {
+    if candidate_count <= 1 {
+        return Ok(0);
+    }
+    let count_minus_one =
+        u64::try_from(candidate_count - 1).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting composed FDN aggregation state count",
+        })?;
+    let additional_bits = u64::from(u64::BITS - count_minus_one.leading_zeros());
+    let aggregate_bits = maximum_weight_bits.checked_add(additional_bits).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "preflighting composed FDN aggregate weight width",
+        },
+    )?;
+    bigint_payload_estimate(aggregate_bits)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::*;
+    use crate::fdn::Comparison;
+    use crate::probability::{ProbabilityControl, ProbabilityLimits, ProbabilityResource};
+
+    fn stage_at_limit(max_memory: u64) -> Result<Vec<OrderedState>, ProbabilityError> {
+        let mut tracker = ProbabilityTracker::new(
+            ProbabilityLimits {
+                max_estimated_memory_bytes: Some(max_memory),
+                ..ProbabilityLimits::unlimited()
+            },
+            ProbabilityControl::new(),
+        )?;
+        let mut owner = MemoryOwner::new();
+        owner.replace(MemorySlot::External, 32, &mut tracker)?;
+
+        let mut states = Vec::new();
+        states
+            .try_reserve_exact(1)
+            .map_err(|_| ProbabilityError::AllocationFailed {
+                collection: "composed FDN overlap test frontier",
+            })?;
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(1)
+            .map_err(|_| ProbabilityError::AllocationFailed {
+                collection: "composed FDN overlap test values",
+            })?;
+        values.push(2);
+        let weight = BigInt::one();
+        let state = OrderedState {
+            values,
+            weight,
+            draw_exponent: 1,
+            root_count: 0,
+            pending: false,
+        };
+        let rows_memory = vector_storage_estimate::<OrderedState>(states.capacity())?;
+        owner.replace(MemorySlot::FrontierRows, rows_memory, &mut tracker)?;
+        owner.replace(
+            MemorySlot::FrontierPayload,
+            state_payload_memory(&state)?,
+            &mut tracker,
+        )?;
+        states.push(state);
+
+        let raw_faces = vec![(1, BigInt::one()), (2, BigInt::one())];
+        let raw_rows_memory = vector_storage_estimate::<(i128, BigInt)>(raw_faces.capacity())?;
+        let raw_payload_memory = raw_faces
+            .iter()
+            .try_fold(0_u64, |total, (_, face_weight)| {
+                total
+                    .checked_add(bigint_payload_estimate(face_weight.bits())?)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "estimating composed FDN overlap test faces",
+                    })
+            })?;
+        owner.replace(MemorySlot::RawFaceRows, raw_rows_memory, &mut tracker)?;
+        owner.replace(MemorySlot::RawFacePayload, raw_payload_memory, &mut tracker)?;
+
+        apply_explosion_stage(
+            states,
+            &raw_faces,
+            Condition::new(Comparison::Equal, 2),
+            1,
+            &mut owner,
+            &mut tracker,
+        )
+    }
+
+    #[test]
+    fn explosion_transition_preflights_candidates_while_old_frontier_is_live() {
+        let mut unlimited = ProbabilityLimits::unlimited();
+        unlimited.max_estimated_memory_bytes = Some(u64::MAX);
+        let successful = stage_at_limit(u64::MAX).unwrap();
+        assert_eq!(successful.len(), 2);
+
+        // The operation's observed peak includes the simultaneously live source
+        // frontier, candidate row capacity, cloned value vectors, and weights.
+        // Re-run with that exact peak minus one; the transition must reject
+        // rather than accounting only for the destination frontier.
+        let peak = {
+            let mut tracker =
+                ProbabilityTracker::new(unlimited, ProbabilityControl::new()).unwrap();
+            let mut owner = MemoryOwner::new();
+            owner
+                .replace(MemorySlot::External, 32, &mut tracker)
+                .unwrap();
+            let mut states = Vec::new();
+            states.try_reserve_exact(1).unwrap();
+            let mut values = Vec::new();
+            values.try_reserve_exact(1).unwrap();
+            values.push(2);
+            let state = OrderedState {
+                values,
+                weight: BigInt::one(),
+                draw_exponent: 1,
+                root_count: 0,
+                pending: false,
+            };
+            owner
+                .replace(
+                    MemorySlot::FrontierRows,
+                    vector_storage_estimate::<OrderedState>(states.capacity()).unwrap(),
+                    &mut tracker,
+                )
+                .unwrap();
+            owner
+                .replace(
+                    MemorySlot::FrontierPayload,
+                    state_payload_memory(&state).unwrap(),
+                    &mut tracker,
+                )
+                .unwrap();
+            states.push(state);
+            let raw_faces = vec![(1, BigInt::one()), (2, BigInt::one())];
+            owner
+                .replace(
+                    MemorySlot::RawFaceRows,
+                    vector_storage_estimate::<(i128, BigInt)>(raw_faces.capacity()).unwrap(),
+                    &mut tracker,
+                )
+                .unwrap();
+            let raw_payload = raw_faces
+                .iter()
+                .map(|(_, weight)| bigint_payload_estimate(weight.bits()).unwrap())
+                .sum();
+            owner
+                .replace(MemorySlot::RawFacePayload, raw_payload, &mut tracker)
+                .unwrap();
+            let _ = apply_explosion_stage(
+                states,
+                &raw_faces,
+                Condition::new(Comparison::Equal, 2),
+                1,
+                &mut owner,
+                &mut tracker,
+            )
+            .unwrap();
+            tracker.usage().peak_estimated_memory_bytes
+        };
+        assert!(peak > 32);
+        assert!(matches!(
+            stage_at_limit(peak - 1),
+            Err(ProbabilityError::BudgetExceeded {
+                resource: ProbabilityResource::EstimatedMemoryBytes,
+                limit,
+                attempted,
+            }) if limit == peak - 1 && attempted == peak
+        ));
+        assert_eq!(stage_at_limit(peak).unwrap().len(), 2);
+    }
+}

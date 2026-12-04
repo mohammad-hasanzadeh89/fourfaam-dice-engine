@@ -39,6 +39,8 @@ pub(crate) enum MemorySlot {
     PmfAggregateRows,
     PmfAggregatePayload,
     PmfScratch,
+    #[cfg(feature = "expressions")]
+    SelectionScratch,
     PmfResult,
 }
 

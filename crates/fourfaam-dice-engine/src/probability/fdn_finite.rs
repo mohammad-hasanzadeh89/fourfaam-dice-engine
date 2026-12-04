@@ -320,13 +320,13 @@ fn reject_pool_modifiers(
                 reason: "finite reroll analysis composes with selection but not explosions",
             });
         }
-        if explosion_count > 1 || (has_selection && explosion_count > 0) {
-            return Err(ProbabilityError::Unsupported {
-                capability: "finite FDN pool modifiers",
-                reason: "bounded explosions do not compose with selection or repeated explosions",
-            });
-        }
         if has_unbounded_explosion {
+            if explosion_count > 1 || has_selection {
+                return Err(ProbabilityError::Unsupported {
+                    capability: "finite FDN pool modifiers",
+                    reason: "unbounded explosions do not compose with finite pool modifiers",
+                });
+            }
             return Err(ProbabilityError::Unsupported {
                 capability: "unbounded exploding FDN pools",
                 reason: "a finite PMF cannot represent infinite support",
@@ -374,6 +374,7 @@ fn analyze_pool(
 ) -> Result<FinitePmf<ExactRational>, ProbabilityError> {
     let mut has_reroll = false;
     let mut has_selection = false;
+    let mut explosion_count = 0_u64;
     let mut has_explosion = false;
     let mut count_condition = None;
     for modifier in &pool.modifiers {
@@ -381,7 +382,15 @@ fn analyze_pool(
         tracker.charge_operations(1)?;
         match modifier {
             PoolModifier::Reroll { .. } => has_reroll = true,
-            PoolModifier::Explode { .. } => has_explosion = true,
+            PoolModifier::Explode { .. } => {
+                has_explosion = true;
+                explosion_count =
+                    explosion_count
+                        .checked_add(1)
+                        .ok_or(ProbabilityError::ArithmeticOverflow {
+                            operation: "counting finite FDN pool explosions",
+                        })?;
+            }
             PoolModifier::KeepHighest(_)
             | PoolModifier::KeepLowest(_)
             | PoolModifier::DropHighest(_)
@@ -391,6 +400,14 @@ fn analyze_pool(
             }
             _ => {}
         }
+    }
+    if has_explosion && (has_selection || explosion_count > 1) {
+        return super::fdn_explosion_composed::analyze_pool(
+            pool,
+            slots_memory,
+            retained_pmf_memory,
+            tracker,
+        );
     }
     if has_explosion && !super::fdn_explosion::is_noop(pool, tracker)? {
         return super::fdn_explosion::analyze_pool(
