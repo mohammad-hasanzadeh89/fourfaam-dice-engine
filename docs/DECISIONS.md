@@ -86,6 +86,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D046 (Phase 9 Rust WASM typed 4Faam6 probability, reviewed `46eebad`, guide `ae2690b`): `probability_fourfaam6_statistics` delegates to the canonical standard profile and typed native analyzer. Original-byte decoding reuses Phase 8 configuration and percentage codecs after object-root checks, with default independent tables only when omitted. H1 limits, exact fraction streaming and fixed response policy apply. Joint natural-event × final-roller-tier, natural, initial and final marginals, and explicit failure mass retain all cells; exact signed expectations index both tables by final roller tier, without conditioning, rounding or inversion. No caller faces, RNG or snapshot, and no new solver. Host tests and bare release compilation passed; actual runtime parity and official JS/TS are later. See [the WASM probability guide](phase-9-probability-wasm.md).
 
+- D047 (Phase 9 official universal probability JS/TS, reviewed source `ca651f9`): Four synchronous bigint methods wrap H1/H2 through the existing bounded ABI. Ordered face slots and repeated values are preserved. Optional limits accept only known own fields with bounded bigint inputs; an undefined limits argument omits the field. Readonly typed PMFs retain arbitrary-width reduced fraction components, explicit failure mass, ordered outcomes and exact usage; JS validates the wire, does not recompute the law. Actual Node and both strict TypeScript modes passed in coordinator gates; independent review was source-only plus syntax/diff. Firefox and native/WASM parity are separate gates.
+
 ## Entry template
 
 - ID / date / phase / status:
