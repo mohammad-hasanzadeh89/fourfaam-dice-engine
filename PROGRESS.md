@@ -688,6 +688,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P10-B closed at `19b2dcd` (worker `4feacd7d-3b8c-4be`, retained `1a95613`): README status and versioned compatibility/release evidence updated. Coordinator checked scoped diff, relative links and version constants; isolated reviewer `f479c93b-e7ba-464` found no actionable inaccuracies against Phase 9 and P10-A evidence. No code change or broad platform/compliance claim. Independent P10-C staging worker `05dc8dc7-e1b8-482` at `28270c9` and P10-D workflow-definition worker `3c8e0f8e-2a02-46b` at `0f2d5ca` remain pending. No remote execution authorized by these tasks.
 
+- P10-C worker `05dc8dc7-e1b8-482` saved `c372c9d`, integrated as `fe7623d`. Worker negative and Bash syntax checks passed, positive fixture unavailable in its checkout. Coordinator staged actual release WASM twice under a temporary base with spaces, identical relative SHA-256 manifests (seven payload files), private child mode 0700, existing Node smoke and staged-wrapper bootstrap passed; bad WASM failed without success output or residual child, caller sentinel preserved (`/tmp/fourfaam-p10c.POwIhJ`). Independent reviewer `0a868c18-440e-4bc` at exact candidate pending. This is a local non-distributable stage only.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
