@@ -653,6 +653,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5C closed at `b57bc47df98c344a5fc2240a7b3a7a11f618ba7a` (D049). Independent final reviewer `2297f731-023f-452`, isolated Luna Max at exact candidate, found no defect in declaration-only repair and passed diff check; no local TS compiler. Both actual coordinator TS modes and Node smoke green as recorded. All eight JS/TS probability methods now implemented; H6B actual Node/Firefox/native consumer follows, with native fixtures already verified.
 
+- P09-H6B `df616ce8-2194-42d` dispatched from `ce86c60` (isolated Luna Max) for three new local parity consumer files, actual Node/Firefox/native comparison. Disjoint P09-H7A `85284c42-c644-451` dispatched from `814ea6d` (isolated Luna Max) for one new native benchmark example and direct-core measurements. No parity or timing result claimed until actual gates and review.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
