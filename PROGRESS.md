@@ -690,6 +690,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P10-C worker `05dc8dc7-e1b8-482` saved `c372c9d`, integrated as `fe7623d`. Worker negative and Bash syntax checks passed, positive fixture unavailable in its checkout. Coordinator staged actual release WASM twice under a temporary base with spaces, identical relative SHA-256 manifests (seven payload files), private child mode 0700, existing Node smoke and staged-wrapper bootstrap passed; bad WASM failed without success output or residual child, caller sentinel preserved (`/tmp/fourfaam-p10c.POwIhJ`). Independent reviewer `0a868c18-440e-4bc` at exact candidate pending. This is a local non-distributable stage only.
 
+- P10-C closed at `fe7623d128b2af08519558b5a369f222df31a661`: isolated Luna Max reviewer `0a868c18-440e-4bc` independently ran positive/repeat/negative/forced Node failure cases against the release WASM, Bash syntax and checksum validation. Confirmed private distinct children, cleanup on failure, untouched inputs/sentinel, seven payload files with notices and deterministic manifest SHA-256 `d5c8d2a0d8a8b2b426fd33bc7d31497aa248e0b52a0eb16b18355f054b5e6801`, staged wrapper ABI v1, no npm metadata or placeholder license. Non-distributable stage only. P10-D remains pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
