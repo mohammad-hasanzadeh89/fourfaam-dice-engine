@@ -40,6 +40,14 @@ struct OrderedState {
     pending: bool,
 }
 
+struct RerollTransition<'a> {
+    support: &'a [(i128, BigInt)],
+    denominator_base: &'a BigInt,
+    maximum_triggers: usize,
+    candidate_weight_bits: u64,
+    condition: Condition,
+}
+
 /// Analyze a validated pool containing a selection/explosion composition or
 /// more than one bounded explosion stage. The standalone one-stage/no-selection
 /// path remains in `fdn_explosion` so its established state and memory envelope
@@ -208,11 +216,7 @@ pub(super) fn analyze_pool(
                         next_denominator_memory,
                         tracker,
                     )?;
-                    owner.release(
-                        MemorySlot::ProducerCapture,
-                        previous_memory,
-                        tracker,
-                    )?;
+                    owner.release(MemorySlot::ProducerCapture, previous_memory, tracker)?;
                 } else {
                     let capture_memory = face_base_memory
                         .checked_add(next_denominator_memory)
@@ -326,11 +330,11 @@ fn apply_reroll_stage(
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
             if condition.comparison.matches(*value, condition.value) {
-                triggers = triggers.checked_add(1).ok_or(
-                    ProbabilityError::ArithmeticOverflow {
+                triggers = triggers
+                    .checked_add(1)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
                         operation: "counting composed FDN reroll triggers",
-                    },
-                )?;
+                    })?;
             }
         }
         maximum_triggers = maximum_triggers.max(triggers);
@@ -346,13 +350,19 @@ fn apply_reroll_stage(
     if support.is_empty() {
         drop(support);
         owner.replace(MemorySlot::ConditionalSupport, 0, tracker)?;
-        return Err(super::fdn_reroll::nonterminating_reroll(node, modifier_index));
+        return Err(super::fdn_reroll::nonterminating_reroll(
+            node,
+            modifier_index,
+        ));
     }
 
     if support.len() == 1 && denominator_base == 1 {
-        let replacement = support.first().ok_or(ProbabilityError::AnalysisInvariant {
-            description: "deterministic composed FDN reroll support is empty",
-        })?.0;
+        let replacement = support
+            .first()
+            .ok_or(ProbabilityError::AnalysisInvariant {
+                description: "deterministic composed FDN reroll support is empty",
+            })?
+            .0;
         for state in states.iter_mut() {
             tracker.checkpoint()?;
             for value in &mut state.values {
@@ -378,35 +388,31 @@ fn apply_reroll_stage(
     )?;
     let stage_power = integer_power(
         &base,
-        u64::try_from(maximum_triggers).map_err(|_| {
-            ProbabilityError::ArithmeticOverflow {
-                operation: "converting composed FDN reroll denominator exponent",
-            }
+        u64::try_from(maximum_triggers).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting composed FDN reroll denominator exponent",
         })?,
         tracker,
     )?;
     tracker.check_bits(stage_power.bits())?;
     let stage_power_memory = bigint_payload_estimate(stage_power.bits())?;
-    owner.replace(
-        MemorySlot::ConditionalPower,
-        stage_power_memory,
-        tracker,
-    )?;
-    let maximum_weight_bits = max_state_weight_bits(&states, tracker)?;
-    let candidate_weight_bits = maximum_weight_bits
-        .checked_add(stage_power.bits())
-        .ok_or(ProbabilityError::ArithmeticOverflow {
+    owner.replace(MemorySlot::ConditionalPower, stage_power_memory, tracker)?;
+    let maximum_weight_bits = max_state_weight_bits(states, tracker)?;
+    let candidate_weight_bits = maximum_weight_bits.checked_add(stage_power.bits()).ok_or(
+        ProbabilityError::ArithmeticOverflow {
             operation: "preflighting composed FDN reroll transition weights",
-        })?;
+        },
+    )?;
     tracker.check_bits(candidate_weight_bits)?;
 
     apply_reroll_transition(
         states,
-        &support,
-        &base,
-        maximum_triggers,
-        candidate_weight_bits,
-        condition,
+        RerollTransition {
+            support: &support,
+            denominator_base: &base,
+            maximum_triggers,
+            candidate_weight_bits,
+            condition,
+        },
         owner,
         tracker,
     )?;
@@ -425,11 +431,7 @@ fn apply_reroll_stage(
         let previous = conditional_denominator.replace(next_factor);
         let stage_factor = stage_power;
         drop((previous, stage_factor));
-        owner.release(
-            MemorySlot::ConditionalDenominator,
-            previous_memory,
-            tracker,
-        )?;
+        owner.release(MemorySlot::ConditionalDenominator, previous_memory, tracker)?;
         owner.replace(MemorySlot::ConditionalPower, 0, tracker)?;
         owner.transfer(
             MemorySlot::ConditionalNextDenominator,
@@ -496,15 +498,18 @@ fn replacement_support(
     for (_, weight) in &support {
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
-        let count = weight.to_u64().ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "converting composed FDN reroll slot multiplicity",
-        })?;
+        let count = weight
+            .to_u64()
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "converting composed FDN reroll slot multiplicity",
+            })?;
         divisor = greatest_common_divisor(divisor, count);
-        total_slots = total_slots.checked_add(count).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "counting composed FDN reroll replacement slots",
-            },
-        )?;
+        total_slots =
+            total_slots
+                .checked_add(count)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting composed FDN reroll replacement slots",
+                })?;
     }
     if divisor == 0 {
         return Err(ProbabilityError::AnalysisInvariant {
@@ -541,11 +546,12 @@ fn replacement_support(
         drop(divisor);
         owner.replace(MemorySlot::ConditionalScale, 0, tracker)?;
     }
-    let denominator_base = total_slots.checked_div(divisor_count).ok_or(
-        ProbabilityError::AnalysisInvariant {
-            description: "composed FDN reroll support normalization divisor is zero",
-        },
-    )?;
+    let denominator_base =
+        total_slots
+            .checked_div(divisor_count)
+            .ok_or(ProbabilityError::AnalysisInvariant {
+                description: "composed FDN reroll support normalization divisor is zero",
+            })?;
     Ok((support, denominator_base))
 }
 
@@ -602,9 +608,11 @@ fn aggregate_replacement_support(
         let inline = vector_storage_estimate::<(i128, BigInt)>(support.capacity())?;
         owner.replace(
             MemorySlot::ConditionalSupport,
-            inline.checked_add(payload).ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "accounting composed FDN reroll support aggregation",
-            })?,
+            inline
+                .checked_add(payload)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "accounting composed FDN reroll support aggregation",
+                })?,
             tracker,
         )?;
         read += 1;
@@ -624,14 +632,17 @@ fn greatest_common_divisor(mut left: u64, mut right: u64) -> u64 {
 
 fn apply_reroll_transition(
     states: &mut Vec<OrderedState>,
-    support: &[(i128, BigInt)],
-    denominator_base: &BigInt,
-    maximum_triggers: usize,
-    candidate_weight_bits: u64,
-    condition: Condition,
+    transition: RerollTransition<'_>,
     owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<(), ProbabilityError> {
+    let RerollTransition {
+        support,
+        denominator_base,
+        maximum_triggers,
+        candidate_weight_bits,
+        condition,
+    } = transition;
     let mut candidate_count = 0_usize;
     let mut maximum_active = 0_usize;
     for state in states.iter() {
@@ -641,30 +652,31 @@ fn apply_reroll_transition(
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
             triggers = triggers
-                .checked_add(usize::from(condition.comparison.matches(*value, condition.value)))
+                .checked_add(usize::from(
+                    condition.comparison.matches(*value, condition.value),
+                ))
                 .ok_or(ProbabilityError::ArithmeticOverflow {
                     operation: "counting composed FDN reroll branch triggers",
                 })?;
         }
         maximum_active = maximum_active.max(state.values.len());
         let branches = checked_support_power(support.len(), triggers, tracker)?;
-        candidate_count = candidate_count.checked_add(branches).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "counting composed FDN reroll candidates",
-            },
-        )?;
+        candidate_count =
+            candidate_count
+                .checked_add(branches)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting composed FDN reroll candidates",
+                })?;
     }
     tracker.check_intermediate_states(candidate_count)?;
-    let candidate_count_u64 = u64::try_from(candidate_count).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+    let candidate_count_u64 =
+        u64::try_from(candidate_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting composed FDN reroll candidate count",
-        }
-    })?;
-    let maximum_active_u64 = u64::try_from(maximum_active).map_err(|_| {
-        ProbabilityError::ArithmeticOverflow {
+        })?;
+    let maximum_active_u64 =
+        u64::try_from(maximum_active).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting composed FDN reroll active count",
-        }
-    })?;
+        })?;
     let work_per_candidate = maximum_active_u64
         .checked_mul(2)
         .and_then(|work| work.checked_add(1))
@@ -699,11 +711,11 @@ fn apply_reroll_transition(
         tracker,
     )?;
     owner.preflight(
-        values_payload
-            .checked_add(weights_payload)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
+        values_payload.checked_add(weights_payload).ok_or(
+            ProbabilityError::ArithmeticOverflow {
                 operation: "preflighting composed FDN reroll candidate payloads",
-            })?,
+            },
+        )?,
         tracker,
     )?;
     let source = mem::take(states);
@@ -714,7 +726,9 @@ fn apply_reroll_transition(
         for value in &state.values {
             tracker.checkpoint()?;
             trigger_count = trigger_count
-                .checked_add(usize::from(condition.comparison.matches(*value, condition.value)))
+                .checked_add(usize::from(
+                    condition.comparison.matches(*value, condition.value),
+                ))
                 .ok_or(ProbabilityError::ArithmeticOverflow {
                     operation: "counting composed FDN reroll transition targets",
                 })?;
@@ -726,10 +740,8 @@ fn apply_reroll_transition(
         )?;
         let row_scale = integer_power(
             denominator_base,
-            u64::try_from(power_exponent).map_err(|_| {
-                ProbabilityError::ArithmeticOverflow {
-                    operation: "converting composed FDN reroll row-scale exponent",
-                }
+            u64::try_from(power_exponent).map_err(|_| ProbabilityError::ArithmeticOverflow {
+                operation: "converting composed FDN reroll row-scale exponent",
             })?,
             tracker,
         )?;
@@ -737,11 +749,11 @@ fn apply_reroll_transition(
         owner.add(MemorySlot::ConditionalScratch, row_scale_memory, tracker)?;
         let branch_count = checked_support_power(support.len(), trigger_count, tracker)?;
         let mut choices = Vec::new();
-        choices
-            .try_reserve_exact(trigger_count)
-            .map_err(|_| ProbabilityError::AllocationFailed {
+        choices.try_reserve_exact(trigger_count).map_err(|_| {
+            ProbabilityError::AllocationFailed {
                 collection: "composed FDN reroll replacement choices",
-            })?;
+            }
+        })?;
         let choices_memory = vector_storage_estimate::<usize>(choices.capacity())?;
         let choices_extra = choices_memory.saturating_sub(scratch_memory);
         if choices_extra != 0 {
@@ -771,11 +783,12 @@ fn apply_reroll_transition(
             let mut weight = multiply_bigints(&state.weight, &row_scale, tracker)?;
             for choice in &choices {
                 tracker.checkpoint()?;
-                let (replacement, replacement_weight) = support.get(*choice).ok_or(
-                    ProbabilityError::AnalysisInvariant {
-                        description: "composed FDN reroll choice escaped support",
-                    },
-                )?;
+                let (replacement, replacement_weight) =
+                    support
+                        .get(*choice)
+                        .ok_or(ProbabilityError::AnalysisInvariant {
+                            description: "composed FDN reroll choice escaped support",
+                        })?;
                 values.push(*replacement);
                 weight = multiply_bigints(&weight, replacement_weight, tracker)?;
             }
@@ -796,11 +809,11 @@ fn apply_reroll_transition(
                 root_count: state.root_count,
                 pending: state.pending,
             });
-            emitted = emitted.checked_add(1).ok_or(
-                ProbabilityError::ArithmeticOverflow {
+            emitted = emitted
+                .checked_add(1)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
                     operation: "counting composed FDN reroll emitted states",
-                },
-            )?;
+                })?;
             if emitted < branch_count {
                 advance_replacement_choices(&mut choices, support.len(), tracker)?;
             }
@@ -844,17 +857,19 @@ fn checked_support_power(
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
         if exponent & 1 == 1 {
-            result = result.checked_mul(base).ok_or(
-                ProbabilityError::ArithmeticOverflow {
+            result = result
+                .checked_mul(base)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
                     operation: "counting composed FDN reroll support branches",
-                },
-            )?;
+                })?;
         }
         exponent >>= 1;
         if exponent > 0 {
-            base = base.checked_mul(base).ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "counting composed FDN reroll support branches",
-            })?;
+            base = base
+                .checked_mul(base)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "counting composed FDN reroll support branches",
+                })?;
         }
     }
     Ok(result)
@@ -868,9 +883,11 @@ fn advance_replacement_choices(
     for choice in choices.iter_mut().rev() {
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
-        *choice = choice.checked_add(1).ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "advancing composed FDN reroll replacement choices",
-        })?;
+        *choice = choice
+            .checked_add(1)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "advancing composed FDN reroll replacement choices",
+            })?;
         if *choice < choice_count {
             return Ok(());
         }
@@ -1529,9 +1546,7 @@ mod tests {
         )
     }
 
-    fn reroll_at_limit(
-        max_memory: u64,
-    ) -> Result<(Vec<OrderedState>, u64), ProbabilityError> {
+    fn reroll_at_limit(max_memory: u64) -> Result<(Vec<OrderedState>, u64), ProbabilityError> {
         let mut tracker = ProbabilityTracker::new(
             ProbabilityLimits {
                 max_estimated_memory_bytes: Some(max_memory),
