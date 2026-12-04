@@ -609,6 +609,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent H4A reviewer `106fe579-78d2-452` (verified isolated Luna Max at `ae97946`) found no additional reproducible defect in strict original-byte shapes, aggregate intake, native delegation, streamed responses or legacy handlers. Fmt and strict wrapper Clippy passed; unfiltered wrapper 67 pass/1 known overflow-fixture failure, filtered 67 pass, native default package tests pass. A filter selected zero native probability profile tests and is not gate evidence. Assigned repair and docs still pending; nothing accepted.
 
+- H4A repair 1 `1ec990f5-baa2-44b` and guide `509cc8b7-659a-43e` verified Luna Max, isolated from `ae97946`; `13e804e` → `0c7bc01` removes profile reconstruction with checked lookup; `614cf59` → `f072b65` appends H4A guide only. Repair worker reported 7 focused tests passing and 2 failing: both new regression profile inputs exceed 32 KiB before the intended case. Targeted repair 2 `43c05391-18c1-40b` detached at `f072b65`, restricted to those fixtures (compact 2d32 pair and fewer repeated wide native faces). H4B contract committed in the task record for the next slice; dependent dispatch waits for H4A. Nothing accepted.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
