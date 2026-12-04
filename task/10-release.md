@@ -1,6 +1,6 @@
 # Phase 10 — Release validation and packaging
 
-Status: **open; local release work resumed** after locally verified P10-A–E. Phase 9 was accepted at `a3e0cfb2e2e59e1883d4c18845b32b4af0c48ca3`. Owner chose `fourfaam-dice-engine` for npm subject to read-only availability; approved year 2026, but the supplied holder field is still `[COPYRIGHT HOLDER]` pending clarification. Owner authorized project-local nonprivileged audit/testing tools and local artifacts; no credential access or remote creation/push/publication. See `PROGRESS.md` for evidence.
+Status: **open; local non-distributable candidate verified** at `6a65779de7f56276cb1a3fbd03dd2e6f9113bf87`. Phase 9 was accepted at `a3e0cfb2e2e59e1883d4c18845b32b4af0c48ca3`. Owner chose `fourfaam-dice-engine` for npm; the anonymous 404 is not a reservation. The year is 2026, but the supplied holder `[COPYRIGHT HOLDER]` has not been confirmed as literal. Final project MIT files, regenerated licensed artifacts and external CI/platform evidence remain open. No credential access, remote creation, push or publication. See `PROGRESS.md` and `docs/release-validation.md` for evidence.
 
 Source: technical spec v3 §§12–14, 18.
 
