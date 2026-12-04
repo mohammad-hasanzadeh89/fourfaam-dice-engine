@@ -549,6 +549,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent G1 reviewer `f5f1d323-7652-4be` (verified isolated Luna Max at `7ef5f90`) ran 10 public + 3 private tests and isolated combined/standalone feature compile checks. External probe accepted negative 65,536-bit fraction, rejected 65,537-bit, but reproduced positional fraction rejection because all six custom struct visitors are map-only. No concrete forged-usage or aggregate-budget bypass reported. Code inspection also found excess rows were parsed as `IgnoredAny` before rejection. Targeted repair 1 `29831ad7-3993-44c` from `6efec33` will add positional visitors using shared validation, reject excess payloads before decoding, and fix two remaining strict Clippy findings. No binary codec or WASM runtime claim; G2 remains dependent.
 
+- G1 repair 1 worker `29831ad7-3993-44c` timed out after harness retained `a9e94e4`; integrated `d7a87a3`. Three approved paths only; all six positional visitors, shared validators, early `RejectExtraSeed`, private excess-payload and two integration regression tests. Coordinator fmt/diff/protected, workspace/standalone tests+Clippy, two bare WASM compile and strict Rustdoc green, but combined-feature tests/Clippy stop on test-only `E0308` at `tests/serde_probability.rs:101` (`pmf.usage()` yields a value; assertion borrows expected value), `/tmp/fourfaam-p09-g1-r1.6Hqb6U`. Transport continuation `2a0daabf-41ce-4f3` dispatched from `d7a87a3` for gate completion, no separate substantive repair charged. G2 still pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
