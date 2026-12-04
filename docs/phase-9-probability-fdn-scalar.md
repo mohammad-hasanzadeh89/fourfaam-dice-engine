@@ -20,10 +20,11 @@ composition on top of the unmodified-pool, bounds/count, scalar-expression,
 keep/drop, and finite reroll bases. A non-no-op single-stage bounded explosion
 without selection remains on the existing D1 path. Technical spec v3 §§8 and
 16.3–16.4 define the resource policy and modifier semantics. D2B's
-reroll/explosion compositions with variable active cardinality and linkage of
-supported analytical infinite FDN queries into `finite_expression` are not
-implemented here; existing finite rerolls without explosion and the standalone
-exploding-die API remain separate.
+reroll/explosion compositions with variable active cardinality are not
+implemented here. Future analytical FDN queries for infinite-support behavior
+are separate from this finite-PMF entry point, which cannot represent infinite
+support (spec §16.8). Existing finite rerolls without explosion and the
+standalone exploding-die API remain separate.
 
 ## Feature and public API
 
@@ -289,7 +290,6 @@ An unbounded explosion returns `Unsupported`; alone it has the more specific cap
 selection or another explosion use capability `finite FDN pool modifiers`.
 The `max_extra_rolls: None` form is not modeled as a finite PMF because it may
 have infinite support. D2B's reroll/explosion composition is not implemented.
-No unsupported operator is silently ignored.
 
 For each supported explosion stage, a cap of zero is a no-op. A positive cap
 is also treated as a no-op when no root in that stage's active-pool snapshot can
@@ -325,10 +325,14 @@ stages and checked left-to-right sums observe the runtime's active order. The
 frontier expands only chains still pending, aggregates equivalent ordered
 states, and scores rows using their own draw exponents. It neither enumerates
 nonexistent draws for chains that stop early nor truncates or approximates
-histories. A known no-op is recognized before building face tables, powers, or
-frontiers, so an unreachable trigger with a large cap does not induce a loop
-proportional to that cap. Reachable large compositions can still have a large
-ordered frontier; state, distribution-entry, operation, integer-width,
+histories. The D1 single-stage/no-selection path has a pre-face-table no-op
+shortcut: a known no-op can return before building face tables, powers, or
+frontiers. The D2A composed path checks each stage against its already-built
+frontier; a known-unreachable trigger skips chain expansion without traversing
+the cap, but raw-face support and the initial frontier have already been built.
+Thus, an unreachable trigger with a large cap does not induce cap-proportional
+traversal. Reachable large compositions can still have a large ordered
+frontier; state, distribution-entry, operation, integer-width,
 estimated-memory, cancellation, deadline, and allocation controls may reject
 them with `Err`.
 
@@ -431,10 +435,10 @@ selection multiplication preflight is not broadened solely to make cap 9 pass.
 The crate separately exposes `probability::ExplodingStandardDie` for the
 currently supported analytical queries on one ordinary standard die exploding
 on its maximum. That standalone API returns point probability, cumulative
-probability, and expectation; it does not return a finite PMF and is not
-integrated with `finite_expression`. Linking supported infinite FDN queries
-into `finite_expression` remains unimplemented, as does D2B's reroll/explosion
-composition. Other infinite-support modifiers, compositions, and queries
+probability, and expectation; it does not return a finite PMF. Future analytical
+FDN queries for infinite-support behavior are separate from `finite_expression`,
+which is a finite-PMF entry point. D2B's reroll/explosion composition is also
+not implemented. Other infinite-support modifiers, compositions, and queries
 remain unsupported unless implemented by a specific exact API. No finite
 cutoff or lost-tail approximation is used.
 
@@ -542,10 +546,10 @@ cargo test --locked --offline --no-default-features -p fourfaam-dice-engine \
   --features probability,expressions --test probability_fdn_selection
 ```
 
-These are documented focused no-default-feature commands, not commands run for
-this documentation-only update. They enable the probability APIs and FDN
-expressions and cover bounded and composed explosions, bounds/counts, scalar
-composition, rerolls, selection, and composed-frontier budget behavior. They
-are not claims of strict Clippy or formatting cleanliness, benchmarking,
-browser/WASM runtime support, web bindings, or full release-gate coverage. The §8 defaults remain provisional until benchmarked on supported
+The commands above use no default features while enabling the probability APIs
+and FDN expressions; together they cover bounded and composed explosions,
+bounds/counts, scalar composition, rerolls, selection, and composed-frontier
+budget behavior. They are not claims of strict Clippy or formatting cleanliness,
+benchmarking, browser/WASM runtime support, web bindings, or full release-gate
+coverage. The §8 defaults remain provisional until benchmarked on supported
 targets.
