@@ -591,6 +591,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H3 retry `9bfb8e66-25b7-4e8` (verified isolated Luna Max) reached turn limit after saving `9554388`; integrated draft `f6a895b`, three allowed wrapper code paths. Coordinator locked/offline workspace 493/wrapper 60, fmt/diff/protected, strict wrapper Rustdoc and release bare WASM passed (`/tmp/fourfaam-p09-h3.ZpB9Oh`, SHA-256 `38630df8523ec100e4a73bdd1b0f2d5b980f611bc84e4950028acb6ad1d218a1`, compile only). Strict workspace Clippy failed H3 derivable default and five `result_large_err` findings. Mechanical continuation `b1ad8974-3cbc-44e`, docs-only continuation `7833c089-1121-47e`, and independent source reviewer `fa881c3d-d957-40a` dispatched from clean committed draft in separate worktrees, disjoint writes. H3 remains open, no runtime claim.
 
+- H3 mechanical continuation `b1ad8974-3cbc-44e` (verified isolated Luna Max) `72f4e7d` → `4786dea`: derives default and passes compact `ErrorBody` through helpers instead of the large `Response` enum, preserving probability error codes/messages and legacy ABI. Coordinator fmt/diff/protected plus locked/offline workspace tests, strict workspace Clippy/wrapper Rustdoc and release bare WASM rebuild passed (`/tmp/fourfaam-p09-h3-lint.EWvstd`; SHA-256 `562fdd1f55d2db4c6159ddd5216ba5e51b46a29abf821062529d1742cfd70035`, compile only). Independent review and guide remain pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
