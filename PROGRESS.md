@@ -505,6 +505,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F0 read-only isolated architectural review `1866ba65-eca1-49a` dispatched from closure commit `a9038b7`, pinned OpenAI Luna Max. Scope: canonical profile preflight/evaluation work and allocation metering, ordered physical-slot projection, and outcome-error classification before fixing the implementation interface. No profile production changes yet; existing independent 4Faam6 oracle remains frozen.
 
+- P09-F0 isolated reviewer `1866ba65-eca1-49a` at `a9038b7` ran existing reference/profile suites (7 and 11 passed) and found no material conflict. Existing local `Work` is reset per tuple and misses parent budget, exposes usage only on success, and charges some eager work after execution; probability and preflight/evaluation vector storage are not composed. A 999-element `UniqueFrequency` can be within a per-evaluation cap but exceed the probability default by orders of magnitude over 1,296 repeated histories. Split F1 internal metering/alloc contract from F2 fixed-pool ordered scalar projection/general PMF and F3 standard stats/mappings. F2 must preflight exact Cartesian cardinality, preserve physical slot duplicates, use one reusable profile preflight, and keep memory-accounted one-pass failure mass; never classify limits/cancellation/static errors as roll mass. F3 verifies actual production against the frozen independent joint and mapping fixtures.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
