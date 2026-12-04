@@ -1,6 +1,6 @@
 # Phase 09 — Exact probability analysis
 
-Status: authorized and in progress. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`.
+Status: blocked at P09-E2D1; final owner-authorized repair `b6a3757` is unaccepted. See `PROGRESS.md` for the targeted reproductions, remaining estimated-memory accounting defect, and stop disposition. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`.
 
 Source: technical spec v3 §§8, 14.1, 16.8–16.9, 17.6.
 
