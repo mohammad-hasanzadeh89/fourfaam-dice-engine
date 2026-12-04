@@ -477,6 +477,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2D2A production worker `7facb661-f2f1-4d1` reached the turn limit with saved commit `6319dbc`, integrated for review at `7972570`. Coordinator locked/offline full core suites passed: isolated probability-only 103, no-default mixed 274 (8 independent composition, 3 new budget, 7 D1), default plus probability 293, full 363; workspace 282. Strict Clippy passed for those configurations; fmt/diff, protected specs/license/oracles/lockfile, strict mixed Rustdoc, and bare `wasm32-unknown-unknown` checks (probability-only, mixed, default plus probability) passed. Logs `/tmp/fourfaam-p09-d2a-candidate.W7JSWE`; WASM compile only. Independent review `52edd17c-47ae-4e5` timed out at connect with zero turns. Transport retry `2aa0a4d7-f83d-41b` and disjoint guide-only worker `c40130d8-6ed7-484` confirmed Luna Max and separate detached worktrees at `7972570`. No D2A repair used; closure awaits independent review and guide.
 
+- Independent D2A reviewer `2aa0a4d7-f83d-41b` at `7972570` completed a report despite reaching the turn limit: 8 oracle + 3 budget + 7 D1 tests passed, no blocking defect. Separate derivation for two `[0,1]` roots, explode `=1` at most once then keep highest one: `{0:1/4, 1:3/4}` despite one extra for a single winning root versus two extras when both roots win. Ordered stage semantics, exact aggregates and the composed owner lifecycle inspected. Review did not add an independent scratch near-cap/cancellation probe; coordinator’s mixed-feature suite includes the private exact-cap overlap regression. Guide integration still outstanding.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
