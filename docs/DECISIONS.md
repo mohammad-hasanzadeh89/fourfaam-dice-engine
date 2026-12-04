@@ -78,6 +78,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D042 (Phase 9 Rust WASM probability foundation, reviewed `4ccddff`): ABI v1 `probability_standard_dice` introduces independent `probability_version: 1` wire DTOs, strict original-byte request and object-only limits decoding. Caller limits can only tighten native defaults; no deadline, callback, RNG or snapshot. Ordered rows, exact signed/unbounded-size decimal fractions, explicit failure mass and decimal usage are written through the fixed buffer without whole-row staging or partial results. A response too large is `resource_limit_exceeded`. Host tests and release WASM build verified; no runtime or JS/TS claim at this slice. See [the WASM probability guide](phase-9-probability-wasm.md).
 
+- D043 (Phase 9 Rust WASM universal probability, verified `20e88d0`): `probability_numeric_faces`, `probability_weighted_numeric_dice`, and `probability_weighted_face_positions` reuse H1 limits and exact streaming PMFs. Intake is capped at 1,024 ordered physical slots; canonical signed i64 face strings, positive u64 weights with checked total, signed i128 sum or unsigned zero-based position strings. Unknown/duplicate fields, positional weighted entries and excess intake are rejected; equal-valued positions remain distinct. Host/native checks and release WASM build verified; no actual runtime or JS/TS claim. See [the WASM probability guide](phase-9-probability-wasm.md).
+
 ## Entry template
 
 - ID / date / phase / status:

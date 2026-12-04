@@ -583,6 +583,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H2 formatting continuation `89d07b33-084f-48a` (verified isolated Luna Max) `be4d10f` → `20e88d0`, only Rustfmt changes in two allowed wrapper files. Coordinator fmt/diff/protected plus locked/offline workspace tests, strict workspace Clippy/wrapper Rustdoc and release bare WASM rebuild passed (`/tmp/fourfaam-p09-h2-fmt.LaN1SG`; WASM SHA-256 `e47e04ece2b69cce591124ecf58312c3d223e6e952426db0cf1a05702d08fd4d`, compile only). Independent semantic review of source-equivalent draft remains pending.
 
+- P09-H2 closed at `20e88d0` (D043). Independent `aae47800-56e6-48b`, verified isolated Luna Max at source-equivalent `7bcd0a5`, found no reproducible defect. 12 focused/49 wrapper tests, targeted cap and strict object tests, diff and independent slot enumeration `{-2:4/9,1:4/9,4:1/9}` passed. Final post-format coordinator gates above. H3 scalar FDN/analytical contract recorded in `task/09-probability.md`; actual runtime/JS tests still pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
