@@ -631,6 +631,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5B `d6dd6fa0-c7e5-4cb` dispatched with pinned OpenAI Luna Max into detached `d03490142bd7bdd65524c7490689d445b22f0ef6`. Scope scalar and analytical JS/TS methods with Node and strict TS; no core, Rust ABI, other bindings, Firefox/native parity, or benchmark edits.
 
+- P09-H5B isolated Luna Max worker `d6dd6fa0-c7e5-4cb` saved `a59ebee` → `223ac5a0ad4bdaaeae5b79d961e4673713b552df` (four authorized JS/TS files). Coordinator locked/offline release WASM, actual Node v26.13.0 smoke, strict TS 5.9.3 both modes, JS syntax, diff and unchanged protected sources passed (`/tmp/fourfaam-p09-h5b.4rF43X`); release artifact unchanged. Independent reviewer `bd879d48-5459-4ec` at exact detached candidate; not closed pending report. H6/H7 verification expectations recorded in task plan; no Firefox/native parity, benchmark, or Phase 9 acceptance yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
