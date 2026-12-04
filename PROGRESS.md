@@ -553,6 +553,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G1 repair 1 continuation `fd4423d` → `5b05e9a` (`2a0daabf-41ce-4f3`) fixes only the usage assertion type. Coordinator reran fmt/diff/protected, workspace/native matrix tests (282/103/70/126/404/428), all six corresponding strict Clippy configs, strict isolated Rustdoc and both bare WASM compile gates successfully (`/tmp/fourfaam-p09-g1-final.gX0sF2`). Independent final reviewer `2a1837be-9bde-45a` dispatched from exact `5b05e9a` in separate detached worktree. No closure until review; positional verification through JSON arrays/custom Serde visitors is not a tested binary codec.
 
+- P09-G1 closed at `5b05e9a` (D040). Independent reviewer `2a1837be-9bde-45a`, verified detached OpenAI Luna Max, found no concrete defects; 12 public + 3 private focused tests, strict combined-feature Clippy, fmt and diff checks passed. Verified early excess-payload rejection, map/positional invariant parity and fixed reconstruction limits. Coordinator matrix evidence above. No tested binary codec or WASM runtime claim. G2 contract recorded in `task/09-probability.md`.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
