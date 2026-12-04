@@ -1,0 +1,177 @@
+Third-party notice record for the bare WebAssembly candidate
+
+This grouped record preserves the upstream LICENSE-MIT alternatives for locked Rust
+packages in the WebAssembly target's normal dependency graph, plus conservative
+coverage of the listed build/proc-macro packages. The locked command
+`cargo tree --locked --offline --target wasm32-unknown-unknown -p
+fourfaam-dice-engine-wasm -e normal` shows serde, serde_core, serde_json, itoa,
+zmij, rand_chacha, rand_core, ppv-lite86, zerocopy, and memchr in the target's
+normal dependency graph. This graph is not proof that every listed crate, or all
+its code, is linked into the final WASM binary. serde_derive, proc-macro2, quote,
+syn, and unicode-ident are included conservatively for build/proc-macro coverage;
+their presence in the build graph is not a claim that they are linked into WASM.
+
+Where a package offers a choice of licenses, MIT is the selected alternative here.
+The retained unicode-ident-1.0.27.txt record remains alongside this one for that
+package's separate Unicode-3.0 license obligation. These grouped package notices do
+not replace the existing autocfg-mit.txt, num-rust-mit.txt, or
+unicode-ident-1.0.27.txt records; all are retained in the web payload.
+
+MIT LICENSE-MIT body A
+Packages (Cargo.lock name/version): serde 1.0.229; serde_core 1.0.229;
+serde_json 1.0.154; itoa 1.0.19; zmij 1.0.23.
+Conservatively also covers identical cached LICENSE-MIT bytes for serde_derive
+1.0.229; proc-macro2 1.0.107; quote 1.0.47; syn 3.0.10; unicode-ident 1.0.27.
+Upstream source: serde-1.0.229/LICENSE-MIT.
+SHA-256 of verbatim upstream body: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
+----- BEGIN serde-1.0.229 LICENSE-MIT BODY -----
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+----- END serde-1.0.229 LICENSE-MIT BODY -----
+
+MIT LICENSE-MIT body B
+Packages (Cargo.lock name/version): rand_chacha 0.9.0; rand_core 0.9.5.
+Upstream source: rand_chacha-0.9.0/LICENSE-MIT.
+SHA-256 of verbatim upstream body: 209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b
+----- BEGIN rand_chacha-0.9.0 LICENSE-MIT BODY -----
+Copyright 2018 Developers of the Rand project
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+----- END rand_chacha-0.9.0 LICENSE-MIT BODY -----
+
+MIT LICENSE-MIT body C
+Package (Cargo.lock name/version): ppv-lite86 0.2.21.
+Upstream source: ppv-lite86-0.2.21/LICENSE-MIT.
+SHA-256 of verbatim upstream body: 4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f
+----- BEGIN ppv-lite86-0.2.21 LICENSE-MIT BODY -----
+Copyright (c) 2019 The CryptoCorrosion Contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+----- END ppv-lite86-0.2.21 LICENSE-MIT BODY -----
+
+MIT LICENSE-MIT body D
+Package (Cargo.lock name/version): zerocopy 0.8.66.
+Upstream source: zerocopy-0.8.66/LICENSE-MIT.
+SHA-256 of verbatim upstream body: 1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df
+----- BEGIN zerocopy-0.8.66 LICENSE-MIT BODY -----
+Copyright 2023 The Fuchsia Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+----- END zerocopy-0.8.66 LICENSE-MIT BODY -----
+
+MIT LICENSE-MIT body E
+Package (Cargo.lock name/version): memchr 2.8.3.
+Upstream source: memchr-2.8.3/LICENSE-MIT.
+SHA-256 of verbatim upstream body: 0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f
+----- BEGIN memchr-2.8.3 LICENSE-MIT BODY -----
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+----- END memchr-2.8.3 LICENSE-MIT BODY -----
