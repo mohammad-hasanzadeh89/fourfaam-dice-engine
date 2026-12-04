@@ -62,6 +62,7 @@ impl ProfileOutcome {
 /// Construct a profile outcome after a codec has bounded its ordered scalar
 /// payload. The nonempty and maximum-length checks remain private to the
 /// canonical representation.
+#[cfg(feature = "serde")]
 pub(super) fn profile_outcome_from_serde_values(
     values: &[ProfileScalar],
 ) -> Option<ProfileOutcome> {

@@ -8,7 +8,10 @@
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{ToPrimitive, Zero};
+use num_traits::Zero;
+
+#[cfg(feature = "serde")]
+use num_traits::ToPrimitive;
 
 use crate::fdn::profile::PreflightLimits;
 use crate::fourfaam6::adapter::{FourFaam6Options, PreparedInputs, interpret_probability_codes};
@@ -105,6 +108,7 @@ impl FourFaam6Statistics {
     }
 
     /// Check the canonical sufficient statistics before native serialization.
+    #[cfg(feature = "serde")]
     pub(super) fn serde_parts(
         &self,
     ) -> (
@@ -125,6 +129,7 @@ impl FourFaam6Statistics {
         )
     }
 
+    #[cfg(feature = "serde")]
     pub(super) fn validate_serde_state(&self) -> Result<(), &'static str> {
         let reconstructed = Self::from_serde_parts(
             self.joint.clone(),
@@ -141,6 +146,7 @@ impl FourFaam6Statistics {
     }
 
     /// Rebuild derived marginals from the concrete wire sufficient statistics.
+    #[cfg(feature = "serde")]
     pub(super) fn from_serde_parts(
         joint: [[ExactProbability; ROLLER_TIER_COUNT]; NATURAL_EVENT_COUNT],
         initial: [ExactProbability; ROLLER_TIER_COUNT],
@@ -208,10 +214,8 @@ impl FourFaam6Statistics {
     }
 }
 
-fn bounded_history_count(
-    mass: &BigRational,
-    history_count: u16,
-) -> Result<u16, &'static str> {
+#[cfg(feature = "serde")]
+fn bounded_history_count(mass: &BigRational, history_count: u16) -> Result<u16, &'static str> {
     if mass.denom() <= &BigInt::from(0_u8) || mass.numer() < &BigInt::from(0_u8) {
         return Err("4Faam6 masses must be nonnegative fractions");
     }
@@ -229,10 +233,12 @@ fn bounded_history_count(
     Ok(count)
 }
 
+#[cfg(feature = "serde")]
 fn history_count_mass(count: u16) -> BigRational {
     BigRational::new(BigInt::from(count), BigInt::from(1296_u16))
 }
 
+#[cfg(feature = "serde")]
 fn validate_expectation_lattice(
     expectation: &BigRational,
     successful_count: u16,

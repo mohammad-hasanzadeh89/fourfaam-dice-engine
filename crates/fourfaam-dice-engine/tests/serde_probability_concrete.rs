@@ -1,8 +1,4 @@
-#![cfg(all(
-    feature = "probability",
-    feature = "serde",
-    feature = "expressions"
-))]
+#![cfg(all(feature = "probability", feature = "serde", feature = "expressions"))]
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -59,13 +55,22 @@ fn sample_profile_outcome() -> ProfileOutcome {
         .add_input("optional", InputType::OptionalInteger)
         .unwrap();
     let integer_output = builder
-        .add_output("integer", fourfaam_dice_engine::fdn::profile::ValueRef::Input(integer))
+        .add_output(
+            "integer",
+            fourfaam_dice_engine::fdn::profile::ValueRef::Input(integer),
+        )
         .unwrap();
     let boolean_output = builder
-        .add_output("boolean", fourfaam_dice_engine::fdn::profile::ValueRef::Input(boolean))
+        .add_output(
+            "boolean",
+            fourfaam_dice_engine::fdn::profile::ValueRef::Input(boolean),
+        )
         .unwrap();
     let optional_output = builder
-        .add_output("optional", fourfaam_dice_engine::fdn::profile::ValueRef::Input(optional))
+        .add_output(
+            "optional",
+            fourfaam_dice_engine::fdn::profile::ValueRef::Input(optional),
+        )
         .unwrap();
     let profile = builder.build().unwrap();
     let values = [
@@ -124,7 +129,10 @@ fn exploding_standard_die_roundtrips_full_u64_sides_and_rejects_bad_forms() {
     let die = ExplodingStandardDie::new(u64::MAX).unwrap();
     let wire = serde_json::to_value(die).unwrap();
     assert_eq!(wire, json!({"version": 1, "sides": "18446744073709551615"}));
-    assert_eq!(serde_json::from_value::<ExplodingStandardDie>(wire).unwrap(), die);
+    assert_eq!(
+        serde_json::from_value::<ExplodingStandardDie>(wire).unwrap(),
+        die
+    );
 
     assert_eq!(
         serde_json::from_str::<ExplodingStandardDie>(r#"[1,"2"]"#)
@@ -215,7 +223,10 @@ fn profile_outcome_and_scalars_preserve_order_duplicates_null_and_i128_extrema()
         r#"{"version":1,"values":[{}]}"#,
         r#"{"version":1,"values":[{"integer":"1","boolean":false}]}"#,
     ] {
-        assert!(serde_json::from_str::<ProfileOutcome>(invalid).is_err(), "accepted {invalid}");
+        assert!(
+            serde_json::from_str::<ProfileOutcome>(invalid).is_err(),
+            "accepted {invalid}"
+        );
     }
     assert!(serde_json::from_str::<ProfileScalar>("{}").is_err());
 }
@@ -223,8 +234,14 @@ fn profile_outcome_and_scalars_preserve_order_duplicates_null_and_i128_extrema()
 #[test]
 fn statistics_roundtrip_extreme_signed_expectations_and_rebuilds_marginals() {
     let statistics = stats_with_extrema();
-    assert_eq!(statistics.expected_direct_percentage(), &BigRational::from_integer(BigInt::from(i128::MIN)));
-    assert_eq!(statistics.expected_saving_throw_percentage(), &BigRational::from_integer(BigInt::from(i128::MAX)));
+    assert_eq!(
+        statistics.expected_direct_percentage(),
+        &BigRational::from_integer(BigInt::from(i128::MIN))
+    );
+    assert_eq!(
+        statistics.expected_saving_throw_percentage(),
+        &BigRational::from_integer(BigInt::from(i128::MAX))
+    );
 
     let encoded = serde_json::to_string(&statistics).unwrap();
     assert!(encoded.contains(r#""expected_direct_percentage":{"numerator":"-170141183460469231731687303715884105728","denominator":"1"}"#));
@@ -304,10 +321,8 @@ fn statistics_reject_corrupt_lattices_totals_initial_mass_and_expectations() {
     assert!(serde_json::from_value::<FourFaam6Statistics>(off_lattice_expectation).is_err());
 
     let mut out_of_range_expectation = original.clone();
-    out_of_range_expectation["expected_direct_percentage"] = fraction(
-        "170141183460469231731687303715884105728",
-        "1",
-    );
+    out_of_range_expectation["expected_direct_percentage"] =
+        fraction("170141183460469231731687303715884105728", "1");
     assert!(serde_json::from_value::<FourFaam6Statistics>(out_of_range_expectation).is_err());
 
     let mut missing_usage = original.clone();
@@ -324,7 +339,10 @@ fn concrete_structs_accept_exact_positional_sequences_and_reject_bad_arity_order
 
     let map = synthetic_statistics_wire();
     let fraction_to_sequence = |fraction: &Value| {
-        json!([fraction["numerator"].clone(), fraction["denominator"].clone()])
+        json!([
+            fraction["numerator"].clone(),
+            fraction["denominator"].clone()
+        ])
     };
     let joint = map["joint"]
         .as_array()
@@ -357,14 +375,41 @@ fn concrete_structs_accept_exact_positional_sequences_and_reject_bad_arity_order
         usage
     ]);
     let decoded: FourFaam6Statistics = serde_json::from_value(positional.clone()).unwrap();
-    assert_eq!(decoded.joint_mass(NaturalCriticalEvent::None, tier_order()[0]), &q(1, 1));
+    assert_eq!(
+        decoded.joint_mass(NaturalCriticalEvent::None, tier_order()[0]),
+        &q(1, 1)
+    );
     assert_eq!(decoded.failure_mass(), &q(0, 1));
 
     for invalid in [
-        json!([2, positional[1].clone(), positional[2].clone(), positional[3].clone(), positional[4].clone(), positional[5].clone(), positional[6].clone()]),
+        json!([
+            2,
+            positional[1].clone(),
+            positional[2].clone(),
+            positional[3].clone(),
+            positional[4].clone(),
+            positional[5].clone(),
+            positional[6].clone()
+        ]),
         json!([1]),
-        json!([1, positional[1].clone(), positional[2].clone(), positional[3].clone(), positional[4].clone(), positional[5].clone()]),
-        json!([1, positional[1].clone(), positional[2].clone(), positional[3].clone(), positional[4].clone(), positional[5].clone(), positional[6].clone(), null]),
+        json!([
+            1,
+            positional[1].clone(),
+            positional[2].clone(),
+            positional[3].clone(),
+            positional[4].clone(),
+            positional[5].clone()
+        ]),
+        json!([
+            1,
+            positional[1].clone(),
+            positional[2].clone(),
+            positional[3].clone(),
+            positional[4].clone(),
+            positional[5].clone(),
+            positional[6].clone(),
+            null
+        ]),
     ] {
         assert!(serde_json::from_value::<FourFaam6Statistics>(invalid).is_err());
     }

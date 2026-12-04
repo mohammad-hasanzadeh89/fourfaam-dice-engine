@@ -9,14 +9,15 @@ use core::fmt;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
+use super::{DecimalU64, DecimalU64Seed, check_version, reject_extra, set_once};
+
+#[cfg(feature = "expressions")]
 use super::{
-    DecimalByteBudget, DecimalU64, DecimalU64Seed, FractionSeed, FractionSerialize,
-    canonical_signed, check_version, reject_extra, set_once, validate_fraction,
+    DecimalByteBudget, FractionSeed, FractionSerialize, canonical_signed, validate_fraction,
 };
 use crate::probability::ExplodingStandardDie;
 
 const CONCRETE_VERSION: u16 = 1;
-const MAX_PROFILE_VALUES: usize = 8;
 
 macro_rules! field_enum {
     ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -68,7 +69,8 @@ impl<'de> Deserialize<'de> for ExplodingStandardDie {
         impl<'de> Visitor<'de> for ExplodingVisitor {
             type Value = ExplodingStandardDie;
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a versioned exploding standard die with canonical decimal sides")
+                formatter
+                    .write_str("a versioned exploding standard die with canonical decimal sides")
             }
             fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
             where
@@ -81,11 +83,9 @@ impl<'de> Deserialize<'de> for ExplodingStandardDie {
                         ExplodingField::Version => {
                             set_once(&mut version, map.next_value()?, "version")?
                         }
-                        ExplodingField::Sides => set_once(
-                            &mut sides,
-                            map.next_value_seed(DecimalU64Seed)?,
-                            "sides",
-                        )?,
+                        ExplodingField::Sides => {
+                            set_once(&mut sides, map.next_value_seed(DecimalU64Seed)?, "sides")?
+                        }
                     }
                 }
                 finish_exploding::<A::Error>(version, sides)
@@ -96,7 +96,10 @@ impl<'de> Deserialize<'de> for ExplodingStandardDie {
             {
                 let version = sequence.next_element::<u16>()?;
                 let sides = sequence.next_element_seed(DecimalU64Seed)?;
-                reject_extra(&mut sequence, "exploding standard die has extra positional fields")?;
+                reject_extra(
+                    &mut sequence,
+                    "exploding standard die has extra positional fields",
+                )?;
                 finish_exploding::<A::Error>(version, sides)
             }
         }
@@ -113,8 +116,7 @@ fn finish_exploding<E: de::Error>(
     sides: Option<u64>,
 ) -> Result<ExplodingStandardDie, E> {
     check_version(version.ok_or_else(|| E::missing_field("version"))?)?;
-    ExplodingStandardDie::new(sides.ok_or_else(|| E::missing_field("sides"))?)
-        .map_err(E::custom)
+    ExplodingStandardDie::new(sides.ok_or_else(|| E::missing_field("sides"))?).map_err(E::custom)
 }
 
 #[cfg(feature = "expressions")]
@@ -155,13 +157,14 @@ mod expressions {
     }
 
     use super::{
-        CONCRETE_VERSION, DecimalByteBudget, FractionSeed, FractionSerialize,
-        MAX_PROFILE_VALUES, canonical_signed, check_version, reject_extra, set_once,
-        validate_fraction,
+        CONCRETE_VERSION, DecimalByteBudget, FractionSeed, FractionSerialize, canonical_signed,
+        check_version, reject_extra, set_once, validate_fraction,
     };
     use crate::probability::{
         ExactProbability, FourFaam6Statistics, ProbabilityUsage, ProfileOutcome, ProfileScalar,
     };
+
+    const MAX_PROFILE_VALUES: usize = 8;
 
     struct I128Text(i128);
     impl Serialize for I128Text {
@@ -183,10 +186,7 @@ mod expressions {
         digits + usize::from(value.is_negative())
     }
 
-    fn parse_i128<E: de::Error>(
-        value: &str,
-        budget: &mut DecimalByteBudget,
-    ) -> Result<i128, E> {
+    fn parse_i128<E: de::Error>(value: &str, budget: &mut DecimalByteBudget) -> Result<i128, E> {
         budget.charge(value.len()).map_err(E::custom)?;
         canonical_signed(value, 40).map_err(E::custom)?;
         value
@@ -308,9 +308,9 @@ mod expressions {
                                 budget: self.budget,
                             })
                             .map(ProfileScalar::Integer),
-                        ScalarVariant::Boolean => access
-                            .newtype_variant::<bool>()
-                            .map(ProfileScalar::Boolean),
+                        ScalarVariant::Boolean => {
+                            access.newtype_variant::<bool>().map(ProfileScalar::Boolean)
+                        }
                         ScalarVariant::OptionalInteger => access
                             .newtype_variant_seed(OptionalI128Seed {
                                 budget: self.budget,
@@ -335,9 +335,12 @@ mod expressions {
             S: Serializer,
         {
             match self {
-                Self::Integer(value) => {
-                    serializer.serialize_newtype_variant("ProfileScalar", 0, "integer", &I128Text(*value))
-                }
+                Self::Integer(value) => serializer.serialize_newtype_variant(
+                    "ProfileScalar",
+                    0,
+                    "integer",
+                    &I128Text(*value),
+                ),
                 Self::Boolean(value) => {
                     serializer.serialize_newtype_variant("ProfileScalar", 1, "boolean", value)
                 }
@@ -364,8 +367,8 @@ mod expressions {
         }
     }
 
-    struct ProfileValuesSeed<'a> {
-        budget: &'a mut DecimalByteBudget,
+    pub(super) struct ProfileValuesSeed<'a> {
+        pub(super) budget: &'a mut DecimalByteBudget,
     }
     impl<'de> DeserializeSeed<'de> for ProfileValuesSeed<'_> {
         type Value = Vec<ProfileScalar>;
@@ -604,9 +607,9 @@ mod expressions {
                                 length: 8,
                             })?
                             .ok_or_else(|| de::Error::invalid_length(index, &self))?;
-                        let row: TierMasses = row
-                            .try_into()
-                            .map_err(|_| de::Error::custom("joint row must contain eight fractions"))?;
+                        let row: TierMasses = row.try_into().map_err(|_| {
+                            de::Error::custom("joint row must contain eight fractions")
+                        })?;
                         rows.push(row);
                     }
                     reject_extra(&mut sequence, "joint fraction array has extra rows")?;
@@ -700,7 +703,8 @@ mod expressions {
         where
             S: Serializer,
         {
-            self.validate_serde_state().map_err(serde::ser::Error::custom)?;
+            self.validate_serde_state()
+                .map_err(serde::ser::Error::custom)?;
             let (joint, initial, failure, expected_direct, expected_saving_throw, usage) =
                 self.serde_parts();
             let mut budget = DecimalByteBudget::new();
@@ -818,9 +822,10 @@ mod expressions {
                                         "expected_saving_throw_percentage",
                                     ));
                                 }
-                                expected_saving_throw = Some(map.next_value_seed(FractionSeed {
-                                    budget: self.budget,
-                                })?);
+                                expected_saving_throw =
+                                    Some(map.next_value_seed(FractionSeed {
+                                        budget: self.budget,
+                                    })?);
                             }
                             StatisticsField::Usage => {
                                 set_once(&mut usage, map.next_value()?, "usage")?
@@ -906,8 +911,7 @@ mod expressions {
             joint.ok_or_else(|| E::missing_field("joint"))?,
             initial.ok_or_else(|| E::missing_field("initial"))?,
             failure_mass.ok_or_else(|| E::missing_field("failure_mass"))?,
-            expected_direct
-                .ok_or_else(|| E::missing_field("expected_direct_percentage"))?,
+            expected_direct.ok_or_else(|| E::missing_field("expected_direct_percentage"))?,
             expected_saving_throw
                 .ok_or_else(|| E::missing_field("expected_saving_throw_percentage"))?,
             usage.ok_or_else(|| E::missing_field("usage"))?,
@@ -918,7 +922,9 @@ mod expressions {
 
 #[cfg(all(test, feature = "expressions"))]
 mod tests {
-    use super::expressions::{DecimalByteBudget, ProfileValuesSeed};
+    use alloc::string::ToString;
+
+    use super::{DecimalByteBudget, expressions::ProfileValuesSeed};
     use core::cell::Cell;
     use serde::de::{DeserializeSeed, SeqAccess};
 
@@ -926,13 +932,15 @@ mod tests {
     fn profile_value_cap_rejects_an_extra_payload_before_decoding_it() {
         struct PayloadDeserializer<'a>(&'a Cell<bool>);
         impl<'de> serde::Deserializer<'de> for PayloadDeserializer<'_> {
-            type Error = serde::de::value::Error;
+            type Error = serde_json::Error;
             fn deserialize_any<V>(self, _visitor: V) -> Result<V::Value, Self::Error>
             where
                 V: serde::de::Visitor<'de>,
             {
                 self.0.set(true);
-                Err(serde::de::Error::custom("excess profile scalar was decoded"))
+                Err(serde::de::Error::custom(
+                    "excess profile scalar was decoded",
+                ))
             }
             serde::forward_to_deserialize_any! {
                 bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
@@ -946,7 +954,13 @@ mod tests {
             payload_touched: &'a Cell<bool>,
         }
         impl<'de> serde::Deserializer<'de> for ValuesDeserializer<'_> {
-            type Error = serde::de::value::Error;
+            type Error = serde_json::Error;
+            fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+            where
+                V: serde::de::Visitor<'de>,
+            {
+                self.deserialize_seq(visitor)
+            }
             fn deserialize_seq<V>(self, visitor: V) -> Result<V::Value, Self::Error>
             where
                 V: serde::de::Visitor<'de>,
@@ -960,7 +974,7 @@ mod tests {
             }
         }
         impl<'de> SeqAccess<'de> for ValuesDeserializer<'_> {
-            type Error = serde::de::value::Error;
+            type Error = serde_json::Error;
             fn next_element_seed<S>(&mut self, seed: S) -> Result<Option<S::Value>, Self::Error>
             where
                 S: DeserializeSeed<'de>,
@@ -975,7 +989,7 @@ mod tests {
                     return Ok(None);
                 }
                 self.index += 1;
-                seed.deserialize(serde::de::value::U8Deserializer::new(0))
+                seed.deserialize(serde_json::json!({"integer": "0"}))
                     .map(Some)
             }
             fn size_hint(&self) -> Option<usize> {
@@ -994,6 +1008,5 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("eight-scalar limit"));
         assert!(!payload_touched.get());
-
     }
 }
