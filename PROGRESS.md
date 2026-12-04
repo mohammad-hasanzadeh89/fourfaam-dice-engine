@@ -559,6 +559,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-G2 initial worker `13cc9a42-e0fc-48d` (verified isolated Luna Max) reached its turn limit; saved `8dc4da7`, integrated as draft `20c15b5`, five authorized core/test paths only. Coordinator logs `/tmp/fourfaam-p09-g2-draft.frSMZM`: workspace tests/lint, isolated `probability,serde` tests, both isolated strict Rustdoc and bare WASM compiles, protected/diff checks passed. Fmt and strict standalone combined lint pending (unused cfg imports/constant); mixed and full lib test targets fail `E0603` private imports and `E0046` missing test deserializer method. Worker integration-test runs did not exercise those targets. Initial mechanical gate continuation `03e96880-abab-4b4`, docs continuation `a91e16b3-0da2-430`, and independent semantics reviewer `20295fd2-804f-4df` dispatched from committed draft, no overlapping writes. G2 and Phase 9 remain open.
 
+- G2 guide `9b8bbff` → `25a130b` (`a91e16b3-0da2-430`, verified isolated Luna Max), documents native-only concrete contracts and validation bounds without changing G1. Worker passed five concrete codec, seven analytical, and twelve G1 integration tests and checked the exact documented JSON fixture; coordinator reviewed the docs-only diff and ran diff checks. Mechanical continuation and independent correctness review still pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
