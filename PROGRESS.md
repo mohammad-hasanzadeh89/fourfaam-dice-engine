@@ -519,6 +519,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F2 dispatched from `f582505` in two verified distinct detached worktrees: production `92146d19-54b8-47f` (probability-only module/ledger plus removal of temporary hook allowances), independent raw-slot fixtures `b6fb7923-2bd1-481` (one integration test file only). Both pinned OpenAI Luna Max, settled API in task record, no shared write paths. F3 remains dependent on a verified F2.
 
+- Independent P09-F2 raw-slot fixtures `b6fb7923-2bd1-481` saved `f64c1fe` from `f582505` (verified OpenAI Luna Max, one new `tests/probability_fdn_profile.rs` file). Review of diff confirms six public tests with manually counted 27-branch ordered projections, empty product, checked-prefix failure `4/9`, lazy pure failure `1/2` vs static error, selection validation, caps and cancellation. Worker ran fmt, no-default zero-test gating/strict fixture Clippy, and 11 existing profile tests; mixed fixture compilation requires the pending API. Kept isolated until production and oracle can be gated together; no positive production result yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
