@@ -605,6 +605,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H4A worker `0a8c643b-b896-42d` dispatched from `ca453ee`, OpenAI Luna Max pinned and separate detached checkout confirmed. Scope: strict bounded generic finite profile Rust ABI with ordered scalar projection, no changes to legacy profile wire or sampling. Typed standard statistics and official JS/TS remain separate.
 
+- P09-H4A initial worker `0a8c643b-b896-42d` (verified isolated Luna Max) hit turn limit; `c221056` → draft `ae97946` (four authorized wrapper paths). Coordinator fmt/diff and strict workspace Clippy passed; wrapper 67 passed/1 failed (oversized-response fixture at `probability/profile.rs:1047`), logs `/tmp/fourfaam-p09-h4a.FLa0uS`. Draft rebuilds the decoded profile and canonical-format/reparses samples to obtain opaque `OutputId`s, which can reject a valid opaque AST and duplicates work. Targeted repair 1 `1ec990f5-baa2-44b` to add narrowly scoped checked native `Profile::output_id` lookup and remove reconstruction, and fix oversized-response fixture without weakening it. Independent reviewer `106fe579-78d2-452` auditing remaining scope and docs worker `509cc8b7-659a-43e` dispatched from same draft. No H4A acceptance or runtime result.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
