@@ -577,6 +577,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H1 closed at `4ccddff` (D042). Independent `3bf3034b-ac39-481`, verified isolated Luna Max, confirmed top-level and limits object guards, formerly accepted arrays now rejected, valid reordered/whitespace and zero-cap behavior intact, original bytes and legacy ABI retained. Ten focused host tests and fmt/diff passed; coordinator final matrix above. No WASM runtime or web API claim. H2 universal contract recorded in `task/09-probability.md`.
 
+- P09-H2 worker `1731bc80-67c8-485` dispatched from `38dccc8`, OpenAI Luna Max pinned and separate detached checkout confirmed. Adds bounded strict Rust ABI operations for numeric faces, weighted sums and physical weighted positions. JS/TS and runtime gates remain separate.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
