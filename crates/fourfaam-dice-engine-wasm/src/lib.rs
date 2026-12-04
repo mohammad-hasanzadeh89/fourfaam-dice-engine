@@ -13,6 +13,7 @@ use std::io::{self, Write};
 mod exact_math;
 mod expression_ast;
 mod expression_metadata;
+mod probability;
 mod profile;
 
 use fourfaam_dice_engine::exact::{
@@ -285,6 +286,7 @@ enum Response {
     FourFaam6ResolveSuccess(FourFaam6ResolveSuccessResponse),
     FourFaam6RollSuccess(FourFaam6RollSuccessResponse),
     ProfileSuccess(ProfileSuccessResponse),
+    ProbabilitySuccess(probability::ProbabilitySuccessResponse),
     Failure(FailureResponse),
 }
 
@@ -573,6 +575,7 @@ fn execute_json(input: &[u8]) -> Response {
         "roll_fourfaam6" => execute_roll_fourfaam6(input),
         "evaluate_profile" => execute_profile(input, false),
         "roll_profile" => execute_profile(input, true),
+        "probability_standard_dice" => probability::execute(input),
         _ => Response::failure(
             "unknown_operation",
             "operation is not supported by ABI version 1",
@@ -1479,6 +1482,16 @@ impl Buffers {
                     Err(_) => self.write_fallback(),
                 }
             }
+            Err(_) if matches!(response, Response::ProbabilitySuccess(_)) => {
+                let resource_limit = Response::failure(
+                    "resource_limit_exceeded",
+                    "probability response exceeds the fixed ABI response-byte limit",
+                );
+                match self.encode_response(&resource_limit) {
+                    Ok(encoded_len) => self.output_len = encoded_len,
+                    Err(_) => self.write_fallback(),
+                }
+            }
             Err(_) => self.write_fallback(),
         }
     }
@@ -1604,6 +1617,13 @@ mod tests {
         serde_json::to_value(execute_json(input)).unwrap()
     }
 
+    fn buffered_response(input: &[u8]) -> Value {
+        let mut buffers = Buffers::new();
+        buffers.input[..input.len()].copy_from_slice(input);
+        buffers.execute(input.len() as u32);
+        serde_json::from_slice(&buffers.output[..buffers.output_len]).unwrap()
+    }
+
     fn snapshot(seed: Value, stream: &str, position: &str) -> Value {
         json!({
             "schema_version": 1,
@@ -1617,6 +1637,184 @@ mod tests {
 
     fn raw_seed() -> Value {
         Value::Array((0..32).map(|byte| json!(byte)).collect())
+    }
+
+    #[test]
+    fn probability_standard_dice_serializes_the_complete_exact_law() {
+        let request = serde_json::to_vec(&probability_request("2", "6")).unwrap();
+        let output = buffered_response(&request);
+        assert_eq!(output["ok"], true);
+        assert_eq!(output["result"]["probability_version"], 1);
+        assert_eq!(
+            output["result"]["rows"],
+            json!([
+                {"outcome":"2", "mass":{"numerator":"1", "denominator":"36"}},
+                {"outcome":"3", "mass":{"numerator":"1", "denominator":"18"}},
+                {"outcome":"4", "mass":{"numerator":"1", "denominator":"12"}},
+                {"outcome":"5", "mass":{"numerator":"1", "denominator":"9"}},
+                {"outcome":"6", "mass":{"numerator":"5", "denominator":"36"}},
+                {"outcome":"7", "mass":{"numerator":"1", "denominator":"6"}},
+                {"outcome":"8", "mass":{"numerator":"5", "denominator":"36"}},
+                {"outcome":"9", "mass":{"numerator":"1", "denominator":"9"}},
+                {"outcome":"10", "mass":{"numerator":"1", "denominator":"12"}},
+                {"outcome":"11", "mass":{"numerator":"1", "denominator":"18"}},
+                {"outcome":"12", "mass":{"numerator":"1", "denominator":"36"}},
+            ])
+        );
+        assert_eq!(
+            output["result"]["failure_mass"],
+            json!({"numerator":"0", "denominator":"1"})
+        );
+        let usage = output["result"]["usage"].as_object().unwrap();
+        assert_eq!(usage.len(), 4);
+        for field in [
+            "peak_distribution_entries",
+            "peak_intermediate_states",
+            "elementary_operations",
+            "peak_estimated_memory_bytes",
+        ] {
+            assert!(usage[field].as_str().unwrap().parse::<u64>().is_ok());
+        }
+        assert!(output["result"].get("snapshot").is_none());
+    }
+
+    #[test]
+    fn probability_standard_dice_preserves_wide_outcomes_and_big_integer_masses() {
+        let wide_count = "18446744073709551615";
+        let wide = response(probability_request(wide_count, "1"));
+        assert_eq!(wide, response(probability_request(wide_count, "1")));
+        assert_eq!(
+            wide["result"]["rows"],
+            json!([{
+                "outcome": wide_count,
+                "mass": {"numerator":"1", "denominator":"1"}
+            }])
+        );
+        assert!(
+            wide["result"]["usage"]["elementary_operations"]
+                .as_str()
+                .unwrap()
+                .parse::<u64>()
+                .is_ok()
+        );
+
+        let binary = response(probability_request("140", "2"));
+        assert_eq!(binary["ok"], true, "binary analysis failed: {binary}");
+        assert_eq!(binary["result"]["rows"].as_array().unwrap().len(), 141);
+        let center = binary["result"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["outcome"] == "210")
+            .unwrap();
+        assert!(
+            center["mass"]["numerator"]
+                .as_str()
+                .unwrap()
+                .parse::<i128>()
+                .is_err()
+        );
+        assert!(
+            center["mass"]["denominator"]
+                .as_str()
+                .unwrap()
+                .parse::<u128>()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn probability_standard_dice_rejects_strict_schema_and_noncanonical_values() {
+        let invalid = [
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","count":"2","sides":"6"}"#.as_slice(),
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","extra":true}"#,
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","limits":{"max_distribution_entries":"1","max_distribution_entries":"2"}}"#,
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","limits":{"max_elapsed":"1"}}"#,
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","limits":null}"#,
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","limits":{"max_distribution_entries":null}}"#,
+        ];
+        for request in invalid {
+            assert_eq!(response_raw(request)["error"]["code"], "invalid_request");
+        }
+        let noncanonical = [
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"01","sides":"6"}"#.as_slice(),
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"06"}"#,
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","limits":{"max_distribution_entries":"01"}}"#,
+            br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","limits":{"max_distribution_entries":"18446744073709551616"}}"#,
+        ];
+        for request in noncanonical {
+            assert_eq!(
+                response_raw(request)["error"]["code"],
+                "invalid_probability_input"
+            );
+        }
+        assert_eq!(
+            response_raw(br#"{"abi_version":2,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6"}"#)["error"]["code"],
+            "unsupported_version"
+        );
+        assert_eq!(
+            response_raw(br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":2,"count":"1","sides":"6"}"#)["error"]["code"],
+            "unsupported_probability_version"
+        );
+    }
+
+    #[test]
+    fn probability_standard_dice_reports_invalid_dice_and_each_zero_cap() {
+        for request in [probability_request("0", "6"), probability_request("1", "0")] {
+            assert_eq!(
+                response(request)["error"]["code"],
+                "invalid_probability_input"
+            );
+        }
+        let fields = [
+            "max_distribution_entries",
+            "max_intermediate_states",
+            "max_elementary_operations",
+            "max_numerator_denominator_bits",
+            "max_estimated_memory_bytes",
+        ];
+        for field in fields {
+            let mut request = probability_request("1", "1");
+            request["limits"] = json!({field:"0"});
+            let exhausted = response(request);
+            assert_eq!(exhausted["ok"], false, "field {field}: {exhausted}");
+            assert_eq!(exhausted["error"]["code"], "resource_limit_exceeded");
+            assert!(exhausted.get("result").is_none());
+        }
+        let mut attempted_loosen = probability_request("1", "100001");
+        attempted_loosen["limits"] = json!({"max_distribution_entries":"100001"});
+        assert_eq!(
+            response(attempted_loosen)["error"]["code"],
+            "resource_limit_exceeded"
+        );
+    }
+
+    #[test]
+    fn probability_response_overflow_is_a_resource_error_not_a_partial_law() {
+        let request = serde_json::to_vec(&probability_request("1", "2000")).unwrap();
+        let unbounded_response = serde_json::to_vec(&execute_json(&request)).unwrap();
+        assert!(unbounded_response.len() > BUFFER_CAPACITY);
+
+        let mut buffers = Buffers::new();
+        buffers.input[..request.len()].copy_from_slice(&request);
+        buffers.execute(request.len() as u32);
+        let output: Value = serde_json::from_slice(&buffers.output[..buffers.output_len]).unwrap();
+        assert_eq!(output["ok"], false);
+        assert_eq!(output["error"]["code"], "resource_limit_exceeded");
+        assert!(output.get("result").is_none());
+    }
+
+    #[test]
+    fn probability_operation_leaves_legacy_abi_response_shapes_unchanged() {
+        let rounded = response(round_request("5", "2", "HalfUp", "Magnitude"));
+        assert_eq!(
+            rounded,
+            json!({"abi_version":1,"ok":true,"result":{"value":"3"}})
+        );
+        let rolled = response(roll_request(snapshot(raw_seed(), "0", "0"), "1", "6"));
+        assert_eq!(rolled["ok"], true);
+        assert_eq!(rolled["result"]["values"], json!(["3"]));
+        assert!(rolled["result"]["snapshot"].is_object());
     }
 
     fn round_request(numerator: &str, denominator: &str, mode: &str, convention: &str) -> Value {
@@ -1633,6 +1831,16 @@ mod tests {
 
     fn exact_rational(numerator: &str, denominator: &str) -> Value {
         json!({"numerator": numerator, "denominator": denominator})
+    }
+
+    fn probability_request(count: &str, sides: &str) -> Value {
+        json!({
+            "abi_version": 1,
+            "op": "probability_standard_dice",
+            "probability_version": 1,
+            "count": count,
+            "sides": sides,
+        })
     }
 
     fn calculate_exact_request(calculation: Value) -> Value {
