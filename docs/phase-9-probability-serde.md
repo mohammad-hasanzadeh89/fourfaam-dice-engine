@@ -60,3 +60,47 @@ The crate-internal helpers intentionally prepared for G2 are in `probability::se
 - `deserialize_bounded_vec(deserializer, maximum)` decodes a bounded sequence without trusting `size_hint`, reserving incrementally and rejecting an excess item before invoking its value deserializer.
 
 These helpers do not define G2 DTOs or analytical/profile codecs. No JS/TS transport is added in G1.
+
+## Phase 9 G2 — Concrete native codecs
+
+G2 adds version-1 Serde implementations for the concrete probability types listed below. This remains format-independent native Serde interchange: the engine does not choose JSON, a binary codec, persistence, or a web transport. G2 does not change the G1 PMF, limits, usage, or fraction contracts above.
+
+### Feature gates and version fields
+
+The probability module requires `probability`. Enable `serde` as well for the concrete codecs. `ExplodingStandardDie` serialization/deserialization is available with `probability,serde` and does not require `expressions`. `ProfileScalar`, `ProfileOutcome`, and `FourFaam6Statistics` exist under `probability,expressions`; their codecs therefore require all three of `probability,expressions,serde`. The concrete records use a required numeric Serde `u16` field named `version`, value `1`; this is distinct from the G1 nested `ProbabilityUsage.schema_version`, also numeric `u16` value `1`.
+
+The custom struct codecs accept either named maps or positional struct sequences. Maps may present fields in any order, but reject unknown, duplicate, and missing fields. Positional sequences follow the exact `SerializeStruct` order in this table and reject both truncation and extra elements. These are struct conventions, not a promise of byte-level ordering for a particular format.
+
+| Type | Named fields and positional order |
+|---|---|
+| `ExplodingStandardDie` | `version`, `sides` |
+| `ProfileOutcome` | `version`, `values` |
+| `FourFaam6Statistics` | `version`, `joint`, `initial`, `failure_mass`, `expected_direct_percentage`, `expected_saving_throw_percentage`, `usage` |
+| nested `ProbabilityUsage` | G1 order: `schema_version`, `peak_distribution_entries`, `peak_intermediate_states`, `elementary_operations`, `peak_estimated_memory_bytes` |
+| nested fraction | G1 order: `numerator`, `denominator` |
+
+`ExplodingStandardDie.sides` is a canonical unsigned decimal string retaining the full `u64` range; JSON numeric tokens are not accepted. The sides must be greater than one, as checked by `ExplodingStandardDie::new`. For example, `{"version":1,"sides":"18446744073709551615"}` is the exact JSON value asserted by the concrete Serde test. The serialized value records the analytical die definition, not an outcome table or truncated PMF.
+
+`ProfileOutcome.values` is a nonempty ordered sequence of one through eight externally tagged `ProfileScalar` values. Tags are exactly `integer`, `boolean`, and `optional_integer`. An integer is a canonical signed decimal string in the `i128` range; a Boolean is a Boolean value; an optional integer is `null` or such a decimal string. The sequence order and duplicate values are preserved. `ProfileScalar` used by itself has the same externally tagged representation but no version field; its enclosing `ProfileOutcome` supplies versioning.
+
+### 4Faam6 statistics layout and reconstruction
+
+`FourFaam6Statistics.joint` is always a sequence of exactly three rows by eight fraction values. Its row order is natural-critical event `None`, `Failure`, `Success`. Within each row, and in the eight-element `initial` sequence, tier order is ascending roller tier: `CriticalFailure`, `NegativeFailure`, `NeutralFailure`, `PositiveFailure`, `NegativeSuccess`, `NeutralSuccess`, `PositiveSuccess`, `CriticalSuccess` (tiers 1 through 8). `joint` columns are final roller tiers; `initial` is the pre-shift initial roller-tier marginal. Each fraction uses the G1 exact fraction map or two-element positional form. The nested `usage` value uses its G1 versioned contract. Fraction arrays have fixed arity and reject missing or extra rows/elements.
+
+The wire fields are sufficient statistics, not a dump of every internal field: natural-event marginals and final-tier marginals are not separately encoded. Decoding reconstructs those two derived marginals from `joint`; serialization first checks that the in-memory derived marginals agree with it. Validation requires all joint, initial, and failure masses to be nonnegative and on the exact `1/1296` ordered-history lattice. Joint successful mass plus `failure_mass` must equal one, and the sum of `initial` must equal joint successful mass. In particular, failure is retained, not conditioned away. The exact signed percentage-point expectations are not divided by 100 and are not renormalized: they represent successful contributions over the original 1,296 histories.
+
+Let `S` be the integer number of successful histories represented by `joint`. Each expectation must be on the `1/1296` lattice and lie inclusively between `S * i128::MIN / 1296` and `S * i128::MAX / 1296`. This bounds possible signed contributions. The wire value does not include the profile options or either outcome table, so decoding can validate the lattice and bounds but cannot recalculate or authenticate that the expectations came from those inputs. The generating API indexes the supplied direct and saving-throw tables independently by final roller tier, as required by the 4Faam6 profile contract.
+
+`usage` is required and parsed with the G1 canonical decimal-string `u64` fields and exact G1 field/version checks. It is unauthenticated diagnostic data: the statistics decoder stores it as supplied and does not use it as a budget, a reconstruction hint, or authorization to skip validation; unlike the G1 finite-PMF-specific peak/row consistency rule, the statistics codec imposes no cross-check on its counters. Wire data likewise cannot authenticate a profile, options, tables, or analysis provenance.
+
+### Concrete decoding bounds
+
+The G1 fraction member-bit, canonical decimal, reduced-form, and bounded gcd rules apply to every fraction here. A single `FourFaam6Statistics` value shares one 8 MiB decimal-character budget over all 35 fractions (24 joint masses, eight initial masses, failure mass, and two expectations); each numerator/denominator component is limited to 65,536 bits and 19,730 decimal characters. The fixed arrays bound fraction count independently of `ProbabilityUsage` and of configurable operation-time `ProbabilityLimits`.
+
+A `ProfileOutcome` shares an 8 MiB decimal-character budget across its scalar integers, accepts at most eight values, and validates each integer string as canonical and within `i128` (at most 40 characters). Its vector is fallibly grown one element at a time without trusting a sequence size hint. At the eight-value limit, the decoder probes for one excess item with a rejecting seed before invoking that item's deserializer. A standalone scalar decode has its own bounded decimal budget. `ExplodingStandardDie.sides` has the canonical unsigned `u64` limit of at most 20 decimal characters. These limits constrain engine-owned decoding of these concrete fields; the G1 caveats about format buffers and process-wide memory still apply.
+
+### Infinite analytical scope and platform boundary
+
+`ExplodingStandardDie` describes one standard die with an unbounded explosion on its maximum face, so it has infinite support and is never serialized as a finite PMF. Its mathematical successful range is `(1, unbounded)` with support holes: for `n = k * sides + r`, `0 <= r < sides`, `probability_of(n)` is zero when `r = 0`, otherwise `1 / sides^(k + 1)`. It also exposes exact inclusive cumulative probability and exact expectation `sides * (sides + 1) / (2 * (sides - 1))` (for example, `1d6!` has expectation `21/5`). The `probability_of`, `cumulative_probability`, and `expectation` queries take probability limits/control and do not consume RNG state or runtime draw budget. Under `expressions`, `from_expression` accepts only a validated single standard die with exactly one unbounded maximum-face explosion (including an equivalent explicit maximum-face condition); other valid FDN shapes return an explicit unsupported-analysis error. This preserves the distinction in §16.8 between mathematical infinite analysis and finite runtime budgets; no tail cutoff or truncated distribution is encoded.
+
+The candidate's concrete codec tests use `serde_json` only: JSON objects exercise map visitors, and JSON arrays exercise positional sequence visitors and fixed nested arities. These are JSON checks, not binary-codec interoperability, a WASM-runtime result, or Node/browser behavior. No JS/TS probability transport or runtime support claim is made by G2.
