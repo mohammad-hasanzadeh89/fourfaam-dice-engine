@@ -209,3 +209,166 @@ list of row strings and never returns a truncated PMF. A response exceeding the
 The H1 request, H1 response and legacy non-probability response envelopes and
 codes are unchanged. H2 is still a Rust-only binding slice: it makes no JS,
 Node.js, browser-runtime, or process-wide memory-bound claim.
+
+# Phase 9 H3 — finite FDN scalar and analytical exploding-die endpoints
+
+H3 adds two ABI v1 operations to the Rust transport. Both decode the original
+request bytes strictly and delegate to the canonical native probability APIs;
+they do not draw from, read, or alter RNG state or a snapshot. These are exact
+analysis operations, not runtime roll operations. They reuse H1's
+`probability_version: 1`, optional `limits` rules and stable error envelope.
+H1's five analysis limits and defaults apply; supplied canonical unsigned
+`u64` decimal strings only tighten their respective defaults, including zero.
+No `max_elapsed`, callback, clock or runtime `max_draws` field is accepted.
+The fixed 65,536-byte transport buffers still apply: oversized requests use
+`request_too_large`, and an oversized success response becomes
+`resource_limit_exceeded` with no partial result.
+
+Both request schemas require strict top-level JSON objects: unknown or
+duplicate top-level fields, wrong JSON value kinds, and invalid `null` fields
+are rejected. The `limits` object is strict as in H1. The operation and version
+fields are `abi_version: 1`, the exact operation name, and numeric
+`probability_version: 1`. ABI version errors, unsupported probability
+versions, invalid requests/inputs, unsupported analyses, resource exhaustion,
+and checked execution failures use the H1 error envelope and codes. The
+`rounding` nested-object discrepancy is called out below.
+
+## `probability_finite_expression`
+
+This operation accepts exactly one non-null input: `source` or `ast_json`.
+`source` is FDN source text parsed under the native default expression limits,
+including a 4,096-byte source cap. `ast_json` is a string containing opaque
+native Phase 7 AST JSON text, not an AST object in the request; it is decoded
+using the native expression schema and is capped at 32,768 UTF-8 bytes. These
+caps are independent of the overall request/response buffer cap. Exceeding a
+parser, AST, representation or allocation cap is a resource error; malformed
+FDN or AST data is an invalid probability input. The operation does not accept
+both fields, neither field, or null in place of either.
+
+A request may also include `rounding` and `limits`. If supplied, `rounding`
+must be an object with exactly these required fields:
+
+```json
+{
+  "mode": "HalfUp",
+  "convention": "Magnitude",
+  "minimum_magnitude": null
+}
+```
+
+Enum values are case-sensitive native names: `mode` is `Down`, `Up`,
+`HalfDown` or `HalfUp`; `convention` is `Directional` or `Magnitude`.
+`minimum_magnitude` is required when the object is present and must be either
+JSON null or a canonical unsigned `u128` decimal string (including `"0"`).
+JSON numbers, noncanonical decimals, missing required fields, and null for
+`rounding` itself are invalid requests under the contract; unknown fields are
+also required to be invalid. **Draft discrepancy:** the current
+`RoundingRequest` deserializer does not deny unknown fields, so it silently
+ignores extra keys inside `rounding`. This implementation does not currently
+meet the strict-object contract; do not rely on rejection of such extras until
+that is corrected. If `rounding` is omitted, the native
+`RoundingConfig::default()` applies: `HalfUp`, `Magnitude`, and no minimum
+magnitude. This configuration governs FDN `round(...)` evaluation; it does not
+implicitly round every final scalar outcome. This generic FDN default is not
+the 4Faam6 profile rounding default.
+The optional `limits` object has exactly the H1 five fields and semantics; it
+controls analysis resources, not rolling.
+
+Example request:
+
+```json
+{
+  "abi_version": 1,
+  "op": "probability_finite_expression",
+  "probability_version": 1,
+  "source": "round(1d4/2)",
+  "rounding": {
+    "mode": "Down",
+    "convention": "Directional",
+    "minimum_magnitude": null
+  }
+}
+```
+
+The success `result` follows H1's PMF shape: `probability_version`, ordered
+`rows`, explicit `failure_mass`, and the four decimal-string `usage` counters.
+Each row's scalar `outcome` is a rational object with canonical signed
+`i128` numerator and positive `u128` denominator decimal strings; unlike H1's
+integer outcomes, it is not a single decimal string. Each row's `mass` and
+`failure_mass` are exact canonical arbitrary-precision fractions with decimal
+string numerator and positive denominator. Rows are in ascending rational
+value order. For example, the rows for `1d4/2` are:
+
+```json
+[
+  {"outcome":{"numerator":"1","denominator":"2"},"mass":{"numerator":"1","denominator":"4"}},
+  {"outcome":{"numerator":"1","denominator":"1"},"mass":{"numerator":"1","denominator":"4"}},
+  {"outcome":{"numerator":"3","denominator":"2"},"mass":{"numerator":"1","denominator":"4"}},
+  {"outcome":{"numerator":"2","denominator":"1"},"mass":{"numerator":"1","denominator":"4"}}
+]
+```
+
+The exact failure mass is a separate result, not silently discarded or
+renormalized into successful rows; it can be positive, and an all-failure
+analysis can have no rows. It represents reachable sample-dependent checked
+numeric failures (for example division by zero or arithmetic overflow), not
+invalid input, unsupported analysis, or analysis-budget exhaustion. Those
+latter conditions return errors instead. Finite analysis uses the native
+validated expression and exact scalar evaluator. Unsupported valid FDN
+compositions return `unsupported_probability_analysis`; in particular an
+unbounded exploding pool cannot be represented as a finite PMF and is not
+truncated here. This API makes no claim that every syntactically valid FDN
+composition has a finite-analysis implementation.
+
+## `probability_exploding_die`
+
+This operation takes exactly one non-null input: `sides`, `source`, or
+`ast_json`. `sides` is a canonical unsigned `u64` decimal string and must be
+at least 2. `source` and `ast_json` use the same FDN parser, 4,096-byte source
+cap, strict native Phase 7 AST decoding, and 32,768-byte AST-text cap described
+above. If an expression is supplied, the native analytical recognizer accepts
+only a validated single standard die (one pool, count one, more than one side)
+with exactly one unbounded maximum-face explosion. The default `!` trigger, or
+an explicit trigger proven equivalent to the maximum physical face, is
+accepted. Finite explosions, multiple dice, multiple modifiers, custom/Fate/
+percentile faces, a non-maximum trigger, and other expression shapes are
+unsupported; they are not simplified, approximated or treated as a finite
+PMF. Invalid or nonterminating expressions remain invalid inputs rather than
+unsupported valid analyses.
+
+The required `query` is exactly one of `probability_of`,
+`cumulative_probability` or `expectation`. The first two require a non-null
+`outcome` canonical unsigned `u128` decimal string (zero is valid);
+`expectation` forbids the `outcome` field entirely. Query names, input
+alternatives, and outcome rules are strict: for example, `outcome: null` is
+not omission.
+
+For `s` sides, the analytic die has minimum outcome 1 and unbounded maximum.
+Its response `range` is therefore `{"minimum":"1","maximum":null}`; the
+range is not clipped to a runtime roll budget or to `u128`. The requested
+`probability_of` and inclusive `cumulative_probability` values, and the
+`expectation`, are returned as exact fractions in `value`; the response has no
+PMF rows, failure mass or usage field. For `x = k*s + r`, where
+`0 <= r < s`, the point mass is zero when `r = 0`, and otherwise is
+`1 / s^(k+1)`. Thus the distribution has holes at positive multiples of `s`.
+The inclusive CDF is zero at `x = 0`; for positive `x`, it is
+`1 - 1/s^k` when `r = 0`, and `1 - (s-r)/s^(k+1)` when `r > 0`. Its exact
+expectation is `s*(s+1)/(2*(s-1))`.
+
+Example `probability_of` request and response for outcome 4 on a d6:
+
+```json
+{"abi_version":1,"op":"probability_exploding_die","probability_version":1,"sides":"6","query":"probability_of","outcome":"4"}
+```
+
+```json
+{"abi_version":1,"ok":true,"result":{"probability_version":1,"range":{"minimum":"1","maximum":null},"value":{"numerator":"1","denominator":"6"}}}
+```
+
+The direct `sides` input supports the full `u64` range subject to `sides >= 2`;
+query outcomes support the full `u128` range. Exact query work is subject to
+the H1 analysis limits and can return `resource_limit_exceeded`; there is no
+finite-support cutoff. Each analytic query uses no RNG or runtime roll budget.
+
+H3 remains a Rust transport slice. It adds no JavaScript/TypeScript API and
+makes no Node.js, browser-runtime, or broader runtime-support claim.
