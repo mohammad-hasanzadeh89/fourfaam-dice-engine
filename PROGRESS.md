@@ -497,6 +497,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - **P09-E2D2B closed** at `c26e281625de62d9040e01a8cc2e1a2a59b766ba`, D035. Independent final reviewer `b43869e3-68af-423` at `e508346` verified the R1 source delta without changes to law/accounting, and passed six oracle tests, public budget, strict mixed Clippy, fmt and diff. Doc comments only from `3a27cd2` corrected stale public Rustdoc; coordinator checked the final delta and re-ran fmt, strict mixed Rustdoc and seven focused tests (all exit 0). Full gates at source-equivalent `e508346` above; no second repair used, no WASM runtime or Phase 9 acceptance claim. E2D3 now starts analytical linkage separately from `finite_expression`.
 
+- P09-E2D3 worker `12ef6f5b-6cbd-453` dispatched from closure commit `21c5258`, verified separate detached worktree and pinned OpenAI Luna Max. Scope: `ExplodingStandardDie::from_expression(&Expression, ExpressionLimits)` validates then recognizes only the single unbounded maximum-trigger standard-die shape and delegates all numerical work to existing analytical queries; no changes to finite PMFs, unsupported infinite compositions, or standalone budgets. Independent review will inspect a committed candidate.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
