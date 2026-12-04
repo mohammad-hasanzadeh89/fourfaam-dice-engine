@@ -525,6 +525,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F2 oracle correction `5844457` → `c22db94` (`366df5d8-ebb7-4c5`, confirmed isolated Luna Max) changes only the two equal-3 expected optional values, with counts and production unchanged. Coordinator reran six public tests, fmt/diff, then locked/offline native matrix: probability-only 103, mixed 315, default+probability 334, full 404 (all pass, `/tmp/fourfaam-p09-f2-oracle.iftICD`). Independent source review and the guide are pending; strict mixed Clippy still needs the two structural fixes. No phase acceptance.
 
+- Independent P09-F2 draft review `e727bc76-2658-43c` at `77c1187` independently confirmed the two misclassified `[3,3]` oracle branches (fixed in `c22db94`) and only the two previously observed Clippy blockers in solver source. Focused 12 private tests, mixed check, fmt/diff passed; independent public modeled memory boundary accepted/reported 4,304 bytes, cap 4,303 rejected attempting 4,304. No concrete solver behavior/accounting defect reported, allocator failure unforced. Targeted production repair 1 `a7ed2daa-ddd5-499` dispatched at `abef86c` to group enumeration buffers/evaluation inputs without changing semantics/accounting or using lint allowances. Pending guide remains independent.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
