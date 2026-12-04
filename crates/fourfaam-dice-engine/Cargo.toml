@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Deterministic dice and mathematical engine for Rust and WebAssembly"
+readme = "README.md"
 publish = false
 
 [lib]
