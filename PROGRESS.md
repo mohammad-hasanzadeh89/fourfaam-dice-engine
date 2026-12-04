@@ -535,6 +535,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F3 dispatched from `1eb123d` in distinct detached worktrees: production `72be7ae9-18a6-40b` (typed statistics via canonical options/F2/shared budget and exact independent table expectations), independent fixtures `b2f6cd05-9713-4c3` (new integration test only, frozen reference untouched). Pinned OpenAI Luna Max, settled API and no overlapping path writes. Probability Serde/web and Phase 10 still pending.
 
+- Independent P09-F3 fixtures `b2f6cd05-9713-4c3` saved `658d490` from `1eb123d` (verified Luna Max; only new `tests/probability_fourfaam6.rs`). Five public tests independently exhaust the 1,296 tuples in baseline, double-advantage and disabled-critical/mixed-option scenarios, check joint/initial/final/natural marginals, standard/custom mapping calibrations, reversed-save discrimination and full-width signed table entries. Fmt and no-default zero-test gate passed; frozen reference seven passed. Feature-enabled compile lacks `fourfaam6_statistics` at that baseline as expected. Keep branch separate until source integration; no production test claim yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
