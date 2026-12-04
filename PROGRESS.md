@@ -561,6 +561,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G2 guide `9b8bbff` → `25a130b` (`a91e16b3-0da2-430`, verified isolated Luna Max), documents native-only concrete contracts and validation bounds without changing G1. Worker passed five concrete codec, seven analytical, and twelve G1 integration tests and checked the exact documented JSON fixture; coordinator reviewed the docs-only diff and ran diff checks. Mechanical continuation and independent correctness review still pending.
 
+- Independent G2 reviewer `20295fd2-804f-4df` (verified isolated Luna Max at `20c15b5`) confirmed 5 concrete + 12 G1 JSON integration tests, and reproduced integer Serde enum identifier `0` rejection in `ProfileScalar` via a custom `EnumAccess` probe (`/tmp/g2-wire-probe`, not a binary format). `serialize_newtype_variant` emits indexes 0–2 as well as names; the tag visitor only accepts strings (`serde_probability_concrete.rs:132–152,304–305` in draft). Plan targeted repair after mechanical continuation, with regression using a non-human-readable enum access seed and strict rejection of out-of-range tags. Reviewer also reproduced strict probability+expressions without Serde lint failures from ungated codec helpers; steered `03e96880-abab-4b4` to cover that config as part of build completion. Neither G2 nor Phase 9 is accepted.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
