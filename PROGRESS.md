@@ -645,6 +645,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5C targeted repair 1 `1bbc5dad-0bec-4fe` saved `8f7f83f` → `bd131f66246a32ef0ec355bcb4b56d95250ecbff`. Scope: repeated-ID equality per row (negative malformed response and positive real WASM), and TS smoke declarations without weakening type checks. Coordinator actual Node, strict TS both modes, syntax/diff/protected and bare release rebuild with unchanged checksum all passed (`/tmp/fourfaam-p09-h5c-r1.FhV0ZP`). Independent final repair reviewer `f9378c40-b039-49a` at exact detached candidate; draft review remains pending. Not accepted.
 
+- H5C independent draft review `6412b117-29ee-42f` (verified isolated Luna Max) found structural `ProbabilityProfileScalar` union admits `{integer:1n, boolean:true}` despite the one-key contract. Node/diff/syntax and bare release build passed in reviewer checkout; strict TS remained red on draft due to already-fixed locals and separate repro compiled. Targeted repair 2 `ec1e327e-5b9a-447` at `9875f45` covers declaration exclusivity and type smoke only. Repair 1 review `f9378c40-b039-49a` was a zero-turn provider timeout; retry `9bd85a22-11bf-44a` at source-equivalent `9875f45` pending. H5C remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
