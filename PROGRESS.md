@@ -475,6 +475,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-E2D2A production worker `7facb661-f2f1-4d1` running on committed prerequisites `62099d3` in a verified separate detached worktree (OpenAI `gpt-6-luna`, Max confirmed). Scope: repeated bounded explosion with keep/drop, ordered bounds and terminal count, no reroll; independent eight-case oracle frozen. Candidate review and gates pending.
 
+- P09-E2D2A production worker `7facb661-f2f1-4d1` reached the turn limit with saved commit `6319dbc`, integrated for review at `7972570`. Coordinator locked/offline full core suites passed: isolated probability-only 103, no-default mixed 274 (8 independent composition, 3 new budget, 7 D1), default plus probability 293, full 363; workspace 282. Strict Clippy passed for those configurations; fmt/diff, protected specs/license/oracles/lockfile, strict mixed Rustdoc, and bare `wasm32-unknown-unknown` checks (probability-only, mixed, default plus probability) passed. Logs `/tmp/fourfaam-p09-d2a-candidate.W7JSWE`; WASM compile only. Independent review `52edd17c-47ae-4e5` timed out at connect with zero turns. Transport retry `2aa0a4d7-f83d-41b` and disjoint guide-only worker `c40130d8-6ed7-484` confirmed Luna Max and separate detached worktrees at `7972570`. No D2A repair used; closure awaits independent review and guide.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
