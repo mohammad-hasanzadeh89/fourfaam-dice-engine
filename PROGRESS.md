@@ -555,6 +555,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-G1 closed at `5b05e9a` (D040). Independent reviewer `2a1837be-9bde-45a`, verified detached OpenAI Luna Max, found no concrete defects; 12 public + 3 private focused tests, strict combined-feature Clippy, fmt and diff checks passed. Verified early excess-payload rejection, map/positional invariant parity and fixed reconstruction limits. Coordinator matrix evidence above. No tested binary codec or WASM runtime claim. G2 contract recorded in `task/09-probability.md`.
 
+- P09-G2 worker `13cc9a42-e0fc-48d` dispatched from `2c14e76` after G1 closure, pinned OpenAI Luna Max, with the separate detached starting worktree confirmed. Concrete native codecs pending; no G2 or Phase 9 acceptance yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
