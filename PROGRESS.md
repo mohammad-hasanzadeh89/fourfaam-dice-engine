@@ -655,6 +655,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H6B `df616ce8-2194-42d` dispatched from `ce86c60` (isolated Luna Max) for three new local parity consumer files, actual Node/Firefox/native comparison. Disjoint P09-H7A `85284c42-c644-451` dispatched from `814ea6d` (isolated Luna Max) for one new native benchmark example and direct-core measurements. No parity or timing result claimed until actual gates and review.
 
+- P09-H6B `df616ce8-2194-42d` and P09-H7A `85284c42-c644-451` both lost provider connection mid-run (`UND_ERR_SOCKET`) before saving a branch; no candidate or evidence recovered. Disjoint transport retries `5b508670-433a-4e6` (runtime parity) and `15273795-ceb2-4e9` (native benchmark) launched at exact `3942dc25f41e94a6f510c3798696c8565871d1e6`; no targeted implementation repairs consumed.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
