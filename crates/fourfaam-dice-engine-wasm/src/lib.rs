@@ -287,6 +287,7 @@ enum Response {
     FourFaam6RollSuccess(FourFaam6RollSuccessResponse),
     ProfileSuccess(ProfileSuccessResponse),
     ProbabilitySuccess(probability::ProbabilitySuccessResponse),
+    UniversalProbabilitySuccess(probability::UniversalProbabilitySuccessResponse),
     Failure(FailureResponse),
 }
 
@@ -576,6 +577,11 @@ fn execute_json(input: &[u8]) -> Response {
         "evaluate_profile" => execute_profile(input, false),
         "roll_profile" => execute_profile(input, true),
         "probability_standard_dice" => probability::execute(input),
+        "probability_numeric_faces"
+        | "probability_weighted_numeric_dice"
+        | "probability_weighted_face_positions" => {
+            probability::execute_universal(input, &request.op)
+        }
         _ => Response::failure(
             "unknown_operation",
             "operation is not supported by ABI version 1",
@@ -1482,7 +1488,11 @@ impl Buffers {
                     Err(_) => self.write_fallback(),
                 }
             }
-            Err(_) if matches!(response, Response::ProbabilitySuccess(_)) => {
+            Err(_)
+                if matches!(
+                    response,
+                    Response::ProbabilitySuccess(_) | Response::UniversalProbabilitySuccess(_)
+                ) => {
                 let resource_limit = Response::failure(
                     "resource_limit_exceeded",
                     "probability response exceeds the fixed ABI response-byte limit",

@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use super::{ABI_VERSION, ErrorBody, OptionalRawValue, Response};
 
+mod universal;
+
+pub(super) use universal::ProbabilitySuccessResponse as UniversalProbabilitySuccessResponse;
+
 const PROBABILITY_VERSION: u32 = 1;
 
 #[derive(Debug, Deserialize)]
@@ -197,6 +201,10 @@ impl From<ProbabilityUsage> for ProbabilityUsageResult {
             peak_estimated_memory_bytes: usage.peak_estimated_memory_bytes.to_string(),
         }
     }
+}
+
+pub(super) fn execute_universal(input: &[u8], operation: &str) -> Response {
+    universal::execute(input, operation)
 }
 
 pub(super) fn execute(input: &[u8]) -> Response {

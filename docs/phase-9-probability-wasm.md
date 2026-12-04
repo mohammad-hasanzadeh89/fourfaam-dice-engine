@@ -119,3 +119,93 @@ progress hook. Calls remain synchronous at the WASM transport boundary.
 The request/response transport remains fixed at 65,536 bytes. Request overflow
 uses the existing `request_too_large` envelope; successful probability output
 overflow uses `resource_limit_exceeded` as described above.
+
+# Phase 9 H2 — universal numeric probability extensions
+
+H2 adds three independent ABI v1 operations to the Rust transport. Each request
+uses the same strict original-byte decoding, ABI/probability versions, optional
+`limits` object, exact PMF response envelope, error codes, fixed buffers and
+streaming row serialization described above for H1. The new operations call the
+canonical native `probability::numeric_faces`,
+`probability::weighted_numeric_dice`, or
+`probability::weighted_face_positions` solvers. No RNG is used, no runtime roll
+policy is applied, duplicate input slots are retained until the native solver,
+and no JavaScript/TypeScript API is added.
+
+## Requests and face intake
+
+`probability_numeric_faces` and `probability_weighted_numeric_dice` require a
+canonical unsigned decimal `u64` `count` string. `count` must be positive under
+the native solver contract. `probability_weighted_face_positions` has no
+`count` field; supplying one is an unknown-field error. Every operation requires
+`faces` as a nonempty ordered JSON array with at most 1,024 slots. The 1,024
+entry cap is a transport intake bound, independent of probability and roll
+limits. It is enforced incrementally without trusting JSON sequence length
+hints. An excess 1,025th entry is rejected before that entry is deserialized;
+cap overflow is `resource_limit_exceeded`, and an empty array is
+`invalid_probability_input`.
+
+Numeric custom-face slots are canonical signed `i64` decimal strings (`0`,
+positive canonical decimal, or negative canonical decimal; `+`, `-0`, leading
+zeroes and out-of-range values are rejected):
+
+```json
+{
+  "abi_version": 1,
+  "op": "probability_numeric_faces",
+  "probability_version": 1,
+  "count": "2",
+  "faces": ["-1", "-1", "2"]
+}
+```
+
+The weighted operations require every slot to be an object with exactly two
+string fields, `value` and `weight`; positional array/struct entries are not
+accepted. Values use the same canonical signed `i64` syntax. Weights are
+canonical positive unsigned decimal `u64` strings. The native
+`WeightedFaces::new` constructor checks the sum of all weights for `u64`
+overflow; a maximum individual weight is valid, while an overflowing total is
+`invalid_probability_input`.
+
+```json
+{
+  "abi_version": 1,
+  "op": "probability_weighted_numeric_dice",
+  "probability_version": 1,
+  "count": "2",
+  "faces": [
+    {"value": "2", "weight": "1"},
+    {"value": "2", "weight": "2"},
+    {"value": "-1", "weight": "1"}
+  ]
+}
+```
+
+The same weighted `faces` shape is used for `probability_weighted_face_positions`,
+with `op` set to that name and no `count` field. Position outcomes are canonical
+unsigned decimal zero-based physical indexes. Equal payloads therefore retain
+separate rows/positions and their individual weight masses. Numeric sum outcomes
+are canonical signed decimal `i128` strings, allowing sums outside `i64`.
+
+The optional `limits` object and its five non-time `max_*` fields have the H1
+semantics and defaults; supplied canonical unsigned decimal strings only tighten
+the corresponding native default, including zero. Duplicate or unknown fields,
+null limit values, positional top-level requests/limits, wrong JSON value kinds,
+and malformed weighted entry objects are `invalid_request`. Noncanonical or
+out-of-range count/value/weight strings, zero weights, empty faces, and
+nonrepresentable total weight are `invalid_probability_input`.
+
+## Responses and compatibility
+
+All three success responses keep the H1 `result` shape:
+`probability_version`, ordered `rows` of `{outcome,mass}`, `failure_mass`, and
+the four decimal-string `usage` counters. Fractions remain canonical arbitrary-
+precision numerator/positive denominator strings. Signed sums and zero-based
+indexes are encoded as decimal strings. The transport serializes each native
+PMF row view directly into the fixed response writer; it does not stage a second
+list of row strings and never returns a truncated PMF. A response exceeding the
+65,536-byte buffer uses `resource_limit_exceeded` with no partial result.
+
+The H1 request, H1 response and legacy non-probability response envelopes and
+codes are unchanged. H2 is still a Rust-only binding slice: it makes no JS,
+Node.js, browser-runtime, or process-wide memory-bound claim.
