@@ -21,6 +21,8 @@ mod fdn_reroll_ordered;
 #[cfg(feature = "expressions")]
 mod fdn_selection;
 mod infinite;
+#[cfg(feature = "expressions")]
+mod memory;
 mod universal;
 
 use alloc::vec::Vec;
@@ -34,6 +36,8 @@ pub use num_bigint::BigInt;
 use self::budget::{
     ProbabilityTracker, bigint_payload_estimate, rational_storage_estimate, vector_storage_estimate,
 };
+#[cfg(feature = "expressions")]
+use self::memory::{MemoryOwner, MemorySlot};
 
 #[cfg(feature = "expressions")]
 use crate::fdn::FdnError;
@@ -383,8 +387,61 @@ impl<T: Ord> FinitePmf<T> {
             &mut ProbabilityTracker<'_>,
         ) -> Result<Option<(T, ExactProbability)>, ProbabilityError>,
     {
+        Self::try_new_generated_accounting(
+            move |tracker, _owner| next_row(tracker),
+            failure_mass,
+            tracker,
+            None,
+        )
+    }
+
+    /// Internal generator bridge for a composed owner such as bounded FDN
+    /// explosion. Existing builder callers retain the legacy tracker-only
+    /// contract; this variant shares the caller's bounded account slots and
+    /// lets a generator reserve producer-owned rows before returning them.
+    #[cfg(feature = "expressions")]
+    pub(super) fn try_new_generated_accounted_with_tracker<F>(
+        mut next_row: F,
+        failure_mass: ExactProbability,
+        tracker: &mut ProbabilityTracker<'_>,
+        owner: &mut MemoryOwner,
+    ) -> Result<Self, ProbabilityError>
+    where
+        F: FnMut(
+            &mut ProbabilityTracker<'_>,
+            &mut MemoryOwner,
+        ) -> Result<Option<(T, ExactProbability)>, ProbabilityError>,
+    {
+        Self::try_new_generated_accounting(
+            move |tracker, owner| {
+                let Some(owner) = owner else {
+                    return Err(ProbabilityError::AnalysisInvariant {
+                        description: "accounted PMF builder lost its memory owner",
+                    });
+                };
+                next_row(tracker, owner)
+            },
+            failure_mass,
+            tracker,
+            Some(owner),
+        )
+    }
+
+    fn try_new_generated_accounting<F>(
+        mut next_row: F,
+        failure_mass: ExactProbability,
+        tracker: &mut ProbabilityTracker<'_>,
+        mut owner: Option<&mut MemoryOwner>,
+    ) -> Result<Self, ProbabilityError>
+    where
+        F: FnMut(
+            &mut ProbabilityTracker<'_>,
+            Option<&mut MemoryOwner>,
+        ) -> Result<Option<(T, ExactProbability)>, ProbabilityError>,
+    {
         tracker.checkpoint()?;
-        let failure_mass = normalize_input_mass(failure_mass, "failure_mass", tracker)?;
+        let failure_mass =
+            normalize_input_mass(failure_mass, "failure_mass", tracker, owner.is_some())?;
         if failure_mass.is_negative() {
             return Err(ProbabilityError::InvalidInput {
                 field: "failure_mass",
@@ -396,9 +453,15 @@ impl<T: Ord> FinitePmf<T> {
         let mut raw_mass_memory = 0_u64;
         let failure_memory =
             rational_storage_estimate(failure_mass.numer().bits(), failure_mass.denom().bits())?;
-        tracker.observe_live_memory(failure_memory)?;
+        set_builder_component(
+            &mut owner,
+            MemorySlot::PmfFailure,
+            failure_memory,
+            failure_memory,
+            tracker,
+        )?;
 
-        while let Some((outcome, mass)) = next_row(tracker)? {
+        while let Some((outcome, mass)) = next_row(tracker, owner.as_deref_mut())? {
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
             let next_count =
@@ -408,7 +471,10 @@ impl<T: Ord> FinitePmf<T> {
                         operation: "counting finite PMF input states",
                     })?;
             tracker.check_intermediate_states(next_count)?;
-            let mass = normalize_input_mass(mass, "successful_mass", tracker)?;
+            let producer_row_memory = owner
+                .as_deref()
+                .map_or(0, |memory_owner| memory_owner.get(MemorySlot::ProducerRow));
+            let mass = normalize_input_mass(mass, "successful_mass", tracker, owner.is_some())?;
             if mass.is_negative() {
                 return Err(ProbabilityError::InvalidInput {
                     field: "successful_mass",
@@ -427,7 +493,42 @@ impl<T: Ord> FinitePmf<T> {
                     operation: "estimating finite PMF input storage",
                 },
             )?;
-            reserve_vector(&mut raw, next_count, base_memory, "input rows", tracker)?;
+            if owner.is_some() {
+                let next_raw_mass_memory = raw_mass_memory;
+                let current_raw_mass_memory = next_raw_mass_memory.checked_sub(row_memory).ok_or(
+                    ProbabilityError::AnalysisInvariant {
+                        description: "normalized PMF row exceeds its accumulated input charge",
+                    },
+                )?;
+                let desired_raw_mass_memory = current_raw_mass_memory
+                    .checked_add(row_memory)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "reconciling normalized PMF input payloads",
+                    })?;
+                owner
+                    .as_deref_mut()
+                    .ok_or(ProbabilityError::AnalysisInvariant {
+                        description: "accounted PMF builder lost its memory owner",
+                    })?
+                    .reassign(
+                        MemorySlot::ProducerRow,
+                        producer_row_memory,
+                        MemorySlot::PmfRawPayload,
+                        desired_raw_mass_memory,
+                        tracker,
+                    )?;
+            } else {
+                tracker.observe_live_memory(base_memory)?;
+            }
+            reserve_vector_mode(
+                &mut owner,
+                MemorySlot::PmfRawRows,
+                &mut raw,
+                next_count,
+                base_memory,
+                "input rows",
+                tracker,
+            )?;
             raw.push((outcome, mass));
         }
 
@@ -449,25 +550,39 @@ impl<T: Ord> FinitePmf<T> {
             )?;
             let aggregated_vector_memory =
                 vector_storage_estimate::<(T, ExactProbability)>(aggregated.capacity())?;
-            tracker.observe_live_memory(pmf_builder_live_memory(
-                failure_memory,
-                raw_mass_memory,
-                raw_vector_memory,
-                output_mass_memory,
-                aggregated_vector_memory,
-                mass_memory,
-            )?)?;
-
-            if mass.is_zero() {
-                drop((outcome, mass));
+            if let Some(memory_owner) = owner.as_deref_mut() {
+                memory_owner.reassign(
+                    MemorySlot::PmfRawPayload,
+                    mass_memory,
+                    MemorySlot::PmfScratch,
+                    mass_memory,
+                    tracker,
+                )?;
+            } else {
                 tracker.observe_live_memory(pmf_builder_live_memory(
                     failure_memory,
                     raw_mass_memory,
                     raw_vector_memory,
                     output_mass_memory,
                     aggregated_vector_memory,
-                    0,
+                    mass_memory,
                 )?)?;
+            }
+
+            if mass.is_zero() {
+                drop((outcome, mass));
+                if let Some(memory_owner) = owner.as_deref_mut() {
+                    memory_owner.release(MemorySlot::PmfScratch, mass_memory, tracker)?;
+                } else {
+                    tracker.observe_live_memory(pmf_builder_live_memory(
+                        failure_memory,
+                        raw_mass_memory,
+                        raw_vector_memory,
+                        output_mass_memory,
+                        aggregated_vector_memory,
+                        0,
+                    )?)?;
+                }
                 continue;
             }
             if let Some((previous_outcome, previous_mass)) = aggregated.last_mut() {
@@ -487,17 +602,28 @@ impl<T: Ord> FinitePmf<T> {
                         .ok_or(ProbabilityError::ArithmeticOverflow {
                             operation: "updating aggregated PMF memory estimate",
                         })?;
-                    drop((outcome, mass));
+                    drop(outcome);
                     *previous_mass = sum;
                     output_mass_memory = updated_output_memory;
-                    tracker.observe_live_memory(pmf_builder_live_memory(
-                        failure_memory,
-                        raw_mass_memory,
-                        raw_vector_memory,
-                        output_mass_memory,
-                        aggregated_vector_memory,
-                        0,
-                    )?)?;
+                    if let Some(memory_owner) = owner.as_deref_mut() {
+                        memory_owner.reassign(
+                            MemorySlot::PmfScratch,
+                            mass_memory,
+                            MemorySlot::PmfAggregatePayload,
+                            output_mass_memory,
+                            tracker,
+                        )?;
+                    } else {
+                        drop(mass);
+                        tracker.observe_live_memory(pmf_builder_live_memory(
+                            failure_memory,
+                            raw_mass_memory,
+                            raw_vector_memory,
+                            output_mass_memory,
+                            aggregated_vector_memory,
+                            0,
+                        )?)?;
+                    }
                     continue;
                 }
             }
@@ -523,7 +649,9 @@ impl<T: Ord> FinitePmf<T> {
                 0,
                 0,
             )?;
-            reserve_vector(
+            reserve_vector_mode(
+                &mut owner,
+                MemorySlot::PmfAggregateRows,
                 &mut aggregated,
                 next_entries,
                 base_memory,
@@ -531,8 +659,20 @@ impl<T: Ord> FinitePmf<T> {
                 tracker,
             )?;
             aggregated.push((outcome, mass));
+            if let Some(memory_owner) = owner.as_deref_mut() {
+                memory_owner.reassign(
+                    MemorySlot::PmfScratch,
+                    mass_memory,
+                    MemorySlot::PmfAggregatePayload,
+                    output_mass_memory,
+                    tracker,
+                )?;
+            }
         }
         drop(raw);
+        if let Some(memory_owner) = owner.as_deref_mut() {
+            memory_owner.replace(MemorySlot::PmfRawRows, 0, tracker)?;
+        }
         if raw_mass_memory != 0 {
             return Err(ProbabilityError::AnalysisInvariant {
                 description: "finite PMF input mass accounting did not drain",
@@ -549,31 +689,45 @@ impl<T: Ord> FinitePmf<T> {
             .ok_or(ProbabilityError::ArithmeticOverflow {
                 operation: "estimating retained finite PMF storage",
             })?;
-        tracker.observe_live_memory(retained_memory)?;
+        if owner.is_none() {
+            tracker.observe_live_memory(retained_memory)?;
+        }
         let mut total = ExactProbability::zero();
         let mut total_memory =
             rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
-        tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "estimating PMF total accumulator storage",
-            },
-        )?)?;
-        total = checked_add(&total, &failure_mass, tracker)?;
-        total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
-        tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "estimating PMF total accumulator storage",
-            },
-        )?)?;
-        for (_, mass) in &aggregated {
-            tracker.checkpoint()?;
-            total = checked_add(&total, mass, tracker)?;
-            total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
+        if let Some(memory_owner) = owner.as_deref_mut() {
+            memory_owner.replace(MemorySlot::PmfScratch, total_memory, tracker)?;
+        } else {
             tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
                 ProbabilityError::ArithmeticOverflow {
                     operation: "estimating PMF total accumulator storage",
                 },
             )?)?;
+        }
+        total = checked_add(&total, &failure_mass, tracker)?;
+        total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
+        if let Some(memory_owner) = owner.as_deref_mut() {
+            memory_owner.replace(MemorySlot::PmfScratch, total_memory, tracker)?;
+        } else {
+            tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
+                ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating PMF total accumulator storage",
+                },
+            )?)?;
+        }
+        for (_, mass) in &aggregated {
+            tracker.checkpoint()?;
+            total = checked_add(&total, mass, tracker)?;
+            total_memory = rational_storage_estimate(total.numer().bits(), total.denom().bits())?;
+            if let Some(memory_owner) = owner.as_deref_mut() {
+                memory_owner.replace(MemorySlot::PmfScratch, total_memory, tracker)?;
+            } else {
+                tracker.observe_live_memory(retained_memory.checked_add(total_memory).ok_or(
+                    ProbabilityError::ArithmeticOverflow {
+                        operation: "estimating PMF total accumulator storage",
+                    },
+                )?)?;
+            }
         }
         if !total.is_one() {
             return Err(ProbabilityError::InvalidInput {
@@ -582,6 +736,18 @@ impl<T: Ord> FinitePmf<T> {
             });
         }
 
+        drop(total);
+        if let Some(memory_owner) = owner.as_deref_mut() {
+            memory_owner.replace(MemorySlot::PmfScratch, 0, tracker)?;
+            for slot in [
+                MemorySlot::PmfFailure,
+                MemorySlot::PmfAggregateRows,
+                MemorySlot::PmfAggregatePayload,
+            ] {
+                let bytes = memory_owner.get(slot);
+                memory_owner.transfer(slot, MemorySlot::PmfResult, bytes, tracker)?;
+            }
+        }
         #[cfg(feature = "expressions")]
         tracker.record_pmf_retained_memory(retained_memory);
         Ok(Self {
@@ -623,6 +789,42 @@ impl<T: Ord> FinitePmf<T> {
     }
 }
 
+fn set_builder_component(
+    owner: &mut Option<&mut MemoryOwner>,
+    slot: MemorySlot,
+    bytes: u64,
+    legacy_live_bytes: u64,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    if let Some(owner) = owner.as_deref_mut() {
+        owner.replace(slot, bytes, tracker)
+    } else {
+        tracker.observe_live_memory(legacy_live_bytes)
+    }
+}
+
+fn reserve_vector_mode<T>(
+    owner: &mut Option<&mut MemoryOwner>,
+    slot: MemorySlot,
+    vector: &mut Vec<T>,
+    required_len: usize,
+    legacy_base_memory: u64,
+    collection: &'static str,
+    tracker: &mut ProbabilityTracker<'_>,
+) -> Result<(), ProbabilityError> {
+    if let Some(owner) = owner.as_deref_mut() {
+        owner.reserve_vec(slot, vector, required_len, collection, tracker)
+    } else {
+        reserve_vector(
+            vector,
+            required_len,
+            legacy_base_memory,
+            collection,
+            tracker,
+        )
+    }
+}
+
 fn pmf_builder_live_memory(
     failure_memory: u64,
     raw_mass_memory: u64,
@@ -658,6 +860,7 @@ fn normalize_input_mass(
     value: ExactProbability,
     field: &'static str,
     tracker: &mut ProbabilityTracker<'_>,
+    input_is_owned_by_memory_account: bool,
 ) -> Result<ExactProbability, ProbabilityError> {
     if value.denom().is_zero() {
         return Err(ProbabilityError::InvalidInput {
@@ -680,10 +883,16 @@ fn normalize_input_mass(
     tracker.charge_operations(work)?;
 
     let raw_memory = rational_storage_estimate(numerator_bits, denominator_bits)?;
-    // Includes this owned input, its normalized result, and a conservative
-    // allowance for GCD temporaries; dependency allocator internals are not a
-    // hard memory bound and are documented as excluded.
-    tracker.preflight_working_memory(raw_memory.checked_mul(5).ok_or(
+    // Legacy callers use 5x for the input, normalized output, and a
+    // conservative allowance for GCD temporaries. Accounted generators already
+    // own the input row separately, so four additional copies cover the output
+    // plus the same temporary allowance without counting that input twice.
+    let copies = if input_is_owned_by_memory_account {
+        4
+    } else {
+        5
+    };
+    tracker.preflight_working_memory(raw_memory.checked_mul(copies).ok_or(
         ProbabilityError::ArithmeticOverflow {
             operation: "estimating rational normalization temporaries",
         },

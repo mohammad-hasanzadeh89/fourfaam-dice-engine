@@ -15,6 +15,7 @@ use crate::fdn::{Condition, DicePool, FaceBound, NodeId, PoolFaces, PoolModifier
 use super::budget::{bigint_payload_estimate, vector_storage_estimate};
 use super::fdn_reroll::{add_bigints, multiply_bigints, weighted_support_memory};
 use super::fdn_reroll_ordered::integer_power;
+use super::memory::{MemoryOwner, MemorySlot};
 use super::{
     BigInt, ExactProbability, FinitePmf, ProbabilityError, ProbabilityTracker, fallible_sort_by,
     fallible_sort_by_checked, fdn_finite::integer_pool_support_to_scalar,
@@ -110,7 +111,8 @@ pub(super) fn analyze_pool(
             operation: "counting retained FDN explosion inputs",
         },
     )?;
-    tracker.replace_live_memory_floor(external_memory)?;
+    let mut owner = MemoryOwner::new();
+    owner.replace(MemorySlot::External, external_memory, tracker)?;
     let (explosion_index, condition, maximum) = sole_explosion(pool, tracker)?;
     if maximum == 0 {
         return Err(ProbabilityError::AnalysisInvariant {
@@ -132,47 +134,23 @@ pub(super) fn analyze_pool(
         usize::try_from(physical_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting FDN explosion physical face count to usize",
         })?;
-    let raw_faces = collect_physical_faces(&pool.faces, physical_count_usize, tracker)?;
-    let raw_memory = weighted_support_memory(&raw_faces, raw_faces.capacity(), tracker)?;
+    let raw_faces = collect_physical_faces(&pool.faces, physical_count_usize, &mut owner, tracker)?;
 
-    let initial_faces =
-        transform_initial_support(&raw_faces, &pool.modifiers[..explosion_index], tracker)?;
-    let initial_memory =
-        weighted_support_memory(&initial_faces, initial_faces.capacity(), tracker)?;
-    tracker.replace_live_memory_floor(external_memory)?;
-    tracker.observe_live_memory(raw_memory.checked_add(initial_memory).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "estimating FDN explosion initial and raw face supports",
-        },
-    )?)?;
+    let initial_faces = transform_initial_support(
+        &raw_faces,
+        &pool.modifiers[..explosion_index],
+        &mut owner,
+        tracker,
+    )?;
 
     let initial_count =
         usize::try_from(pool.count).map_err(|_| ProbabilityError::ArithmeticOverflow {
             operation: "converting FDN explosion initial pool count",
         })?;
-    // Preflight even a single ordered state before a user-sized root loop. The
-    // vector is grown incrementally; no pool-count-sized allocation is made.
-    tracker.preflight_working_memory(vector_storage_estimate::<i128>(initial_count)?)?;
-    let initial_persistent_memory = external_memory
-        .checked_add(raw_memory)
-        .and_then(|bytes| bytes.checked_add(initial_memory))
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "retaining FDN explosion initial product inputs",
-        })?;
-    let mut states = initial_product(
-        &initial_faces,
-        pool.count,
-        initial_persistent_memory,
-        tracker,
-    )?;
+    let mut states = initial_product(&initial_faces, pool.count, &mut owner, tracker)?;
     drop(initial_faces);
-    let mut state_memory = ordered_states_memory(&states, tracker)?;
-    tracker.replace_live_memory_floor(external_memory)?;
-    tracker.observe_live_memory(raw_memory.checked_add(state_memory).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "estimating initial FDN explosion frontier",
-        },
-    )?)?;
+    owner.replace(MemorySlot::InitialFaceRows, 0, tracker)?;
+    owner.replace(MemorySlot::InitialFacePayload, 0, tracker)?;
 
     for root_index in 0..initial_count {
         tracker.checkpoint()?;
@@ -189,10 +167,13 @@ pub(super) fn analyze_pool(
                     })?;
             state.pending = trigger.comparison.matches(root, trigger.value);
         }
-        sort_and_aggregate(&mut states, tracker)?;
+        sort_and_aggregate(
+            &mut states,
+            MemorySlot::FrontierPayload,
+            &mut owner,
+            tracker,
+        )?;
         tracker.check_distribution_entries(states.len())?;
-        state_memory = ordered_states_memory(&states, tracker)?;
-        observe_frontiers(raw_memory, state_memory, 0, tracker)?;
 
         let mut extras_rolled = 0_u64;
         loop {
@@ -226,19 +207,9 @@ pub(super) fn analyze_pool(
                 trigger,
                 extras_rolled,
                 maximum,
-                external_memory.checked_add(raw_memory).ok_or(
-                    ProbabilityError::ArithmeticOverflow {
-                        operation: "retaining FDN explosion expansion inputs",
-                    },
-                )?,
+                &mut owner,
                 tracker,
             )?;
-            // The helper returns with external + raw as its floor. Restore the
-            // analyzer's external-only floor before observing raw + frontier,
-            // so the still-live raw support is counted exactly once.
-            tracker.replace_live_memory_floor(external_memory)?;
-            state_memory = ordered_states_memory(&states, tracker)?;
-            observe_frontiers(raw_memory, state_memory, 0, tracker)?;
         }
     }
 
@@ -264,8 +235,12 @@ pub(super) fn analyze_pool(
             }
         }
     }
-    state_memory = ordered_states_memory(&states, tracker)?;
-    observe_frontiers(raw_memory, state_memory, 0, tracker)?;
+    let _frontier_live_bytes = owner
+        .get(MemorySlot::FrontierRows)
+        .checked_add(owner.get(MemorySlot::FrontierPayload))
+        .ok_or(ProbabilityError::ArithmeticOverflow {
+            operation: "estimating bounded FDN scoring frontier",
+        })?;
 
     let count_condition = pool.modifiers.last().and_then(|modifier| match modifier {
         PoolModifier::CountSuccess(condition) | PoolModifier::CountFailure(condition) => {
@@ -273,20 +248,22 @@ pub(super) fn analyze_pool(
         }
         _ => None,
     });
-    let rows_memory_floor = external_memory
-        .checked_add(raw_memory)
-        .and_then(|bytes| bytes.checked_add(state_memory))
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "retaining FDN explosion scoring frontier",
-        })?;
-    tracker.replace_live_memory_floor(rows_memory_floor)?;
-
+    let face_base_bits = u64::from(u64::BITS - physical_count.leading_zeros());
+    let face_base_memory = bigint_payload_estimate(face_base_bits)?;
+    let denominator_memory = bigint_payload_estimate(1)?;
+    let producer_memory = face_base_memory.checked_add(denominator_memory).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "preflighting FDN explosion score producer values",
+        },
+    )?;
+    owner.preflight(producer_memory, tracker)?;
     let face_base = BigInt::from(physical_count);
+    let mut current_denominator = BigInt::one();
+    owner.replace(MemorySlot::ProducerCapture, producer_memory, tracker)?;
     let mut next_index = 0_usize;
     let mut current_length = None;
-    let mut current_denominator = BigInt::one();
-    let support = FinitePmf::try_new_generated_with_tracker(
-        move |tracker| {
+    let support = FinitePmf::try_new_generated_accounted_with_tracker(
+        move |tracker, owner| {
             let Some(state) = states.get(next_index) else {
                 return Ok(None);
             };
@@ -298,10 +275,25 @@ pub(super) fn analyze_pool(
                         operation: "converting FDN explosion history length",
                     }
                 })?;
-                current_denominator = integer_power(&face_base, exponent, tracker)?;
+                let upper_denominator_bits = if exponent == 0 {
+                    1
+                } else {
+                    face_base.bits().checked_mul(exponent).ok_or(
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "preflighting FDN explosion denominator width",
+                        },
+                    )?
+                };
+                owner.preflight(bigint_payload_estimate(upper_denominator_bits)?, tracker)?;
+                let next_denominator = integer_power(&face_base, exponent, tracker)?;
+                let next_producer_memory = face_base_memory
+                    .checked_add(bigint_payload_estimate(next_denominator.bits())?)
+                    .ok_or(ProbabilityError::ArithmeticOverflow {
+                        operation: "updating FDN explosion producer captures",
+                    })?;
+                current_denominator = next_denominator;
+                owner.replace(MemorySlot::ProducerCapture, next_producer_memory, tracker)?;
                 current_length = Some(state.values.len());
-                tracker
-                    .observe_live_memory(bigint_payload_estimate(current_denominator.bits())?)?;
             }
             let outcome = if let Some(condition) = count_condition {
                 let mut count = 0_u64;
@@ -336,13 +328,13 @@ pub(super) fn analyze_pool(
             let denominator_bits = current_denominator.bits();
             tracker.check_bits(weight_bits)?;
             tracker.check_bits(denominator_bits)?;
-            tracker.preflight_working_memory(super::budget::rational_storage_estimate(
-                weight_bits,
-                denominator_bits,
-            )?)?;
+            let row_memory =
+                super::budget::rational_storage_estimate(weight_bits, denominator_bits)?;
+            owner.preflight(row_memory, tracker)?;
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
             let mass = ExactProbability::new_raw(state.weight.clone(), current_denominator.clone());
+            owner.replace(MemorySlot::ProducerRow, row_memory, tracker)?;
             next_index = next_index
                 .checked_add(1)
                 .ok_or(ProbabilityError::ArithmeticOverflow {
@@ -352,10 +344,33 @@ pub(super) fn analyze_pool(
         },
         ExactProbability::zero(),
         tracker,
+        &mut owner,
     )?;
 
+    let source_memory = owner.get(MemorySlot::PmfResult);
     drop(raw_faces);
-    tracker.replace_live_memory_floor(external_memory)?;
+    owner.replace(MemorySlot::RawFaceRows, 0, tracker)?;
+    owner.replace(MemorySlot::RawFacePayload, 0, tracker)?;
+    owner.replace(MemorySlot::FrontierRows, 0, tracker)?;
+    owner.replace(MemorySlot::FrontierPayload, 0, tracker)?;
+    owner.replace(MemorySlot::ProducerCapture, 0, tracker)?;
+    if owner.get(MemorySlot::ProducerRow) != 0 {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "FDN explosion producer row charge survived PMF handoff",
+        });
+    }
+    let expected_live =
+        external_memory
+            .checked_add(source_memory)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "handing off bounded FDN explosion source PMF",
+            })?;
+    if owner.total() != expected_live {
+        return Err(ProbabilityError::AnalysisInvariant {
+            description: "bounded FDN explosion memory owner did not reconcile at handoff",
+        });
+    }
+    drop(owner);
     integer_pool_support_to_scalar(support, slots_memory, retained_pmf_memory, tracker)
 }
 
@@ -450,6 +465,7 @@ fn apply_face_bound(value: i128, bound: FaceBound) -> i128 {
 fn collect_physical_faces(
     faces: &PoolFaces,
     face_count: usize,
+    owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<WeightedFaces, ProbabilityError> {
     tracker.check_intermediate_states(face_count)?;
@@ -457,90 +473,101 @@ fn collect_physical_faces(
         operation: "converting FDN explosion physical faces for work accounting",
     })?;
     tracker.charge_operations(count)?;
-    let requested = vector_storage_estimate::<(i128, BigInt)>(face_count)?
-        .checked_add(bigint_payload_estimate(1)?.checked_mul(count).ok_or(
+    let requested_rows = vector_storage_estimate::<(i128, BigInt)>(face_count)?;
+    let requested_payload = bigint_payload_estimate(1)?.checked_mul(count).ok_or(
+        ProbabilityError::ArithmeticOverflow {
+            operation: "estimating FDN explosion face weights",
+        },
+    )?;
+    owner.preflight(
+        requested_rows.checked_add(requested_payload).ok_or(
             ProbabilityError::ArithmeticOverflow {
-                operation: "estimating FDN explosion face weights",
+                operation: "estimating FDN explosion face support",
             },
-        )?)
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "estimating FDN explosion face support",
-        })?;
-    tracker.preflight_working_memory(requested)?;
+        )?,
+        tracker,
+    )?;
     let mut support = Vec::new();
-    support
-        .try_reserve_exact(face_count)
-        .map_err(|_| ProbabilityError::AllocationFailed {
-            collection: "physical FDN explosion faces",
-        })?;
+    owner.reserve_vec(
+        MemorySlot::RawFaceRows,
+        &mut support,
+        face_count,
+        "physical FDN explosion faces",
+        tracker,
+    )?;
+    let face_weight_memory = bigint_payload_estimate(1)?;
+    let mut push_face = |face, tracker: &mut ProbabilityTracker<'_>| {
+        tracker.checkpoint()?;
+        owner.preflight(face_weight_memory, tracker)?;
+        let weight = BigInt::one();
+        owner.add(MemorySlot::RawFacePayload, face_weight_memory, tracker)?;
+        support.push((face, weight));
+        Ok::<(), ProbabilityError>(())
+    };
     match faces {
         PoolFaces::Standard { sides } => {
             for face in 1..=*sides {
-                tracker.checkpoint()?;
-                support.push((i128::from(face), BigInt::one()));
+                push_face(i128::from(face), tracker)?;
             }
         }
         PoolFaces::Percentile => {
             for face in 1_i128..=100_i128 {
-                tracker.checkpoint()?;
-                support.push((face, BigInt::one()));
+                push_face(face, tracker)?;
             }
         }
         PoolFaces::Fate => {
             for face in [-1_i128, 0, 1] {
-                tracker.checkpoint()?;
-                support.push((face, BigInt::one()));
+                push_face(face, tracker)?;
             }
         }
         PoolFaces::Custom(values) => {
             for face in values {
-                tracker.checkpoint()?;
-                support.push((*face, BigInt::one()));
+                push_face(*face, tracker)?;
             }
         }
     }
+    drop(push_face);
     if support.len() != face_count {
         return Err(ProbabilityError::AnalysisInvariant {
             description: "FDN explosion face iterator disagrees with physical face count",
         });
     }
-    let memory = weighted_support_memory(&support, support.capacity(), tracker)?;
-    tracker.observe_live_memory(memory)?;
-    sort_and_aggregate_faces(&mut support, tracker)?;
+    sort_and_aggregate_faces(&mut support, MemorySlot::RawFacePayload, owner, tracker)?;
     tracker.check_distribution_entries(support.len())?;
-    let memory = weighted_support_memory(&support, support.capacity(), tracker)?;
-    tracker.observe_live_memory(memory)?;
     Ok(support)
 }
 
 fn transform_initial_support(
     raw_faces: &WeightedFaces,
     prefix: &[PoolModifier],
+    owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<WeightedFaces, ProbabilityError> {
     tracker.check_intermediate_states(raw_faces.len())?;
-    let requested = vector_storage_estimate::<(i128, BigInt)>(raw_faces.len())?
-        .checked_add(
-            bigint_payload_estimate(1)?
-                .checked_mul(u64::try_from(raw_faces.len()).map_err(|_| {
-                    ProbabilityError::ArithmeticOverflow {
-                        operation: "converting FDN initial explosion support size",
-                    }
-                })?)
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "estimating FDN initial explosion weights",
-                })?,
-        )
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "estimating FDN initial explosion support",
-        })?;
-    tracker.preflight_working_memory(requested)?;
+    let requested_rows = vector_storage_estimate::<(i128, BigInt)>(raw_faces.len())?;
+    let clone_payload = raw_faces.iter().try_fold(0_u64, |total, (_, weight)| {
+        total
+            .checked_add(bigint_payload_estimate(weight.bits())?)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating cloned FDN initial explosion weights",
+            })
+    })?;
+    owner.preflight(
+        requested_rows
+            .checked_add(clone_payload)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating FDN initial explosion support",
+            })?,
+        tracker,
+    )?;
     let mut support = Vec::new();
-    support
-        .try_reserve_exact(raw_faces.len())
-        .map_err(|_| ProbabilityError::AllocationFailed {
-            collection: "bounded FDN explosion root faces",
-        })?;
+    owner.reserve_vec(
+        MemorySlot::InitialFaceRows,
+        &mut support,
+        raw_faces.len(),
+        "bounded FDN explosion root faces",
+        tracker,
+    )?;
     for (value, weight) in raw_faces {
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
@@ -552,47 +579,48 @@ fn transform_initial_support(
                 bounded = apply_face_bound(bounded, *bound);
             }
         }
-        support.push((bounded, weight.clone()));
+        let weight_memory = bigint_payload_estimate(weight.bits())?;
+        owner.preflight(weight_memory, tracker)?;
+        let weight = weight.clone();
+        owner.add(MemorySlot::InitialFacePayload, weight_memory, tracker)?;
+        support.push((bounded, weight));
     }
-    let raw_memory = weighted_support_memory(raw_faces, raw_faces.capacity(), tracker)?;
-    let initial_memory = weighted_support_memory(&support, support.capacity(), tracker)?;
-    tracker.observe_live_memory(raw_memory.checked_add(initial_memory).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "estimating live FDN explosion face transforms",
-        },
-    )?)?;
-    sort_and_aggregate_faces(&mut support, tracker)?;
+    sort_and_aggregate_faces(&mut support, MemorySlot::InitialFacePayload, owner, tracker)?;
     tracker.check_distribution_entries(support.len())?;
-    let raw_memory = weighted_support_memory(raw_faces, raw_faces.capacity(), tracker)?;
-    let initial_memory = weighted_support_memory(&support, support.capacity(), tracker)?;
-    tracker.observe_live_memory(raw_memory.checked_add(initial_memory).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "estimating transformed FDN explosion face supports",
-        },
-    )?)?;
     Ok(support)
 }
 
 fn initial_product(
     support: &[(i128, BigInt)],
     count: u64,
-    persistent_memory: u64,
+    owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<Vec<OrderedState>, ProbabilityError> {
     let mut states = Vec::new();
-    states
-        .try_reserve_exact(1)
-        .map_err(|_| ProbabilityError::AllocationFailed {
-            collection: "initial ordered FDN explosion frontier",
-        })?;
+    let seed_rows = vector_storage_estimate::<OrderedState>(1)?;
+    let seed_weight = bigint_payload_estimate(1)?;
+    owner.preflight(
+        seed_rows
+            .checked_add(seed_weight)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "preflighting initial FDN explosion seed",
+            })?,
+        tracker,
+    )?;
+    owner.reserve_vec(
+        MemorySlot::FrontierRows,
+        &mut states,
+        1,
+        "initial ordered FDN explosion frontier",
+        tracker,
+    )?;
+    let weight = BigInt::one();
+    owner.add(MemorySlot::FrontierPayload, seed_weight, tracker)?;
     states.push(OrderedState {
         values: Vec::new(),
-        weight: BigInt::one(),
+        weight,
         pending: false,
     });
-    tracker.replace_live_memory_floor(persistent_memory)?;
-    let initial_memory = ordered_states_memory(&states, tracker)?;
-    tracker.observe_live_memory(initial_memory)?;
     for _ in 0..count {
         tracker.checkpoint()?;
         tracker.charge_operations(1)?;
@@ -616,24 +644,14 @@ fn initial_product(
         )?;
         tracker.check_bits(candidate_weight_bits)?;
         let source_length = states.first().map_or(0, |state| state.values.len());
-        let total_value_slots = state_count
-            .checked_mul(source_length.checked_add(1).ok_or(
-                ProbabilityError::ArithmeticOverflow {
-                    operation: "sizing initial FDN explosion values",
-                },
-            )?)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "estimating initial FDN explosion value storage",
-            })?;
-        let candidate_memory =
-            candidate_storage(state_count, total_value_slots, candidate_weight_bits)?;
-        tracker.preflight_working_memory(candidate_memory)?;
         let mut candidates = Vec::new();
-        candidates.try_reserve_exact(state_count).map_err(|_| {
-            ProbabilityError::AllocationFailed {
-                collection: "initial FDN explosion history candidates",
-            }
-        })?;
+        owner.reserve_vec(
+            MemorySlot::NextFrontierRows,
+            &mut candidates,
+            state_count,
+            "initial FDN explosion history candidates",
+            tracker,
+        )?;
         for state in &states {
             for (face, face_weight) in support {
                 tracker.checkpoint()?;
@@ -648,35 +666,61 @@ fn initial_product(
                         operation: "metering initial FDN explosion value copies",
                     }
                 })?)?;
+                let requested_values = vector_storage_estimate::<i128>(next_length)?;
+                owner.preflight(requested_values, tracker)?;
                 let mut values = Vec::new();
                 values.try_reserve_exact(next_length).map_err(|_| {
                     ProbabilityError::AllocationFailed {
                         collection: "initial ordered FDN explosion values",
                     }
                 })?;
+                let actual_values = vector_storage_estimate::<i128>(values.capacity())?;
+                owner.add(MemorySlot::NextFrontierPayload, actual_values, tracker)?;
                 values.extend_from_slice(&state.values);
                 values.push(*face);
+
+                // multiply_bigints' 3x allowance includes its result; register
+                // that result once after the operation as retained frontier
+                // payload rather than charging a second 1x result allowance.
+                let weight = multiply_bigints(&state.weight, face_weight, tracker)?;
+                owner.add(
+                    MemorySlot::NextFrontierPayload,
+                    bigint_payload_estimate(weight.bits())?,
+                    tracker,
+                )?;
                 candidates.push(OrderedState {
                     values,
-                    weight: multiply_bigints(&state.weight, face_weight, tracker)?,
+                    weight,
                     pending: false,
                 });
             }
         }
-        let before_memory = ordered_states_memory(&states, tracker)?;
-        let candidate_actual = ordered_states_memory(&candidates, tracker)?;
-        tracker.observe_live_memory(before_memory.checked_add(candidate_actual).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "estimating overlapping initial FDN explosion frontiers",
-            },
-        )?)?;
-        sort_and_aggregate(&mut candidates, tracker)?;
+        sort_and_aggregate(
+            &mut candidates,
+            MemorySlot::NextFrontierPayload,
+            owner,
+            tracker,
+        )?;
         tracker.check_distribution_entries(candidates.len())?;
         drop(states);
+        owner.replace(MemorySlot::FrontierRows, 0, tracker)?;
+        owner.replace(MemorySlot::FrontierPayload, 0, tracker)?;
+        let candidate_rows = owner.get(MemorySlot::NextFrontierRows);
+        let candidate_payload = owner.get(MemorySlot::NextFrontierPayload);
+        owner.transfer(
+            MemorySlot::NextFrontierRows,
+            MemorySlot::FrontierRows,
+            candidate_rows,
+            tracker,
+        )?;
+        owner.transfer(
+            MemorySlot::NextFrontierPayload,
+            MemorySlot::FrontierPayload,
+            candidate_payload,
+            tracker,
+        )?;
         states = candidates;
-        let retained = ordered_states_memory(&states, tracker)?;
-        tracker.replace_live_memory_floor(persistent_memory)?;
-        tracker.observe_live_memory(retained)?;
+        let _ = source_length;
     }
     Ok(states)
 }
@@ -689,7 +733,7 @@ fn expand_one_chain_level(
     trigger: Condition,
     extras_rolled: u64,
     maximum: u64,
-    persistent_memory: u64,
+    owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<Vec<OrderedState>, ProbabilityError> {
     let completed_count =
@@ -727,49 +771,35 @@ fn expand_one_chain_level(
         })?;
     tracker.check_bits(candidate_weight_bits)?;
 
-    let old_memory = ordered_states_memory(&states, tracker)?;
-    let old_outer_memory = vector_storage_estimate::<OrderedState>(states.capacity())?;
-    let initial_live_memory =
-        persistent_memory
-            .checked_add(old_memory)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "retaining bounded FDN explosion input frontier",
-            })?;
-    tracker.replace_live_memory_floor(initial_live_memory)?;
-
-    // Preflight the candidate row buffer while raw support and the entire old
-    // frontier are still live. Candidate value vectors and weights are then
-    // charged incrementally, before their allocations/multiplications, so the
-    // live estimate follows moved states rather than counting a second copy.
-    let requested_rows_memory = vector_storage_estimate::<OrderedState>(candidate_count)?;
-    tracker.preflight_working_memory(requested_rows_memory)?;
+    // Reserve the new row buffer while the raw face table and old frontier are
+    // still accounted. Nested values/weights accrue to a disjoint next slot.
     let mut candidates = Vec::new();
-    candidates.try_reserve_exact(candidate_count).map_err(|_| {
-        ProbabilityError::AllocationFailed {
-            collection: "bounded FDN explosion candidates",
-        }
-    })?;
-    let actual_rows_memory = vector_storage_estimate::<OrderedState>(candidates.capacity())?;
-    let mut live_memory = initial_live_memory.checked_add(actual_rows_memory).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "accounting bounded FDN explosion candidate rows",
-        },
+    owner.reserve_vec(
+        MemorySlot::NextFrontierRows,
+        &mut candidates,
+        candidate_count,
+        "bounded FDN explosion candidates",
+        tracker,
     )?;
-    tracker.replace_live_memory_floor(live_memory)?;
 
     for state in states {
         tracker.checkpoint()?;
-        if !state.pending {
-            // Its values and weight are moved, not cloned. Their payload stays
-            // in the live estimate and changes ownership from old to candidate.
-            candidates.push(state);
-            continue;
-        }
         let state_payload_memory = vector_storage_estimate::<i128>(state.values.capacity())?
             .checked_add(bigint_payload_estimate(state.weight.bits())?)
             .ok_or(ProbabilityError::ArithmeticOverflow {
                 operation: "retaining a bounded FDN explosion source state",
             })?;
+        if !state.pending {
+            // Values/weight move, so ownership transfers with no clone charge.
+            owner.transfer(
+                MemorySlot::FrontierPayload,
+                MemorySlot::NextFrontierPayload,
+                state_payload_memory,
+                tracker,
+            )?;
+            candidates.push(state);
+            continue;
+        }
         for (face, face_weight) in raw_faces {
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
@@ -787,7 +817,7 @@ fn expand_one_chain_level(
                 }
             })?)?;
             let requested_value_memory = vector_storage_estimate::<i128>(next_length)?;
-            tracker.preflight_working_memory(requested_value_memory)?;
+            owner.preflight(requested_value_memory, tracker)?;
             let mut values = Vec::new();
             values.try_reserve_exact(next_length).map_err(|_| {
                 ProbabilityError::AllocationFailed {
@@ -795,22 +825,22 @@ fn expand_one_chain_level(
                 }
             })?;
             let actual_value_memory = vector_storage_estimate::<i128>(values.capacity())?;
-            live_memory = live_memory.checked_add(actual_value_memory).ok_or(
-                ProbabilityError::ArithmeticOverflow {
-                    operation: "accounting bounded FDN explosion values",
-                },
+            owner.add(
+                MemorySlot::NextFrontierPayload,
+                actual_value_memory,
+                tracker,
             )?;
-            tracker.replace_live_memory_floor(live_memory)?;
             values.extend_from_slice(&state.values);
             values.push(*face);
+
+            // The common 3x arithmetic allowance includes the returned result;
+            // it is not duplicated as separate transient scratch.
             let weight = multiply_bigints(&state.weight, face_weight, tracker)?;
-            let weight_memory = bigint_payload_estimate(weight.bits())?;
-            live_memory = live_memory.checked_add(weight_memory).ok_or(
-                ProbabilityError::ArithmeticOverflow {
-                    operation: "accounting bounded FDN explosion weights",
-                },
+            owner.add(
+                MemorySlot::NextFrontierPayload,
+                bigint_payload_estimate(weight.bits())?,
+                tracker,
             )?;
-            tracker.replace_live_memory_floor(live_memory)?;
             let pending =
                 extras_rolled < maximum && trigger.comparison.matches(*face, trigger.value);
             candidates.push(OrderedState {
@@ -820,56 +850,53 @@ fn expand_one_chain_level(
             });
         }
         drop(state);
-        live_memory = live_memory.checked_sub(state_payload_memory).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "releasing bounded FDN explosion source state",
-            },
-        )?;
-        tracker.replace_live_memory_floor(live_memory)?;
+        owner.release(MemorySlot::FrontierPayload, state_payload_memory, tracker)?;
     }
     if candidates.len() != candidate_count {
         return Err(ProbabilityError::AnalysisInvariant {
             description: "bounded FDN explosion emitted an unexpected candidate count",
         });
     }
-
-    // The consuming iterator has now dropped the old outer frontier buffer.
-    // Release that capacity before the candidate-only sort scratch preflight.
-    live_memory =
-        live_memory
-            .checked_sub(old_outer_memory)
-            .ok_or(ProbabilityError::ArithmeticOverflow {
-                operation: "releasing consumed bounded FDN explosion frontier",
-            })?;
-    tracker.replace_live_memory_floor(live_memory)?;
-    let candidate_actual = ordered_states_memory(&candidates, tracker)?;
-    let expected_live_memory = persistent_memory.checked_add(candidate_actual).ok_or(
-        ProbabilityError::ArithmeticOverflow {
-            operation: "checking bounded FDN explosion candidate memory",
-        },
-    )?;
-    if live_memory != expected_live_memory {
+    if owner.get(MemorySlot::FrontierPayload) != 0 {
         return Err(ProbabilityError::AnalysisInvariant {
-            description: "bounded FDN explosion live-memory ownership did not reconcile",
+            description: "bounded FDN consumed frontier payload did not drain",
         });
     }
-    tracker.replace_live_memory_floor(persistent_memory)?;
-    tracker.observe_live_memory(candidate_actual)?;
-    sort_and_aggregate(&mut candidates, tracker)?;
+    // The consuming iterator has dropped the old row vector at this point.
+    owner.replace(MemorySlot::FrontierRows, 0, tracker)?;
+    sort_and_aggregate(
+        &mut candidates,
+        MemorySlot::NextFrontierPayload,
+        owner,
+        tracker,
+    )?;
     tracker.check_distribution_entries(candidates.len())?;
-    let retained = ordered_states_memory(&candidates, tracker)?;
-    tracker.replace_live_memory_floor(persistent_memory)?;
-    tracker.observe_live_memory(retained)?;
+    let candidate_rows = owner.get(MemorySlot::NextFrontierRows);
+    let candidate_payload = owner.get(MemorySlot::NextFrontierPayload);
+    owner.transfer(
+        MemorySlot::NextFrontierRows,
+        MemorySlot::FrontierRows,
+        candidate_rows,
+        tracker,
+    )?;
+    owner.transfer(
+        MemorySlot::NextFrontierPayload,
+        MemorySlot::FrontierPayload,
+        candidate_payload,
+        tracker,
+    )?;
     Ok(candidates)
 }
 
 fn sort_and_aggregate_faces(
     support: &mut WeightedFaces,
+    payload_slot: MemorySlot,
+    owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<(), ProbabilityError> {
     let maximum_weight_bits = max_face_weight_bits(support, tracker)?;
     let aggregation_scratch = aggregate_weight_scratch_memory(support.len(), maximum_weight_bits)?;
-    tracker.preflight_working_memory(aggregation_scratch)?;
+    owner.preflight(aggregation_scratch, tracker)?;
     fallible_sort_by(support, |left, right| left.0.cmp(&right.0), tracker)?;
     let mut read = 0;
     let mut write = 0;
@@ -881,7 +908,22 @@ fn sort_and_aggregate_faces(
         while read < support.len() && support[read].0 == value {
             tracker.checkpoint()?;
             tracker.charge_operations(1)?;
-            weight = add_bigints(&weight, &mem::take(&mut support[read].1), tracker)?;
+            let right = mem::take(&mut support[read].1);
+            let left_memory = bigint_payload_estimate(weight.bits())?;
+            let right_memory = bigint_payload_estimate(right.bits())?;
+            let sum = add_bigints(&weight, &right, tracker)?;
+            let sum_memory = bigint_payload_estimate(sum.bits())?;
+            let retained_payload = owner
+                .get(payload_slot)
+                .checked_sub(left_memory)
+                .and_then(|bytes| bytes.checked_sub(right_memory))
+                .and_then(|bytes| bytes.checked_add(sum_memory))
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "reconciling aggregated FDN face weights",
+                })?;
+            weight = sum;
+            drop(right);
+            owner.replace(payload_slot, retained_payload, tracker)?;
             read += 1;
         }
         support[write] = (value, weight);
@@ -893,6 +935,8 @@ fn sort_and_aggregate_faces(
 
 fn sort_and_aggregate(
     states: &mut Vec<OrderedState>,
+    payload_slot: MemorySlot,
+    owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<(), ProbabilityError> {
     let mut maximum_weight_bits = 0_u64;
@@ -902,7 +946,7 @@ fn sort_and_aggregate(
         maximum_weight_bits = maximum_weight_bits.max(state.weight.bits());
     }
     let aggregation_scratch = aggregate_weight_scratch_memory(states.len(), maximum_weight_bits)?;
-    tracker.preflight_working_memory(aggregation_scratch)?;
+    owner.preflight(aggregation_scratch, tracker)?;
     fallible_sort_by_checked(states, compare_states, tracker)?;
     let mut read = 0;
     let mut write = 0;
@@ -916,7 +960,25 @@ fn sort_and_aggregate(
                 break;
             }
             let next = mem::take(&mut states[read]);
-            current.weight = add_bigints(&current.weight, &next.weight, tracker)?;
+            let current_weight_memory = bigint_payload_estimate(current.weight.bits())?;
+            let next_payload_memory = vector_storage_estimate::<i128>(next.values.capacity())?
+                .checked_add(bigint_payload_estimate(next.weight.bits())?)
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "estimating duplicate FDN frontier state",
+                })?;
+            let sum = add_bigints(&current.weight, &next.weight, tracker)?;
+            let sum_memory = bigint_payload_estimate(sum.bits())?;
+            current.weight = sum;
+            drop(next);
+            let retained_payload = owner
+                .get(payload_slot)
+                .checked_sub(current_weight_memory)
+                .and_then(|bytes| bytes.checked_sub(next_payload_memory))
+                .and_then(|bytes| bytes.checked_add(sum_memory))
+                .ok_or(ProbabilityError::ArithmeticOverflow {
+                    operation: "reconciling aggregated FDN frontier states",
+                })?;
+            owner.replace(payload_slot, retained_payload, tracker)?;
             read += 1;
         }
         states[write] = current;
@@ -970,29 +1032,6 @@ fn aggregate_weight_scratch_memory(
     bigint_payload_estimate(aggregate_bits)
 }
 
-fn candidate_storage(
-    state_count: usize,
-    value_slots: usize,
-    weight_bits: u64,
-) -> Result<u64, ProbabilityError> {
-    let rows = vector_storage_estimate::<OrderedState>(state_count)?;
-    let values = vector_storage_estimate::<i128>(value_slots)?;
-    let weight = bigint_payload_estimate(weight_bits)?
-        .checked_mul(u64::try_from(state_count).map_err(|_| {
-            ProbabilityError::ArithmeticOverflow {
-                operation: "converting FDN explosion candidate count",
-            }
-        })?)
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "estimating FDN explosion candidate weights",
-        })?;
-    rows.checked_add(values)
-        .and_then(|bytes| bytes.checked_add(weight))
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "estimating FDN explosion candidate storage",
-        })
-}
-
 fn max_face_weight_bits(
     faces: &[(i128, BigInt)],
     tracker: &mut ProbabilityTracker<'_>,
@@ -1006,6 +1045,7 @@ fn max_face_weight_bits(
     Ok(bits)
 }
 
+#[cfg(test)]
 fn ordered_states_memory(
     states: &Vec<OrderedState>,
     tracker: &mut ProbabilityTracker<'_>,
@@ -1022,21 +1062,6 @@ fn ordered_states_memory(
             })?;
     }
     Ok(bytes)
-}
-
-fn observe_frontiers(
-    raw_memory: u64,
-    state_memory: u64,
-    scratch_memory: u64,
-    tracker: &mut ProbabilityTracker<'_>,
-) -> Result<(), ProbabilityError> {
-    let memory = raw_memory
-        .checked_add(state_memory)
-        .and_then(|bytes| bytes.checked_add(scratch_memory))
-        .ok_or(ProbabilityError::ArithmeticOverflow {
-            operation: "estimating live FDN explosion frontiers",
-        })?;
-    tracker.observe_live_memory(memory)
 }
 
 #[cfg(test)]
@@ -1063,8 +1088,12 @@ mod tests {
                 .unwrap();
         let states = pending_state();
         let old_memory = ordered_states_memory(&states, &mut tracker).unwrap();
-        let candidate_rows = vector_storage_estimate::<OrderedState>(2).unwrap();
-        let candidate_values = vector_storage_estimate::<i128>(202).unwrap();
+        // `reserve_vec` uses its documented four-row minimum for an initially
+        // empty frontier. Each cloned history owns its own exact value-vector
+        // capacity, as opposed to a shared 202-element backing array.
+        let candidate_rows = vector_storage_estimate::<OrderedState>(4).unwrap();
+        let one_history_values = vector_storage_estimate::<i128>(101).unwrap();
+        let candidate_values = one_history_values.checked_mul(2).unwrap();
         let first_candidate_weight = bigint_payload_estimate(1).unwrap();
         let second_multiply_scratch = bigint_payload_estimate(2).unwrap() * 3;
         RAW_MEMORY
@@ -1086,11 +1115,17 @@ mod tests {
         )?;
         let states = pending_state();
         let old_memory = ordered_states_memory(&states, &mut tracker)?;
-        tracker.observe_live_memory(RAW_MEMORY.checked_add(old_memory).ok_or(
-            ProbabilityError::ArithmeticOverflow {
-                operation: "preparing explosion memory regression",
-            },
-        )?)?;
+        let old_rows = vector_storage_estimate::<OrderedState>(states.capacity())?;
+        let old_payload =
+            old_memory
+                .checked_sub(old_rows)
+                .ok_or(ProbabilityError::AnalysisInvariant {
+                    description: "test frontier row storage exceeds its total estimate",
+                })?;
+        let mut owner = MemoryOwner::new();
+        owner.replace(MemorySlot::External, RAW_MEMORY, &mut tracker)?;
+        owner.replace(MemorySlot::FrontierRows, old_rows, &mut tracker)?;
+        owner.replace(MemorySlot::FrontierPayload, old_payload, &mut tracker)?;
         let raw_faces = [(1, BigInt::from(1_u8)), (2, BigInt::from(1_u8))];
         expand_one_chain_level(
             states,
@@ -1099,7 +1134,7 @@ mod tests {
             Condition::new(Comparison::Equal, 2),
             1,
             1,
-            RAW_MEMORY,
+            &mut owner,
             &mut tracker,
         )
     }
