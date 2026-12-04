@@ -226,24 +226,37 @@ The fixed 65,536-byte transport buffers still apply: oversized requests use
 
 Both request schemas require strict top-level JSON objects: unknown or
 duplicate top-level fields, wrong JSON value kinds, and invalid `null` fields
-are rejected. The `limits` object is strict as in H1. The operation and version
-fields are `abi_version: 1`, the exact operation name, and numeric
-`probability_version: 1`. ABI version errors, unsupported probability
-versions, invalid requests/inputs, unsupported analyses, resource exhaustion,
-and checked execution failures use the H1 error envelope and codes. The
-`rounding` nested-object discrepancy is called out below.
+are rejected with `invalid_request`. The `limits` object is strict as in H1.
+The operation and version fields are `abi_version: 1`, the exact operation
+name, and numeric `probability_version: 1`. ABI version errors, unsupported
+probability versions, invalid requests/inputs, unsupported analyses, resource
+exhaustion, and checked execution failures use the H1 error envelope and codes.
 
 ## `probability_finite_expression`
 
 This operation accepts exactly one non-null input: `source` or `ast_json`.
-`source` is FDN source text parsed under the native default expression limits,
-including a 4,096-byte source cap. `ast_json` is a string containing opaque
-native Phase 7 AST JSON text, not an AST object in the request; it is decoded
-using the native expression schema and is capped at 32,768 UTF-8 bytes. These
-caps are independent of the overall request/response buffer cap. Exceeding a
-parser, AST, representation or allocation cap is a resource error; malformed
-FDN or AST data is an invalid probability input. The operation does not accept
-both fields, neither field, or null in place of either.
+`source` is FDN source text parsed with the native structural defaults: a
+4,096-byte source cap, 1,024 structural nodes, and depth 64. Native
+representation and input-safety checks also remain active. H3 validation
+disables the runtime sampling-policy caps `max_work_units` (1,000,000),
+`max_logical_draws` (10,000), and `max_raw_rng_calls` (100,000); those rolling
+limits do not cap exact analysis. They are separate from the request's five
+probability-analysis limits.
+
+`ast_json` is a string containing opaque native Phase 7 AST JSON text, not an
+AST object in the request; it is decoded using the native expression schema
+and is capped at 32,768 UTF-8 bytes. These source/AST text caps are independent
+of the overall request/response buffer cap. A source-byte, parser-allocation,
+parser-representation, or retained native structural-limit failure returns
+`resource_limit_exceeded`; malformed FDN syntax or semantics return
+`invalid_probability_input`. An `ast_json` string over 32,768 bytes returns
+`resource_limit_exceeded`. Once an in-cap `ast_json` string reaches native
+expression-schema deserialization, any deserialization error—including native
+validation, wire-representation, or allocation failures—is mapped to
+`invalid_probability_input`. If AST deserialization succeeds but subsequent
+H3 validation exceeds a retained native structural or representation limit,
+the result is `resource_limit_exceeded`. The operation does not accept both
+fields, neither field, or null in place of either.
 
 A request may also include `rounding` and `limits`. If supplied, `rounding`
 must be an object with exactly these required fields:
@@ -260,17 +273,14 @@ Enum values are case-sensitive native names: `mode` is `Down`, `Up`,
 `HalfDown` or `HalfUp`; `convention` is `Directional` or `Magnitude`.
 `minimum_magnitude` is required when the object is present and must be either
 JSON null or a canonical unsigned `u128` decimal string (including `"0"`).
-JSON numbers, noncanonical decimals, missing required fields, and null for
-`rounding` itself are invalid requests under the contract; unknown fields are
-also required to be invalid. **Draft discrepancy:** the current
-`RoundingRequest` deserializer does not deny unknown fields, so it silently
-ignores extra keys inside `rounding`. This implementation does not currently
-meet the strict-object contract; do not rely on rejection of such extras until
-that is corrected. If `rounding` is omitted, the native
-`RoundingConfig::default()` applies: `HalfUp`, `Magnitude`, and no minimum
-magnitude. This configuration governs FDN `round(...)` evaluation; it does not
-implicitly round every final scalar outcome. This generic FDN default is not
-the 4Faam6 profile rounding default.
+Unknown and duplicate fields, JSON numbers or other wrong JSON kinds, invalid
+enum names, missing required fields, and null for `rounding` itself are
+rejected with `invalid_request`. A noncanonical or out-of-range decimal string
+for `minimum_magnitude` returns `invalid_probability_input`. If `rounding` is
+omitted, the native `RoundingConfig::default()` applies: `HalfUp`, `Magnitude`,
+and no minimum magnitude. This configuration governs FDN `round(...)`
+evaluation; it does not implicitly round every final scalar outcome. This
+generic FDN default is not the 4Faam6 profile rounding default.
 The optional `limits` object has exactly the H1 five fields and semantics; it
 controls analysis resources, not rolling.
 
@@ -324,10 +334,13 @@ composition has a finite-analysis implementation.
 
 This operation takes exactly one non-null input: `sides`, `source`, or
 `ast_json`. `sides` is a canonical unsigned `u64` decimal string and must be
-at least 2. `source` and `ast_json` use the same FDN parser, 4,096-byte source
-cap, strict native Phase 7 AST decoding, and 32,768-byte AST-text cap described
-above. If an expression is supplied, the native analytical recognizer accepts
-only a validated single standard die (one pool, count one, more than one side)
+at least 2. `source` uses the FDN parser and source cap described above;
+`ast_json` uses the strict native Phase 7 decoder, AST-text cap, and error
+mapping described above. For either path, native expression validation
+retains structural defaults while runtime sampling-policy caps remain disabled
+as described above.
+If an expression is supplied, the native analytical recognizer accepts only a
+validated single standard die (one pool, count one, more than one side)
 with exactly one unbounded maximum-face explosion. The default `!` trigger, or
 an explicit trigger proven equivalent to the maximum physical face, is
 accepted. Finite explosions, multiple dice, multiple modifiers, custom/Fate/
