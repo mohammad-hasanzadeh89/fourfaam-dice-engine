@@ -671,3 +671,6 @@ execution, and response-capacity failures use the H1 error envelope and policy.
 This describes the Rust host transport only. No JavaScript/TypeScript
 probability API, Node.js or browser runtime support, process-wide memory bound,
 or broader runtime-support claim is made here.
+
+For H7's reproducible local native/Node timing, parity, and resource-boundary
+record, see [Phase 9 probability validation](phase-9-probability-validation.md).
