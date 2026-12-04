@@ -479,6 +479,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent D2A reviewer `2aa0a4d7-f83d-41b` at `7972570` completed a report despite reaching the turn limit: 8 oracle + 3 budget + 7 D1 tests passed, no blocking defect. Separate derivation for two `[0,1]` roots, explode `=1` at most once then keep highest one: `{0:1/4, 1:3/4}` despite one extra for a single winning root versus two extras when both roots win. Ordered stage semantics, exact aggregates and the composed owner lifecycle inspected. Review did not add an independent scratch near-cap/cancellation probe; coordinator’s mixed-feature suite includes the private exact-cap overlap regression. Guide integration still outstanding.
 
+- D2A guide `c983a9b` integrated at `7a5d42a` (only guide change from preceding `dev`); coordinator verified D2A source/test identity, diff hygiene, and reran 18 focused tests successfully. Guide polish `0627aee7-590e-41b` is isolated at `7a5d42a` to preserve the finite/infinite API distinction and document D1 versus D2A no-op shortcuts accurately; an earlier launch on pre-guide `c97067c` exited without edits. Disjoint D2B oracle-only preparation `b067b8e4-f465-433` dispatched in a separate detached checkout at `7a5d42a`; no D2B production or Phase 9 acceptance yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
