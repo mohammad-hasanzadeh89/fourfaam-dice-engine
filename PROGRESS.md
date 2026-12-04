@@ -531,6 +531,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F2 production repair 1 `0b5bbf7` → `36eb6a0` (`a7ed2daa-ddd5-499`, isolated Luna Max). Agent transport timed out, but harness retained its single authorized source-file diff; verified the named history storage/context group the prior data and explicitly retain previous drop order. Coordinator reports fmt/diff/protected, workspace/native matrix tests (282/103/315/334/404), strict Clippy for all five corresponding configs, bare WASM compile for probability-only/mixed/default+probability, and strict mixed Rustdoc all green (`/tmp/fourfaam-p09-f2-r1.oJAvIk`). Independent final reviewer `f5e4aa4e-9d42-430` dispatched at committed repair in verified detached worktree. F2 closure awaits reviewer, no F3 dispatch yet.
 
+- P09-F2 closed at `36eb6a0` after independent reviewer `f5e4aa4e-9d42-430` confirmed final repair: 12 private and 6 public targeted tests, strict combined-feature Clippy, fmt/diff, and a fresh public 4,304/4,303 modeled-memory boundary probe passed. Delta preserves enumeration, accounting and success cleanup; early error field drop order changes without ledger/result effect. See D038 and coordinator matrix above. F3 typed statistics API recorded before dispatch; Phase 9 remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
