@@ -667,6 +667,9 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H6B closed at `2f877a9a9916c769ebb4a0683b37f15fda37fdf8`. Isolated Luna Max reviewer `20923250-3828-4d9` found no actionable blocker; independently rebuilt release WASM, reproduced byte-identical native manifest, and ran actual Node v26.13.0 and headless Firefox 160.0.1 across 15 cases/eight operations. Confirmed zero WASM imports (2,462,028 bytes), same-instance oversized-response recovery, legacy sentinel, bounded local browser lifecycle, syntax and diff checks. Reviewer report `/tmp/review-p09-h6b-firefox-report.json`. This verifies only local Linux x86-64 browser/Node runtimes, not Android or other OS/browser runtimes.
 
+- P09-H7A independent reviewer `a0e21913-1b41-4f0` passed exact `623e537` with one minor reporting gap: JSON reports per-case `ProbabilityLimits`, not the scalar `ExpressionLimits` and profile `PreflightLimits` passed separately. Include those additional fixed defaults in the final benchmark guide; no benchmark correctness or timing blocker. Reviewer independently ran six release cases, strict release example Clippy, fmt/diff and five independent typed-statistics reference tests. H7A source verified; H7 evidence remains open through H7B and documentation.
+- P09 final-gate preflight on `c2a311d`: workspace tests 507, strict workspace Clippy and Rustdoc, fmt/diff passed locked/offline (`/tmp/fourfaam-p09-final-preflight.GYtxnF`, Rust/Cargo 1.100.0). This is not a final acceptance run.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
