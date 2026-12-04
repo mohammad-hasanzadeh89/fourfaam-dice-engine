@@ -573,6 +573,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H1 draft `8e59b6e` → `08e7c76` (`5c6070c1-3246-474`, verified isolated Luna Max), four authorized paths, no lock/core change. Coordinator locked/offline workspace 469 and wrapper 36 tests, strict workspace Clippy/wrapper Rustdoc, fmt/diff/protected and release bare WASM build passed (`/tmp/fourfaam-p09-h1.iNYeJB`; draft WASM SHA-256 `dfbb695b98866d2528ff6e834a99388f856b20028e210d82e341a24d028b82a8`, compile only). Independent `9aab0fba-6495-4f6` verified nine focused host tests and reproduced `limits:[]` accepted and `["0"]` used as positional cap via derived struct decode. Targeted repair 1 `d609bcc0-54e6-479` dispatched from exact draft in separate detached worktree for strict object shape without weakening original-byte validation; H1 remains open, dependent capabilities not started.
 
+- H1 attempted repair `d609bcc0-54e6-479` had a zero-turn `UND_ERR_CONNECT_TIMEOUT`, no saved changes; retry `c725c42b-bc9a-4a4` (verified isolated Luna Max) `8bb1cca` → `4ccddff` guards the probability request and raw limits root token before strict original-byte decoding, adds regression controls, and leaves legacy dispatch unchanged. Coordinator locked/offline workspace 470 / wrapper 37 tests, strict workspace Clippy/wrapper Rustdoc, fmt/diff/protected and bare release WASM build passed (`/tmp/fourfaam-p09-h1-final.T0xGt2`; WASM SHA-256 `c82e4faacc9e42c3dd062a2caf732d6d2f63968db01f5b80a0cbf642b55a611d`, compile only). Final independent reviewer `3bf3034b-ac39-481` dispatched from exact `4ccddff`, verified separate detached checkout. H1 remains pending review.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
