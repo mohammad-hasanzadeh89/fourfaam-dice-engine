@@ -537,6 +537,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P09-F3 fixtures `b2f6cd05-9713-4c3` saved `658d490` from `1eb123d` (verified Luna Max; only new `tests/probability_fourfaam6.rs`). Five public tests independently exhaust the 1,296 tuples in baseline, double-advantage and disabled-critical/mixed-option scenarios, check joint/initial/final/natural marginals, standard/custom mapping calibrations, reversed-save discrimination and full-width signed table entries. Fmt and no-default zero-test gate passed; frozen reference seven passed. Feature-enabled compile lacks `fourfaam6_statistics` at that baseline as expected. Keep branch separate until source integration; no production test claim yet.
 
+- P09-F3 source `eea93d8` → `757ac51` and independent fixtures `658d490` → `4f8ad1e` integrated for verification. Coordinator fmt/diff/protected, workspace (282) and probability-only (103) tests, all five strict Clippy configs, three bare WASM builds and strict mixed Rustdoc pass (`/tmp/fourfaam-p09-f3.Ofgozs`). Four of five typed reference tests pass; fifth passes production-vs-reference and fails a separate hardcoded initial-tier calibration using baseline counts despite double advantage's +4 before tier shifts. Independently computed initial `[63,93,88,83,306,302,298,63]`; oracle-only correction `15da6f80-6ce8-4cb` dispatched. Source reviewer `9106e858-c3ae-4ae` auditing candidate. Guide example compiled/ran in temporary locked/offline consumer (two unused local bindings only, `/tmp/fourfaam-p09-f3-guide.hWXj9j`). No closure or Phase 9 acceptance yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
