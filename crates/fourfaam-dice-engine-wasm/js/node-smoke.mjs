@@ -888,6 +888,17 @@ assert.throws(
   () => wrongArityProfileEngine.probabilityFiniteProfile('{}', [], [0]),
   /requested profile output arity/,
 );
+const inconsistentRepeatedProfileOutputEngine = await engineWithProfileResponse({
+  ...probabilityWireFixture,
+  rows: [{
+    outcome: [{ integer: '1' }, { integer: '2' }],
+    mass: { numerator: '1', denominator: '1' },
+  }],
+});
+assert.throws(
+  () => inconsistentRepeatedProfileOutputEngine.probabilityFiniteProfile('{}', [], [0, 0]),
+  /inconsistent values for repeated profile output ID 0/,
+);
 const statisticsWireFixture = {
   probability_version: 1,
   joint: Array.from({ length: 3 }, () => Array(8).fill({ numerator: '0', denominator: '1' })),

@@ -1018,13 +1018,24 @@ function probabilityProfileScalarFromWire(value, label) {
   return Object.freeze({ [kind]: parsed });
 }
 
-function probabilityProfileOutcomeFromWire(value, arity, label) {
+function probabilityProfileOutcomeFromWire(value, requestedOutputIds, label) {
   const entries = requireDenseArray(value, label);
-  if (entries.length !== arity) {
+  if (entries.length !== requestedOutputIds.length) {
     throw new Error(`${label} does not match the requested profile output arity`);
   }
-  return Object.freeze(entries.map((entry, index) =>
-    probabilityProfileScalarFromWire(entry, `${label}[${index}]`)));
+  const outcome = entries.map((entry, index) =>
+    probabilityProfileScalarFromWire(entry, `${label}[${index}]`));
+  const firstIndexByOutputId = new Map();
+  for (let index = 0; index < requestedOutputIds.length; index += 1) {
+    const outputId = requestedOutputIds[index];
+    const firstIndex = firstIndexByOutputId.get(outputId);
+    if (firstIndex === undefined) {
+      firstIndexByOutputId.set(outputId, index);
+    } else if (compareProbabilityProfileScalars(outcome[firstIndex], outcome[index]) !== 0) {
+      throw new Error(`${label} contains inconsistent values for repeated profile output ID ${outputId}`);
+    }
+  }
+  return Object.freeze(outcome);
 }
 
 function compareProbabilityProfileScalars(left, right) {
@@ -2149,7 +2160,7 @@ export async function createFourFaamDiceEngine(source) {
       );
       return finiteProbabilityResultFromWire(
         result,
-        (value, label) => probabilityProfileOutcomeFromWire(value, wireOutputIds.length, label),
+        (value, label) => probabilityProfileOutcomeFromWire(value, wireOutputIds, label),
         undefined,
         undefined,
         compareProbabilityProfileOutcomes,

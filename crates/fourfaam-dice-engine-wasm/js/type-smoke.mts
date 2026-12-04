@@ -130,14 +130,14 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     expectationQuery,
     probabilityLimits,
   );
-  const profileJson = '{"profile_ir_version":1}';
+  const probabilityProfileJson = '{"profile_ir_version":1}';
   const profileProbabilityInputs: readonly ProfileInput[] = [
     { integer: -(1n << 127n) },
     { boolean: true },
     { optional_integer: null },
   ];
   const profileProbability: FiniteProbabilityResult<readonly ProbabilityProfileScalar[]> =
-    engine.probabilityFiniteProfile(profileJson, profileProbabilityInputs, [2, 0, 2], probabilityLimits);
+    engine.probabilityFiniteProfile(probabilityProfileJson, profileProbabilityInputs, [2, 0, 2], probabilityLimits);
   const selectedOptional: ProbabilityProfileScalar | undefined = profileProbability.rows[0]?.outcome[0];
   const analyticalMinimum: bigint = explodingResult.range.minimum;
   const analyticalMaximum: null = explodingResult.range.maximum;
@@ -148,8 +148,7 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     weightedPmf, exactOutcome, exactMassNumerator, exactMassDenominator,
     exactProbabilityCounter, physicalPosition, finiteExpressionAst, scalarOutcome,
     pointQuery, cdfQuery, analyticalMinimum, analyticalMaximum, analyticalNumerator,
-    sourceDie, astDie, selectedOptional, statisticsCell, directExpectationNumerator,
-    savingExpectationDenominator,
+    sourceDie, astDie, selectedOptional,
   ];
   // @ts-expect-error Finite scalar input must select exactly one opaque/native representation.
   const bothFiniteInputs: FiniteProbabilityExpression = { source: '1', ast_json: '{}' };
@@ -165,7 +164,7 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const invalidAnalyticalMaximum: bigint = explodingResult.range.maximum;
   void [bothFiniteInputs, missingFiniteInput, conflictingDie, invalidExpectationQuery, missingPointOutcome, invalidAnalyticalMaximum];
   // @ts-expect-error Profile output IDs are numeric u32s, not decimal strings.
-  engine.probabilityFiniteProfile(profileJson, profileProbabilityInputs, ['2']);
+  engine.probabilityFiniteProfile(probabilityProfileJson, profileProbabilityInputs, ['2']);
   // @ts-expect-error Statistics configuration is required.
   engine.probabilityFourFaam6Statistics();
   // @ts-expect-error Explicit null is not omission for percentage tables.
@@ -312,6 +311,9 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const fourfaam6TierIndex: string = fourfaam6Detail.tier_index;
   const fourfaam6Sample: string | undefined = fourfaam6Detail.sampling?.raw_values[0];
   void [
+    statisticsCell,
+    directExpectationNumerator,
+    savingExpectationDenominator,
     fourfaam6DirectPercentage,
     fourfaam6Tier,
     fourfaam6RawFace,
