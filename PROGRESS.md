@@ -649,6 +649,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent H5C repair 1 review `9bd85a22-11bf-44a` at source-equivalent `9875f45` found no blocker. Confirmed arity, repeated ID equality, sort validation and real/mocked regression coverage; JS syntax/diff passed. Reviewer did not rerun actual Node or strict TS (no local artifact/compiler); coordinator gates above. H5C remains open for the separate declaration-only repair 2.
 
+- P09-H5C targeted repair 2 `ec1e327e-5b9a-447` saved `530d131` → `b57bc47df98c344a5fc2240a7b3a7a11f618ba7a`; only declaration/type smoke files. Exclusive scalar alternatives reject conflicting known keys through a variable, with positive checks for each variant and explicit null. Coordinator actual Node, strict TS both modes, syntax, diff and unchanged runtime/protected/artifact checks passed (`/tmp/fourfaam-p09-h5c-final.nJOScz`). Independent final declaration reviewer `2297f731-023f-452` dispatched at exact candidate; H5C and H6B remain pending.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
