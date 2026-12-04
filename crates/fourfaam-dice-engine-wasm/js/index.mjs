@@ -17,6 +17,7 @@ const MAX_EXPRESSION_AST_JSON_BYTES = 32 * 1024;
 const MAX_PROFILE_INPUTS = 64;
 const MAX_PROFILE_BINDINGS = 32;
 const MAX_PROFILE_VALUES = 256;
+const MAX_PROFILE_OUTPUT_IDS = 8;
 const MAX_PROFILE_SAMPLE_WORK_UNITS = 1_000_000n;
 const MAX_PROFILE_SAMPLE_RAW_RNG_CALLS = 100_000n;
 const MAX_PROFILE_EVALUATION_WORK_UNITS = 100_000n;
@@ -26,6 +27,7 @@ const I64_MAX = (1n << 63n) - 1n;
 const I128_MIN = -(1n << 127n);
 const I128_MAX = (1n << 127n) - 1n;
 const U64_MAX = (1n << 64n) - 1n;
+const U32_MAX = (1n << 32n) - 1n;
 const U128_MAX = (1n << 128n) - 1n;
 const SNAPSHOT_POSITION_LIMIT = 1n << 68n;
 const MODE_TO_WIRE = Object.freeze({
@@ -981,6 +983,147 @@ function exactRationalCompare(left, right) {
   const leftCross = left.numerator * right.denominator;
   const rightCross = right.numerator * left.denominator;
   return leftCross < rightCross ? -1 : leftCross > rightCross ? 1 : 0;
+}
+
+const PROBABILITY_PROFILE_SCALAR_ORDER = Object.freeze({
+  integer: 0,
+  boolean: 1,
+  optional_integer: 2,
+});
+
+function probabilityProfileScalarFromWire(value, label) {
+  const scalar = requireObject(value, label);
+  const keys = Reflect.ownKeys(scalar);
+  if (
+    keys.length !== 1 ||
+    typeof keys[0] !== 'string' ||
+    !Object.hasOwn(PROBABILITY_PROFILE_SCALAR_ORDER, keys[0])
+  ) {
+    throw new Error(`${label} must be a one-key supported profile scalar`);
+  }
+  const kind = keys[0];
+  assertExactKeys(scalar, [kind], label);
+  const payload = scalar[kind];
+  let parsed;
+  if (kind === 'integer') {
+    parsed = parseCanonicalSigned(payload, `${label}.integer`, I128_MIN, I128_MAX);
+  } else if (kind === 'boolean') {
+    if (typeof payload !== 'boolean') throw new Error(`${label}.boolean must be a boolean`);
+    parsed = payload;
+  } else {
+    parsed = payload === null
+      ? null
+      : parseCanonicalSigned(payload, `${label}.optional_integer`, I128_MIN, I128_MAX);
+  }
+  return Object.freeze({ [kind]: parsed });
+}
+
+function probabilityProfileOutcomeFromWire(value, arity, label) {
+  const entries = requireDenseArray(value, label);
+  if (entries.length !== arity) {
+    throw new Error(`${label} does not match the requested profile output arity`);
+  }
+  return Object.freeze(entries.map((entry, index) =>
+    probabilityProfileScalarFromWire(entry, `${label}[${index}]`)));
+}
+
+function compareProbabilityProfileScalars(left, right) {
+  const leftKind = Object.keys(left)[0];
+  const rightKind = Object.keys(right)[0];
+  const leftOrder = PROBABILITY_PROFILE_SCALAR_ORDER[leftKind];
+  const rightOrder = PROBABILITY_PROFILE_SCALAR_ORDER[rightKind];
+  if (leftOrder !== rightOrder) return leftOrder < rightOrder ? -1 : 1;
+  const leftValue = left[leftKind];
+  const rightValue = right[rightKind];
+  if (leftKind === 'boolean') return leftValue === rightValue ? 0 : leftValue ? 1 : -1;
+  if (leftKind === 'optional_integer') {
+    if (leftValue === null || rightValue === null) {
+      return leftValue === rightValue ? 0 : leftValue === null ? -1 : 1;
+    }
+  }
+  return leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : 0;
+}
+
+function compareProbabilityProfileOutcomes(left, right) {
+  for (let index = 0; index < left.length; index += 1) {
+    const comparison = compareProbabilityProfileScalars(left[index], right[index]);
+    if (comparison !== 0) return comparison;
+  }
+  return 0;
+}
+
+function parseCanonicalUnboundedSigned(value, label) {
+  if (typeof value !== 'string' || !/^(?:0|-[1-9][0-9]*|[1-9][0-9]*)$/.test(value)) {
+    throw new Error(`${label} is not a canonical signed decimal string`);
+  }
+  return BigInt(value);
+}
+
+function signedProbabilityExpectationFromWire(value, label) {
+  const fraction = requireObject(value, label);
+  assertExactKeys(fraction, ['numerator', 'denominator'], label);
+  const numerator = parseCanonicalUnboundedSigned(fraction.numerator, `${label}.numerator`);
+  const denominator = parseCanonicalUnboundedUnsigned(fraction.denominator, `${label}.denominator`);
+  if (denominator === 0n || greatestCommonDivisor(numerator, denominator) !== 1n) {
+    throw new Error(`${label} is not a canonical signed exact fraction`);
+  }
+  return Object.freeze({ numerator, denominator });
+}
+
+function fourFaam6ProbabilityStatisticsFromWire(value) {
+  const result = requireObject(value, 'WASM 4Faam6 probability statistics');
+  assertExactKeys(result, [
+    'probability_version', 'joint', 'natural', 'initial', 'final', 'failure_mass',
+    'expected_direct_percentage', 'expected_saving_throw_percentage', 'usage',
+  ], 'WASM 4Faam6 probability statistics');
+  if (result.probability_version !== 1) {
+    throw new Error('WASM probability result version is unsupported');
+  }
+  const fraction = (entry, label) => probabilityFractionFromWire(entry, label);
+  const fixedFractions = (entries, length, label) => {
+    const values = requireDenseArray(entries, label);
+    if (values.length !== length) throw new Error(`${label} must contain exactly ${length} entries`);
+    return Object.freeze(values.map((entry, index) => fraction(entry, `${label}[${index}]`)));
+  };
+  const jointRows = requireDenseArray(result.joint, 'statistics.joint');
+  if (jointRows.length !== 3) throw new Error('statistics.joint must contain exactly three rows');
+  const joint = Object.freeze(jointRows.map((row, index) =>
+    fixedFractions(row, 8, `statistics.joint[${index}]`)));
+  return Object.freeze({
+    probability_version: 1,
+    joint,
+    natural: fixedFractions(result.natural, 3, 'statistics.natural'),
+    initial: fixedFractions(result.initial, 8, 'statistics.initial'),
+    final: fixedFractions(result.final, 8, 'statistics.final'),
+    failure_mass: fraction(result.failure_mass, 'statistics.failure_mass'),
+    expected_direct_percentage: signedProbabilityExpectationFromWire(
+      result.expected_direct_percentage,
+      'statistics.expected_direct_percentage',
+    ),
+    expected_saving_throw_percentage: signedProbabilityExpectationFromWire(
+      result.expected_saving_throw_percentage,
+      'statistics.expected_saving_throw_percentage',
+    ),
+    usage: probabilityUsageFromWire(result.usage),
+  });
+}
+
+function probabilityProfileOutputIdsToWire(value) {
+  if (!Array.isArray(value)) throw new TypeError('outputIds must be an array');
+  if (value.length > MAX_PROFILE_OUTPUT_IDS) {
+    profileResourceLimit(`outputIds exceed the ${MAX_PROFILE_OUTPUT_IDS}-output profile limit`);
+  }
+  requireDenseArray(value, 'outputIds');
+  if (value.length === 0) throw new RangeError('outputIds must contain at least one output ID');
+  return value.map((entry, index) => {
+    if (typeof entry !== 'number' || !Number.isInteger(entry)) {
+      throw new TypeError(`outputIds[${index}] must be a numeric u32`);
+    }
+    if (entry < 0 || BigInt(entry) > U32_MAX) {
+      throw new RangeError(`outputIds[${index}] is outside the u32 range`);
+    }
+    return entry;
+  });
 }
 
 function rejectUnknownProbabilityOwnKeys(value, allowed, label) {
@@ -1993,6 +2136,32 @@ export async function createFourFaamDiceEngine(source) {
         limits,
       );
       return explodingDieProbabilityResultFromWire(result, queryFields.query);
+    },
+    /** Analyze selected typed profile outputs without sampling or reevaluation. */
+    probabilityFiniteProfile(profileJson, inputs, outputIds, limits) {
+      preflightProfileJson(profileJson, encoder);
+      const wireInputs = profileInputsToWire(inputs);
+      const wireOutputIds = probabilityProfileOutputIdsToWire(outputIds);
+      const result = probabilityRequest(
+        'probability_finite_profile',
+        { profile_json: profileJson, inputs: wireInputs, output_ids: wireOutputIds },
+        limits,
+      );
+      return finiteProbabilityResultFromWire(
+        result,
+        (value, label) => probabilityProfileOutcomeFromWire(value, wireOutputIds.length, label),
+        undefined,
+        undefined,
+        compareProbabilityProfileOutcomes,
+      );
+    },
+    /** Analyze standard-profile 4Faam6 outcomes with exact typed marginals and expectations. */
+    probabilityFourFaam6Statistics(configuration, percentages, limits) {
+      const fields = { configuration: fourfaam6ConfigurationToWire(configuration) };
+      if (percentages !== undefined) fields.percentages = fourfaam6PercentagesToWire(percentages);
+      return fourFaam6ProbabilityStatisticsFromWire(
+        probabilityRequest('probability_fourfaam6_statistics', fields, limits),
+      );
     },
     /** Parse an FDN v1 expression and return its canonical core-formatted notation. */
     formatExpression(source) {

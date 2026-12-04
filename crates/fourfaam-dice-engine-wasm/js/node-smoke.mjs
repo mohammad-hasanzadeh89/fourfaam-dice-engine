@@ -645,6 +645,309 @@ assert.deepEqual(
   }).value,
   { numerator: 0n, denominator: 1n },
 );
+
+// H5C profile and typed-statistics bindings reuse the versioned probability
+// bridge and Phase 8 input/configuration marshallers without reevaluating laws.
+const typedProbabilityProfileJson = `{
+  "profile_ir_version": 1,
+  "identity": {"namespace": "transport.tests", "identifier": "typed-probability", "version": 1},
+  "limits": {
+    "max_inputs": 32, "max_samples": 8, "max_derived": 256, "max_outputs": 64,
+    "max_list_length": 1024, "max_sample_values": 4096,
+    "max_input_list_values": 4096, "max_work_units": 100000
+  },
+  "declarations": [
+    {"input": {"name": "wide", "input_type": {"type": "integer"}}},
+    {"input": {"name": "optional", "input_type": {"type": "optional_integer"}}},
+    {"input": {"name": "flag", "input_type": {"type": "boolean"}}},
+    {"sample": {"name": "coin", "expression": {
+      "schema_version": 1, "fdn_version": 1, "root": 0,
+      "entries": [{"node": {"id": 0, "kind": {
+        "dice_pool": {"count": 1, "faces": {"standard": {"sides": 2}}}
+      }}}]
+    }}},
+    {"output": {"name": "coin", "source": {"type": "sample_index", "sample": 0, "index": 0}}},
+    {"output": {"name": "wide", "source": {"type": "input", "slot": 0}}},
+    {"output": {"name": "optional", "source": {"type": "input", "slot": 1}}},
+    {"output": {"name": "flag", "source": {"type": "input", "slot": 2}}}
+  ]
+}`;
+const typedProfileInputs = [
+  { integer: -(1n << 127n) },
+  { optional_integer: null },
+  { boolean: false },
+];
+const typedProfileProbability = engine.probabilityFiniteProfile(
+  typedProbabilityProfileJson,
+  typedProfileInputs,
+  [0, 1, 2, 3, 0],
+);
+assert.deepEqual(typedProfileProbability.rows, [
+  {
+    outcome: [
+      { integer: 1n }, { integer: -(1n << 127n) }, { optional_integer: null },
+      { boolean: false }, { integer: 1n },
+    ],
+    mass: { numerator: 1n, denominator: 2n },
+  },
+  {
+    outcome: [
+      { integer: 2n }, { integer: -(1n << 127n) }, { optional_integer: null },
+      { boolean: false }, { integer: 2n },
+    ],
+    mass: { numerator: 1n, denominator: 2n },
+  },
+], 'profile output order retains wide scalars, explicit null, and repeated native IDs');
+assert.deepEqual(typedProfileProbability.failure_mass, { numerator: 0n, denominator: 1n });
+assert.ok(Object.isFrozen(typedProfileProbability.rows[0].outcome));
+assert.ok(Object.isFrozen(typedProfileProbability.rows[0].outcome[2]));
+const presentOptionalProbability = engine.probabilityFiniteProfile(
+  typedProbabilityProfileJson,
+  [typedProfileInputs[0], { optional_integer: (1n << 127n) - 1n }, typedProfileInputs[2]],
+  [2],
+);
+assert.deepEqual(presentOptionalProbability.rows[0].outcome, [
+  { optional_integer: (1n << 127n) - 1n },
+]);
+const failingTypedProfileJson = `{
+  "profile_ir_version": 1,
+  "identity": {"namespace": "transport.tests", "identifier": "typed-failure", "version": 1},
+  "limits": {
+    "max_inputs": 32, "max_samples": 8, "max_derived": 256, "max_outputs": 64,
+    "max_list_length": 1024, "max_sample_values": 4096,
+    "max_input_list_values": 4096, "max_work_units": 100000
+  },
+  "declarations": [
+    {"input": {"name": "wide", "input_type": {"type": "integer"}}},
+    {"sample": {"name": "coin", "expression": {
+      "schema_version": 1, "fdn_version": 1, "root": 0,
+      "entries": [{"node": {"id": 0, "kind": {
+        "dice_pool": {"count": 1, "faces": {"standard": {"sides": 2}}}
+      }}}]
+    }}},
+    {"derived": {"name": "product", "operation": {
+      "multiply": {
+        "left": {"type": "input", "slot": 0},
+        "right": {"type": "sample_index", "sample": 0, "index": 0}
+      }
+    }}},
+    {"output": {"name": "product", "source": {"type": "derived", "slot": 0}}}
+  ]
+}`;
+const numericalFailureProfile = engine.probabilityFiniteProfile(
+  failingTypedProfileJson,
+  [{ integer: (1n << 127n) - 1n }],
+  [0],
+);
+assert.deepEqual(numericalFailureProfile.rows, [{
+  outcome: [{ integer: (1n << 127n) - 1n }],
+  mass: { numerator: 1n, denominator: 2n },
+}]);
+assert.deepEqual(numericalFailureProfile.failure_mass, { numerator: 1n, denominator: 2n },
+  'sample-dependent checked profile arithmetic remains explicit numerical failure mass');
+assertProbabilityFailure(
+  () => engine.probabilityFiniteProfile(typedProbabilityProfileJson, typedProfileInputs, [4]),
+  'invalid_probability_input',
+);
+assertProbabilityFailure(
+  () => engine.probabilityFiniteProfile(
+    typedProbabilityProfileJson, typedProfileInputs, [0], { max_distribution_entries: 0n },
+  ),
+  'resource_limit_exceeded',
+);
+assert.throws(() => engine.probabilityFiniteProfile('x'.repeat(32 * 1024 + 1), [], [0]),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded');
+assert.throws(() => engine.probabilityFiniteProfile(typedProbabilityProfileJson, Array(65).fill({ boolean: true }), [0]),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded');
+assert.throws(() => engine.probabilityFiniteProfile(typedProbabilityProfileJson, typedProfileInputs, Array(9).fill(0)),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded');
+assert.throws(() => engine.probabilityFiniteProfile(typedProbabilityProfileJson, typedProfileInputs, []), RangeError);
+assert.throws(() => engine.probabilityFiniteProfile(typedProbabilityProfileJson, typedProfileInputs, [0, , 1]), TypeError);
+assert.throws(() => engine.probabilityFiniteProfile(typedProbabilityProfileJson, typedProfileInputs, ['0']), TypeError);
+assert.throws(() => engine.probabilityFiniteProfile(typedProbabilityProfileJson, typedProfileInputs, [2 ** 32]), RangeError);
+assert.throws(() => engine.probabilityFiniteProfile(typedProbabilityProfileJson, [
+  { integer: 1n << 127n }, typedProfileInputs[1], typedProfileInputs[2],
+], [0]), RangeError);
+
+const probabilityFourFaam6Configuration = {
+  target_difficulty: 14n,
+  modifiers: [],
+  advantage_sources: [],
+  independent_shifts: [],
+  natural_criticals_enabled: true,
+  combined_shift_limit: null,
+};
+const baselineFourFaam6Statistics = engine.probabilityFourFaam6Statistics(
+  probabilityFourFaam6Configuration,
+);
+assert.deepEqual(baselineFourFaam6Statistics.natural, [
+  { numerator: 65n, denominator: 72n },
+  { numerator: 7n, denominator: 144n },
+  { numerator: 7n, denominator: 144n },
+]);
+assert.deepEqual(baselineFourFaam6Statistics.initial, [
+  { numerator: 7n, denominator: 144n }, { numerator: 181n, denominator: 1296n },
+  { numerator: 43n, denominator: 324n }, { numerator: 163n, denominator: 1296n },
+  { numerator: 109n, denominator: 648n }, { numerator: 109n, denominator: 648n },
+  { numerator: 109n, denominator: 648n }, { numerator: 7n, denominator: 144n },
+]);
+assert.deepEqual(baselineFourFaam6Statistics.final, baselineFourFaam6Statistics.initial);
+assert.deepEqual(baselineFourFaam6Statistics.failure_mass, { numerator: 0n, denominator: 1n });
+assert.deepEqual(baselineFourFaam6Statistics.expected_direct_percentage, {
+  numerator: 54805n, denominator: 648n,
+});
+assert.deepEqual(baselineFourFaam6Statistics.expected_saving_throw_percentage, {
+  numerator: 52085n, denominator: 648n,
+});
+assert.equal(baselineFourFaam6Statistics.joint.length, 3);
+assert.ok(baselineFourFaam6Statistics.joint.every((row) => row.length === 8));
+assert.equal(baselineFourFaam6Statistics.initial.length, 8);
+assert.ok(Object.isFrozen(baselineFourFaam6Statistics.joint[0]));
+const independentPercentageTables = {
+  direct: [-37n, 0n, 123n, -5n, 200n, 17n, -80n, 46n],
+  saving_throw: [91n, -120n, 0n, 44n, -33n, 180n, 7n, -4n],
+};
+const customFourFaam6Statistics = engine.probabilityFourFaam6Statistics(
+  probabilityFourFaam6Configuration,
+  independentPercentageTables,
+);
+assert.deepEqual(customFourFaam6Statistics.expected_direct_percentage, {
+  numerator: 25387n, denominator: 648n,
+});
+assert.deepEqual(customFourFaam6Statistics.expected_saving_throw_percentage, {
+  numerator: 24505n, denominator: 1296n,
+}, 'saving throw expectation uses its own final-tier table, not a direct-table inversion');
+const i128Maximum = (1n << 127n) - 1n;
+const i128Minimum = -(1n << 127n);
+const extremePercentageTable = Array.from({ length: 8 }, (_, index) =>
+  index % 2 === 0 ? i128Maximum : i128Minimum);
+const extremeFourFaam6Statistics = engine.probabilityFourFaam6Statistics(
+  probabilityFourFaam6Configuration,
+  {
+    direct: extremePercentageTable,
+    saving_throw: extremePercentageTable.map((value) => -value - 1n),
+  },
+);
+assert.deepEqual(extremeFourFaam6Statistics.expected_direct_percentage, {
+  numerator: 2608831479727194886552538656976889620939n,
+  denominator: 432n,
+});
+assert.deepEqual(extremeFourFaam6Statistics.expected_saving_throw_percentage, {
+  numerator: -2608831479727194886552538656976889621371n,
+  denominator: 432n,
+}, 'mixed i128 extrema retain signed expectations beyond the i128 component domain');
+assertProbabilityFailure(
+  () => engine.probabilityFourFaam6Statistics(
+    probabilityFourFaam6Configuration,
+    undefined,
+    { max_distribution_entries: 0n },
+  ),
+  'resource_limit_exceeded',
+);
+assert.throws(() => engine.probabilityFourFaam6Statistics(undefined), TypeError);
+assert.throws(() => engine.probabilityFourFaam6Statistics(probabilityFourFaam6Configuration, null), TypeError);
+assert.throws(() => engine.probabilityFourFaam6Statistics(
+  probabilityFourFaam6Configuration,
+  { direct: Array(8).fill(0n), saving_throw: Array(7).fill(0n) },
+), RangeError);
+assert.throws(() => engine.probabilityFourFaam6Statistics(
+  probabilityFourFaam6Configuration,
+  independentPercentageTables,
+  null,
+), TypeError);
+
+const profileScalarMass = { numerator: '1', denominator: '6' };
+const profileScalarWireRows = [
+  [{ integer: '-1' }], [{ integer: '0' }],
+  [{ boolean: false }], [{ boolean: true }],
+  [{ optional_integer: null }], [{ optional_integer: '-1' }],
+].map((outcome) => ({ outcome, mass: profileScalarMass }));
+const profileScalarFixtureEngine = await engineWithProfileResponse({
+  ...probabilityWireFixture,
+  rows: profileScalarWireRows,
+});
+const profileScalarFixture = profileScalarFixtureEngine.probabilityFiniteProfile('{}', [], [0]);
+assert.deepEqual(profileScalarFixture.rows.map((row) => row.outcome), [
+  [{ integer: -1n }], [{ integer: 0n }],
+  [{ boolean: false }], [{ boolean: true }],
+  [{ optional_integer: null }], [{ optional_integer: -1n }],
+], 'typed profile rows follow Rust variant order and each scalar value order');
+const reverseProfileFixtureEngine = await engineWithProfileResponse({
+  ...probabilityWireFixture,
+  rows: profileScalarWireRows.slice().reverse(),
+});
+assert.throws(
+  () => reverseProfileFixtureEngine.probabilityFiniteProfile('{}', [], [0]),
+  /strictly ascending outcome order/,
+);
+const wrongArityProfileEngine = await engineWithProfileResponse({
+  ...probabilityWireFixture,
+  rows: [{ outcome: [], mass: { numerator: '1', denominator: '1' } }],
+});
+assert.throws(
+  () => wrongArityProfileEngine.probabilityFiniteProfile('{}', [], [0]),
+  /requested profile output arity/,
+);
+const statisticsWireFixture = {
+  probability_version: 1,
+  joint: Array.from({ length: 3 }, () => Array(8).fill({ numerator: '0', denominator: '1' })),
+  natural: Array(3).fill({ numerator: '0', denominator: '1' }),
+  initial: Array(8).fill({ numerator: '0', denominator: '1' }),
+  final: Array(8).fill({ numerator: '0', denominator: '1' }),
+  failure_mass: { numerator: '0', denominator: '1' },
+  expected_direct_percentage: { numerator: '-3', denominator: '2' },
+  expected_saving_throw_percentage: { numerator: '5', denominator: '3' },
+  usage: probabilityWireFixture.usage,
+};
+const wideExpectedNumerator = (1n << 129n) + 3n;
+const wideExpectedDenominator = (1n << 129n) + 1n;
+const wideStatisticsFixtureEngine = await engineWithProfileResponse({
+  ...statisticsWireFixture,
+  expected_direct_percentage: {
+    numerator: (-wideExpectedNumerator).toString(),
+    denominator: wideExpectedDenominator.toString(),
+  },
+  expected_saving_throw_percentage: {
+    numerator: wideExpectedNumerator.toString(),
+    denominator: wideExpectedDenominator.toString(),
+  },
+});
+const wideStatisticsFixture = wideStatisticsFixtureEngine.probabilityFourFaam6Statistics(
+  probabilityFourFaam6Configuration,
+);
+assert.deepEqual(wideStatisticsFixture.expected_direct_percentage, {
+  numerator: -wideExpectedNumerator,
+  denominator: wideExpectedDenominator,
+});
+assert.deepEqual(wideStatisticsFixture.expected_saving_throw_percentage, {
+  numerator: wideExpectedNumerator,
+  denominator: wideExpectedDenominator,
+}, 'signed expectation decoder accepts canonical components wider than i128/u128');
+const malformedStatisticsEngine = await engineWithProfileResponse({
+  ...statisticsWireFixture,
+  joint: Array.from({ length: 3 }, () => Array(7).fill({ numerator: '0', denominator: '1' })),
+});
+assert.throws(
+  () => malformedStatisticsEngine.probabilityFourFaam6Statistics(probabilityFourFaam6Configuration),
+  /exactly 8 entries/,
+);
+const noncanonicalExpectationEngine = await engineWithProfileResponse({
+  ...statisticsWireFixture,
+  expected_direct_percentage: { numerator: '-0', denominator: '1' },
+});
+assert.throws(
+  () => noncanonicalExpectationEngine.probabilityFourFaam6Statistics(probabilityFourFaam6Configuration),
+  /canonical signed decimal/,
+);
+const invalidProfileMassEngine = await engineWithProfileResponse({
+  ...probabilityWireFixture,
+  rows: [{ outcome: [{ integer: '1' }], mass: { numerator: '2', denominator: '1' } }],
+});
+assert.throws(
+  () => invalidProfileMassEngine.probabilityFiniteProfile('{}', [], [0]),
+  /canonical probability fraction/,
+);
+
 assert.throws(() => engine.probabilityFiniteExpression({ source: '1', ast_json: '{}' }), TypeError);
 assert.throws(() => engine.probabilityFiniteExpression({ source: '1', extra: true }), TypeError);
 assert.throws(() => engine.probabilityFiniteExpression({}), TypeError);

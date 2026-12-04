@@ -431,6 +431,41 @@ export interface FiniteProbabilityResult<T> {
   readonly usage: ProbabilityUsage;
 }
 
+/** One scalar kind supported by exact finite profile projection. */
+export type ProbabilityProfileScalar =
+  | { readonly integer: bigint }
+  | { readonly boolean: boolean }
+  | { readonly optional_integer: bigint | null };
+
+/** Canonical signed exact fraction used for typed percentage expectations. */
+export interface SignedProbabilityFraction {
+  readonly numerator: bigint;
+  readonly denominator: bigint;
+}
+
+type FourFaam6ProbabilityTierRow = readonly [
+  ProbabilityFraction, ProbabilityFraction, ProbabilityFraction, ProbabilityFraction,
+  ProbabilityFraction, ProbabilityFraction, ProbabilityFraction, ProbabilityFraction,
+];
+type FourFaam6ProbabilityJoint = readonly [
+  FourFaam6ProbabilityTierRow,
+  FourFaam6ProbabilityTierRow,
+  FourFaam6ProbabilityTierRow,
+];
+
+/** Exact typed 4Faam6 statistics in natural-event and ascending-tier axis order. */
+export interface FourFaam6ProbabilityStatistics {
+  readonly probability_version: 1;
+  readonly joint: FourFaam6ProbabilityJoint;
+  readonly natural: readonly [ProbabilityFraction, ProbabilityFraction, ProbabilityFraction];
+  readonly initial: FourFaam6ProbabilityTierRow;
+  readonly final: FourFaam6ProbabilityTierRow;
+  readonly failure_mass: ProbabilityFraction;
+  readonly expected_direct_percentage: SignedProbabilityFraction;
+  readonly expected_saving_throw_percentage: SignedProbabilityFraction;
+  readonly usage: ProbabilityUsage;
+}
+
 /** One strict source-or-opaque-AST request for finite FDN scalar analysis. */
 export type FiniteProbabilityExpression =
   | { readonly source: string; readonly ast_json?: never }
@@ -539,6 +574,19 @@ export interface FourFaamDiceEngine {
     query: ExplodingDieProbabilityQuery,
     limits?: ProbabilityLimits,
   ): ExplodingDieProbabilityResult;
+  /** Exact finite PMF for ordered selected integer, Boolean, and optional-integer profile outputs. */
+  probabilityFiniteProfile(
+    profileJson: string,
+    inputs: readonly ProfileInput[],
+    outputIds: readonly number[],
+    limits?: ProbabilityLimits,
+  ): FiniteProbabilityResult<readonly ProbabilityProfileScalar[]>;
+  /** Exact standard-profile 4Faam6 statistics with independently indexed percentage tables. */
+  probabilityFourFaam6Statistics(
+    configuration: FourFaam6Configuration,
+    percentages?: FourFaam6OutcomePercentages,
+    limits?: ProbabilityLimits,
+  ): FourFaam6ProbabilityStatistics;
   /**
    * Parse and canonically format FDN v1 without consuming random state.
    * Host preflight rejects sources above 4096 UTF-8 bytes with no parse span.

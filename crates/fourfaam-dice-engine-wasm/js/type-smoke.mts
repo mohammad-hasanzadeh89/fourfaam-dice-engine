@@ -23,10 +23,12 @@ import {
   type ExplodingDieProbabilityResult,
   type FiniteProbabilityExpression,
   type FiniteProbabilityResult,
+  type FourFaam6ProbabilityStatistics,
   type NumericDiceRoll,
   type PortableRngSnapshot,
   type ProbabilityFraction,
   type ProbabilityLimits,
+  type ProbabilityProfileScalar,
   type ProbabilityUsage,
   type ProfileEvaluationResult,
   type ProfileEvaluationSnapshot,
@@ -128,6 +130,15 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     expectationQuery,
     probabilityLimits,
   );
+  const profileJson = '{"profile_ir_version":1}';
+  const profileProbabilityInputs: readonly ProfileInput[] = [
+    { integer: -(1n << 127n) },
+    { boolean: true },
+    { optional_integer: null },
+  ];
+  const profileProbability: FiniteProbabilityResult<readonly ProbabilityProfileScalar[]> =
+    engine.probabilityFiniteProfile(profileJson, profileProbabilityInputs, [2, 0, 2], probabilityLimits);
+  const selectedOptional: ProbabilityProfileScalar | undefined = profileProbability.rows[0]?.outcome[0];
   const analyticalMinimum: bigint = explodingResult.range.minimum;
   const analyticalMaximum: null = explodingResult.range.maximum;
   const analyticalNumerator: bigint = explodingResult.value.numerator;
@@ -137,7 +148,8 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     weightedPmf, exactOutcome, exactMassNumerator, exactMassDenominator,
     exactProbabilityCounter, physicalPosition, finiteExpressionAst, scalarOutcome,
     pointQuery, cdfQuery, analyticalMinimum, analyticalMaximum, analyticalNumerator,
-    sourceDie, astDie,
+    sourceDie, astDie, selectedOptional, statisticsCell, directExpectationNumerator,
+    savingExpectationDenominator,
   ];
   // @ts-expect-error Finite scalar input must select exactly one opaque/native representation.
   const bothFiniteInputs: FiniteProbabilityExpression = { source: '1', ast_json: '{}' };
@@ -152,6 +164,15 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   // @ts-expect-error Analytical range maximum is always explicitly unbounded.
   const invalidAnalyticalMaximum: bigint = explodingResult.range.maximum;
   void [bothFiniteInputs, missingFiniteInput, conflictingDie, invalidExpectationQuery, missingPointOutcome, invalidAnalyticalMaximum];
+  // @ts-expect-error Profile output IDs are numeric u32s, not decimal strings.
+  engine.probabilityFiniteProfile(profileJson, profileProbabilityInputs, ['2']);
+  // @ts-expect-error Statistics configuration is required.
+  engine.probabilityFourFaam6Statistics();
+  // @ts-expect-error Explicit null is not omission for percentage tables.
+  engine.probabilityFourFaam6Statistics(fourfaam6Configuration, null);
+  // @ts-expect-error Profile projections expose only their typed scalar forms.
+  const invalidProfileScalar: ProbabilityProfileScalar = { integer_list: [1n] };
+  void invalidProfileScalar;
   // @ts-expect-error The analytical query name is a closed discriminant union.
   engine.probabilityExplodingDie({ sides: 6n }, { query: 'survival', outcome: 2n });
   // @ts-expect-error Exploding-die discriminants cannot be supplemented by unknown fields.
@@ -267,6 +288,14 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     direct: [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n],
     saving_throw: [8n, 7n, 6n, 5n, 4n, 3n, 2n, 1n],
   };
+  const statistics: FourFaam6ProbabilityStatistics = engine.probabilityFourFaam6Statistics(
+    fourfaam6Configuration,
+    fourfaam6Percentages,
+    probabilityLimits,
+  );
+  const statisticsCell = statistics.joint[2][7];
+  const directExpectationNumerator: bigint = statistics.expected_direct_percentage.numerator;
+  const savingExpectationDenominator: bigint = statistics.expected_saving_throw_percentage.denominator;
   const manualFourFaam6: FourFaam6Resolution = engine.resolveFourFaam6(
     fourfaam6Faces,
     fourfaam6Configuration,
