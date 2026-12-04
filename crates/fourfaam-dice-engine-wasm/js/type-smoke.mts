@@ -139,6 +139,12 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const profileProbability: FiniteProbabilityResult<readonly ProbabilityProfileScalar[]> =
     engine.probabilityFiniteProfile(probabilityProfileJson, profileProbabilityInputs, [2, 0, 2], probabilityLimits);
   const selectedOptional: ProbabilityProfileScalar | undefined = profileProbability.rows[0]?.outcome[0];
+  const integerProbabilityScalar: ProbabilityProfileScalar = { integer: 1n };
+  const booleanProbabilityScalar: ProbabilityProfileScalar = { boolean: true };
+  const optionalIntegerProbabilityScalar: ProbabilityProfileScalar = { optional_integer: null };
+  const conflictingProbabilityScalars = { integer: 1n, boolean: true } as const;
+  // @ts-expect-error Profile scalar alternatives cannot combine valid known keys through a variable.
+  const invalidConflictingProbabilityScalar: ProbabilityProfileScalar = conflictingProbabilityScalars;
   const analyticalMinimum: bigint = explodingResult.range.minimum;
   const analyticalMaximum: null = explodingResult.range.maximum;
   const analyticalNumerator: bigint = explodingResult.value.numerator;
@@ -148,7 +154,8 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
     weightedPmf, exactOutcome, exactMassNumerator, exactMassDenominator,
     exactProbabilityCounter, physicalPosition, finiteExpressionAst, scalarOutcome,
     pointQuery, cdfQuery, analyticalMinimum, analyticalMaximum, analyticalNumerator,
-    sourceDie, astDie, selectedOptional,
+    sourceDie, astDie, selectedOptional, integerProbabilityScalar, booleanProbabilityScalar,
+    optionalIntegerProbabilityScalar, invalidConflictingProbabilityScalar,
   ];
   // @ts-expect-error Finite scalar input must select exactly one opaque/native representation.
   const bothFiniteInputs: FiniteProbabilityExpression = { source: '1', ast_json: '{}' };

@@ -431,11 +431,18 @@ export interface FiniteProbabilityResult<T> {
   readonly usage: ProbabilityUsage;
 }
 
-/** One scalar kind supported by exact finite profile projection. */
-export type ProbabilityProfileScalar =
-  | { readonly integer: bigint }
-  | { readonly boolean: boolean }
-  | { readonly optional_integer: bigint | null };
+/** One strict scalar kind supported by exact finite profile projection. */
+type ProbabilityProfileScalarPayloadByKind = {
+  readonly integer: bigint;
+  readonly boolean: boolean;
+  readonly optional_integer: bigint | null;
+};
+
+export type ProbabilityProfileScalar = {
+  [Kind in keyof ProbabilityProfileScalarPayloadByKind]:
+    { readonly [Key in Kind]: ProbabilityProfileScalarPayloadByKind[Kind] } &
+    { readonly [Key in Exclude<keyof ProbabilityProfileScalarPayloadByKind, Kind>]?: never };
+}[keyof ProbabilityProfileScalarPayloadByKind];
 
 /** Canonical signed exact fraction used for typed percentage expectations. */
 export interface SignedProbabilityFraction {
