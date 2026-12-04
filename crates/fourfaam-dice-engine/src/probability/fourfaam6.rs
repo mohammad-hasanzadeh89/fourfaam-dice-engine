@@ -8,7 +8,7 @@
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::Zero;
+use num_traits::{ToPrimitive, Zero};
 
 use crate::fdn::profile::PreflightLimits;
 use crate::fourfaam6::adapter::{FourFaam6Options, PreparedInputs, interpret_probability_codes};
@@ -103,6 +103,157 @@ impl FourFaam6Statistics {
     pub const fn usage(&self) -> ProbabilityUsage {
         self.usage
     }
+
+    /// Check the canonical sufficient statistics before native serialization.
+    pub(super) fn serde_parts(
+        &self,
+    ) -> (
+        &[[ExactProbability; ROLLER_TIER_COUNT]; NATURAL_EVENT_COUNT],
+        &[ExactProbability; ROLLER_TIER_COUNT],
+        &ExactProbability,
+        &BigRational,
+        &BigRational,
+        ProbabilityUsage,
+    ) {
+        (
+            &self.joint,
+            &self.initial,
+            &self.failure,
+            &self.expected_direct,
+            &self.expected_saving_throw,
+            self.usage,
+        )
+    }
+
+    pub(super) fn validate_serde_state(&self) -> Result<(), &'static str> {
+        let reconstructed = Self::from_serde_parts(
+            self.joint.clone(),
+            self.initial.clone(),
+            self.failure.clone(),
+            self.expected_direct.clone(),
+            self.expected_saving_throw.clone(),
+            self.usage,
+        )?;
+        if reconstructed.natural != self.natural || reconstructed.final_tier != self.final_tier {
+            return Err("4Faam6 derived marginals do not match the joint masses");
+        }
+        Ok(())
+    }
+
+    /// Rebuild derived marginals from the concrete wire sufficient statistics.
+    pub(super) fn from_serde_parts(
+        joint: [[ExactProbability; ROLLER_TIER_COUNT]; NATURAL_EVENT_COUNT],
+        initial: [ExactProbability; ROLLER_TIER_COUNT],
+        failure: ExactProbability,
+        expected_direct: BigRational,
+        expected_saving_throw: BigRational,
+        usage: ProbabilityUsage,
+    ) -> Result<Self, &'static str> {
+        const HISTORY_COUNT: u16 = 1296;
+
+        let mut joint_counts = [[0_u16; ROLLER_TIER_COUNT]; NATURAL_EVENT_COUNT];
+        let mut successful_count = 0_u16;
+        for (natural_index, row) in joint.iter().enumerate() {
+            for (tier_index, mass) in row.iter().enumerate() {
+                let count = bounded_history_count(mass, HISTORY_COUNT)?;
+                successful_count = successful_count
+                    .checked_add(count)
+                    .filter(|count| *count <= HISTORY_COUNT)
+                    .ok_or("4Faam6 joint successful history count exceeds 1296")?;
+                joint_counts[natural_index][tier_index] = count;
+            }
+        }
+        let failure_count = bounded_history_count(&failure, HISTORY_COUNT)?;
+        if successful_count.checked_add(failure_count) != Some(HISTORY_COUNT) {
+            return Err("4Faam6 joint and failure history counts must total 1296");
+        }
+
+        let mut initial_count = 0_u16;
+        for mass in &initial {
+            initial_count = initial_count
+                .checked_add(bounded_history_count(mass, HISTORY_COUNT)?)
+                .filter(|count| *count <= HISTORY_COUNT)
+                .ok_or("4Faam6 initial successful history count exceeds 1296")?;
+        }
+        if initial_count != successful_count {
+            return Err("4Faam6 initial masses must equal the joint successful mass");
+        }
+
+        validate_expectation_lattice(&expected_direct, successful_count, HISTORY_COUNT)?;
+        validate_expectation_lattice(&expected_saving_throw, successful_count, HISTORY_COUNT)?;
+
+        let mut natural_counts = [0_u16; NATURAL_EVENT_COUNT];
+        let mut final_counts = [0_u16; ROLLER_TIER_COUNT];
+        for (natural_index, row) in joint_counts.iter().enumerate() {
+            for (tier_index, count) in row.iter().copied().enumerate() {
+                natural_counts[natural_index] = natural_counts[natural_index]
+                    .checked_add(count)
+                    .ok_or("4Faam6 natural marginal count overflow")?;
+                final_counts[tier_index] = final_counts[tier_index]
+                    .checked_add(count)
+                    .ok_or("4Faam6 final-tier marginal count overflow")?;
+            }
+        }
+
+        Ok(Self {
+            joint,
+            natural: natural_counts.map(history_count_mass),
+            initial,
+            final_tier: final_counts.map(history_count_mass),
+            failure,
+            expected_direct,
+            expected_saving_throw,
+            usage,
+        })
+    }
+}
+
+fn bounded_history_count(
+    mass: &BigRational,
+    history_count: u16,
+) -> Result<u16, &'static str> {
+    if mass.denom() <= &BigInt::from(0_u8) || mass.numer() < &BigInt::from(0_u8) {
+        return Err("4Faam6 masses must be nonnegative fractions");
+    }
+    let scaled_numerator = mass.numer() * BigInt::from(history_count);
+    let remainder = &scaled_numerator % mass.denom();
+    if !remainder.is_zero() {
+        return Err("4Faam6 masses must lie on the 1/1296 history lattice");
+    }
+    let count = (&scaled_numerator / mass.denom())
+        .to_u16()
+        .ok_or("4Faam6 mass exceeds its bounded physical history count")?;
+    if count > history_count {
+        return Err("4Faam6 mass exceeds its bounded physical history count");
+    }
+    Ok(count)
+}
+
+fn history_count_mass(count: u16) -> BigRational {
+    BigRational::new(BigInt::from(count), BigInt::from(1296_u16))
+}
+
+fn validate_expectation_lattice(
+    expectation: &BigRational,
+    successful_count: u16,
+    history_count: u16,
+) -> Result<(), &'static str> {
+    if expectation.denom() <= &BigInt::from(0_u8) {
+        return Err("4Faam6 expectations must have a positive denominator");
+    }
+    let scaled_numerator = expectation.numer() * BigInt::from(history_count);
+    let remainder = &scaled_numerator % expectation.denom();
+    if !remainder.is_zero() {
+        return Err("4Faam6 expectations must lie on the 1/1296 history lattice");
+    }
+    let scaled_total = &scaled_numerator / expectation.denom();
+    let successful = BigInt::from(successful_count);
+    let minimum = &successful * BigInt::from(i128::MIN);
+    let maximum = successful * BigInt::from(i128::MAX);
+    if scaled_total < minimum || scaled_total > maximum {
+        return Err("4Faam6 expectation exceeds its successful-mass i128 bounds");
+    }
+    Ok(())
 }
 
 /// Compute exact 4Faam6 event/tier marginals and independent numeric table

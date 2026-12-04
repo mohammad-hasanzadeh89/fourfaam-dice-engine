@@ -59,6 +59,24 @@ impl ProfileOutcome {
     }
 }
 
+/// Construct a profile outcome after a codec has bounded its ordered scalar
+/// payload. The nonempty and maximum-length checks remain private to the
+/// canonical representation.
+pub(super) fn profile_outcome_from_serde_values(
+    values: &[ProfileScalar],
+) -> Option<ProfileOutcome> {
+    if values.is_empty() || values.len() > MAX_PROFILE_PROJECTION {
+        return None;
+    }
+    let length = u8::try_from(values.len()).ok()?;
+    let mut stored = [ProfileScalar::Integer(0); MAX_PROFILE_PROJECTION];
+    stored[..values.len()].copy_from_slice(values);
+    Some(ProfileOutcome {
+        values: stored,
+        length,
+    })
+}
+
 impl PartialEq for ProfileOutcome {
     fn eq(&self, other: &Self) -> bool {
         self.values() == other.values()

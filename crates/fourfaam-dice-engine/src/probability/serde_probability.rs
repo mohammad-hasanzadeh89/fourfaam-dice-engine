@@ -26,6 +26,9 @@ pub(crate) const MAX_SERDE_PROBABILITY_DECIMAL_BYTES: usize = 8 * 1024 * 1024;
 const MAX_GCD_STEPS: u64 = 2 * MAX_SERDE_PROBABILITY_MEMBER_BITS + 1;
 const SCHEMA_VERSION: u16 = 1;
 
+#[path = "serde_probability_concrete.rs"]
+mod concrete;
+
 macro_rules! field_enum {
     ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
         enum $name { $($variant),+ }
