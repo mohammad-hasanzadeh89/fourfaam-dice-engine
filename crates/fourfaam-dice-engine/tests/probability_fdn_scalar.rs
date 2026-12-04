@@ -7,8 +7,8 @@ use fourfaam_dice_engine::exact::{
     ExactRational, RoundingConfig, RoundingConvention, RoundingMode,
 };
 use fourfaam_dice_engine::fdn::{
-    BinaryOperator, Expression, ExpressionBuilder, ExpressionLimits, Function, PoolFaces,
-    PoolModifier, RerollMode, UnaryOperator,
+    BinaryOperator, Expression, ExpressionBuilder, ExpressionLimits, FaceBound, Function,
+    PoolFaces, PoolModifier, UnaryOperator,
 };
 use fourfaam_dice_engine::probability::{
     BigInt, ExactProbability, FinitePmf, ProbabilityControl, ProbabilityError, ProbabilityLimits,
@@ -637,13 +637,9 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
             PoolFaces::Standard { sides: 6 },
             vec![
                 PoolModifier::KeepHighest(1),
-                PoolModifier::Reroll {
-                    mode: RerollMode::Once,
-                    condition: fourfaam_dice_engine::fdn::Condition::equal(1),
-                },
                 PoolModifier::Explode {
                     condition: None,
-                    max_extra_rolls: Some(1),
+                    max_extra_rolls: None,
                 },
             ],
         )
@@ -658,7 +654,7 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
             ProbabilityControl::new(),
         ),
         Err(ProbabilityError::Unsupported {
-            capability: "FDN reroll with selection or explosion",
+            capability: "finite FDN pool modifiers",
             ..
         })
     ));
@@ -716,12 +712,9 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
                 vec![
                     PoolModifier::Explode {
                         condition: None,
-                        max_extra_rolls: Some(1),
+                        max_extra_rolls: None,
                     },
-                    PoolModifier::Reroll {
-                        mode: RerollMode::Once,
-                        condition: fourfaam_dice_engine::fdn::Condition::equal(1),
-                    },
+                    PoolModifier::FaceBound(FaceBound::Minimum(1)),
                 ],
             )
             .unwrap();
@@ -737,7 +730,7 @@ fn modifiers_validation_causes_and_probability_limits_remain_distinct() {
     assert!(matches!(
         unsupported,
         Err(ProbabilityError::Unsupported {
-            capability: "FDN reroll with selection or explosion",
+            capability: "unbounded exploding FDN pools",
             ..
         })
     ));
