@@ -589,6 +589,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H3 initial dispatch `1343b030-7895-4b8` hit zero-turn `UND_ERR_CONNECT_TIMEOUT` with no saved branch; transport retry `9bfb8e66-25b7-4e8` dispatched from source-identical `9bd4896`, verified separate detached checkout. No repair allowance consumed; no H3 changes integrated yet.
 
+- P09-H3 retry `9bfb8e66-25b7-4e8` (verified isolated Luna Max) reached turn limit after saving `9554388`; integrated draft `f6a895b`, three allowed wrapper code paths. Coordinator locked/offline workspace 493/wrapper 60, fmt/diff/protected, strict wrapper Rustdoc and release bare WASM passed (`/tmp/fourfaam-p09-h3.ZpB9Oh`, SHA-256 `38630df8523ec100e4a73bdd1b0f2d5b980f611bc84e4950028acb6ad1d218a1`, compile only). Strict workspace Clippy failed H3 derivable default and five `result_large_err` findings. Mechanical continuation `b1ad8974-3cbc-44e`, docs-only continuation `7833c089-1121-47e`, and independent source reviewer `fa881c3d-d957-40a` dispatched from clean committed draft in separate worktrees, disjoint writes. H3 remains open, no runtime claim.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
