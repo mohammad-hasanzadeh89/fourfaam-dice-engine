@@ -629,6 +629,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5A closed at `ca651f97749904be4a0495edb161a0744fa97b42` (D047). Independent isolated Luna Max reviewer `81b2994e-c50c-405` inspected source-equivalent `2d99134`, found no material blocker, passed JS syntax/diff; did not run Node WASM or TS inside isolation because the artifacts/tools were absent there. Actual Node WASM and both TS modes passed independently in coordinator checkout as recorded above; no Firefox/native parity claim. H5B follows.
 
+- P09-H5B `d6dd6fa0-c7e5-4cb` dispatched with pinned OpenAI Luna Max into detached `d03490142bd7bdd65524c7490689d445b22f0ef6`. Scope scalar and analytical JS/TS methods with Node and strict TS; no core, Rust ABI, other bindings, Firefox/native parity, or benchmark edits.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
