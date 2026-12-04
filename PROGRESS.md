@@ -720,6 +720,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P10-G3 initial worker `ea453a10-780f-4d4` hit `UND_ERR_CONNECT_TIMEOUT` and retained partial `a18252e`; not integrated. It added only the audit script, assumed optional tar directory headers and legacy npm dependency keys absent from the valid npm v3 consumer lock. Targeted repair 1 `a00e0366-e6f3-401` owns the audit script and workflow wiring, simplifying the gate against the actual installed graph and keeping notice filenames under packer ownership.
 
+- P10-G4 independent isolated Luna Max reviewer `81b100cb-86d3-45f` confirmed the web archive's notice gap against the normal locked `wasm32-unknown-unknown` graph and rebuilt the same byte-identical release WASM. Missing cached MIT groups: Serde/JSON plus conservatively proc-macro closure, rand, ppv-lite86, zerocopy, memchr. Existing num/autocfg/Unicode notices remain. Source-only core archive does not bundle those binaries and does not inherit the same gap. P10-G4A worker `3ae2f572-f7fc-4d8` owns grouped upstream Cargo MIT text and closed pack rules; no owner attribution change. Rust sysroot notice coverage is separate: artifact also has Rust 1.100.0 `core`, `alloc`, and `std` source paths and installed toolchain provides a distinct `COPYRIGHT-library.html`; no claim that `Cargo.lock`/cargo-deny covers those.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
