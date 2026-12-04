@@ -585,6 +585,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H2 closed at `20e88d0` (D043). Independent `aae47800-56e6-48b`, verified isolated Luna Max at source-equivalent `7bcd0a5`, found no reproducible defect. 12 focused/49 wrapper tests, targeted cap and strict object tests, diff and independent slot enumeration `{-2:4/9,1:4/9,4:1/9}` passed. Final post-format coordinator gates above. H3 scalar FDN/analytical contract recorded in `task/09-probability.md`; actual runtime/JS tests still pending.
 
+- P09-H3 worker `1343b030-7895-4b8` dispatched from `945e995`, pinned OpenAI Luna Max with separate detached checkout confirmed. Adds finite FDN source/opaque-AST and exact analytical exploding-die Rust WASM endpoints; official JS/TS and runtime gates still separate.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
