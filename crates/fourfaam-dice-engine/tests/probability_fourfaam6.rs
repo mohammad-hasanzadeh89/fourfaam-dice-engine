@@ -253,9 +253,12 @@ fn double_advantage_keeps_natural_events_separate_from_effective_critical_tiers(
             [0, 0, 0, 0, 0, 0, 0, 63],
         ]
     );
+    // Initial tiers include the ordinary double-advantage modifier; its separate
+    // tier shift is applied afterward. This marginal is independently frozen by
+    // the reference resolver's advantage-state table.
     assert_eq!(
         expected.initial_tier_counts,
-        [63, 181, 172, 163, 218, 218, 218, 63]
+        [63, 93, 88, 83, 306, 302, 298, 63]
     );
     assert_eq!(
         expected.final_tier_counts,
