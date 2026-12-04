@@ -1617,6 +1617,10 @@ mod tests {
         serde_json::to_value(execute_json(input)).unwrap()
     }
 
+    fn probability_response_raw(input: &[u8]) -> Value {
+        serde_json::to_value(super::probability::execute(input)).unwrap()
+    }
+
     fn buffered_response(input: &[u8]) -> Value {
         let mut buffers = Buffers::new();
         buffers.input[..input.len()].copy_from_slice(input);
@@ -1755,6 +1759,69 @@ mod tests {
         assert_eq!(
             response_raw(br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":2,"count":"1","sides":"6"}"#)["error"]["code"],
             "unsupported_probability_version"
+        );
+    }
+
+    #[test]
+    fn probability_standard_dice_requires_object_roots_for_request_and_limits() {
+        assert_eq!(
+            response_raw(br#"["probability_standard_dice"]"#)["error"]["code"],
+            "invalid_request",
+            "the existing dispatcher must not route a top-level sequence as an H1 request",
+        );
+
+        for request in [
+            br#"[]"#.as_slice(),
+            br#"["probability_standard_dice"]"#,
+            br#"[1,"probability_standard_dice",1,"1","6",{}]"#,
+            br#"null"#,
+            br#"0"#,
+            br#""probability_standard_dice""#,
+        ] {
+            assert_eq!(
+                probability_response_raw(request)["error"]["code"],
+                "invalid_request",
+                "request was not rejected as a non-object: {}",
+                String::from_utf8_lossy(request),
+            );
+        }
+
+        for limits in [
+            "[]",
+            r#"["0"]"#,
+            r#"["0","0","0","0","0"]"#,
+            r#"["0",null]"#,
+            "null",
+            "0",
+            "false",
+            r#""0""#,
+        ] {
+            let request = format!(
+                r#"{{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","limits":{limits}}}"#
+            );
+            assert_eq!(
+                response_raw(request.as_bytes())["error"]["code"],
+                "invalid_request",
+                "limits value was not rejected as a non-object: {limits}",
+            );
+        }
+
+        let empty_limits = br#"{"abi_version":1,"op":"probability_standard_dice","probability_version":1,"count":"1","sides":"6","limits":{}}"#;
+        assert_eq!(response_raw(empty_limits)["ok"], true);
+
+        let whitespace_and_reordered = br#"
+ { "limits" : { "max_estimated_memory_bytes" : "67108864", "max_distribution_entries" : "10" }, "sides" : "6", "count" : "1", "probability_version" : 1, "op" : "probability_standard_dice", "abi_version" : 1 } 	 "#;
+        assert_eq!(
+            response_raw(whitespace_and_reordered)["ok"],
+            true,
+            "valid whitespace and field ordering must remain accepted",
+        );
+
+        let whitespace_zero_cap = br#" { "limits" : { "max_distribution_entries" : "0" }, "sides" : "6", "count" : "1", "probability_version" : 1, "op" : "probability_standard_dice", "abi_version" : 1 } "#;
+        assert_eq!(
+            response_raw(whitespace_zero_cap)["error"]["code"],
+            "resource_limit_exceeded",
+            "zero remains a valid limit value",
         );
     }
 

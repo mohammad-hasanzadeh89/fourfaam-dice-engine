@@ -200,6 +200,12 @@ impl From<ProbabilityUsage> for ProbabilityUsageResult {
 }
 
 pub(super) fn execute(input: &[u8]) -> Response {
+    if !has_json_object_root(input) {
+        return Response::failure(
+            "invalid_request",
+            "probability request must be a strict JSON object",
+        );
+    }
     let request: StandardDiceRequest = match serde_json::from_slice(input) {
         Ok(request) => request,
         Err(_) => {
@@ -266,6 +272,11 @@ fn decode_limits(value: OptionalRawValue) -> Result<ProbabilityLimits, ErrorBody
         }
         OptionalRawValue::Value(raw) => raw,
     };
+    if !has_json_object_root(raw.get().as_bytes()) {
+        return Err(invalid_request(
+            "limits must be omitted or a strict limits object",
+        ));
+    }
     let requested: LimitsRequest = serde_json::from_str(raw.get())
         .map_err(|_| invalid_request("limits must contain only known canonical decimal fields"))?;
 
@@ -311,6 +322,14 @@ fn tighten(
     Ok(Some(
         native_default.map_or(requested, |default| default.min(requested)),
     ))
+}
+
+fn has_json_object_root(input: &[u8]) -> bool {
+    input
+        .iter()
+        .copied()
+        .find(|byte| !matches!(byte, b' ' | b'\n' | b'\r' | b'\t'))
+        == Some(b'{')
 }
 
 fn invalid_request(message: &'static str) -> ErrorBody {
