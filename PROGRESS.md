@@ -483,6 +483,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - **P09-E2D2A closed**, D034: independently reviewed source `7972570c2397fb194b102f9b1b3110ee85adf07d`; guide-only correction `aca0463` integrated at `11e84552944cbf8a9f25786fe57f9832cdbe91c8`. Final `git diff --check`, verification of source/tests/manifests/lock/spec/license-template identity with the reviewed candidate, and formatting check exited 0; the 18 focused tests were rerun after guide integration and the private exact-cap overlap regression also passed independently of the reported group. No production repair used, no benchmark or runtime WASM claim, and the remaining phase gates are not accepted. D2B oracle-only worker `b067b8e4-f465-433` confirmed OpenAI Luna Max and isolation; production will follow committed test preparation.
 
+- D2B oracle-only worker `b067b8e4-f465-433` reached its turn limit with saved test commit `7a256a9`, integrated at `3d7f0fb`. All six independent positive fixtures fail solely at the expected existing reroll/explosion `Unsupported`, after oracle assertions. Examples: duplicate-slot recursive masses `4/15, 3/5, 2/15`; mixed once-only/discarded history `1023/1024, 1/1024`; append-order checked failure `31/32` versus in-place comparator `119/128`. Stale explicit unsupported tests now use valid unbounded combinations while preserving validation and cross-pool checks. Coordinator bounds/scalar/reroll/D2A tests 42 passed; fmt, diff and strict no-default mixed Clippy passed (`/tmp/fourfaam-p09-d2b-oracles.CeEbWj`). Independent oracle inputs and expected results are frozen before production.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
