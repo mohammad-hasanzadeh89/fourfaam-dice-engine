@@ -527,6 +527,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - Independent P09-F2 draft review `e727bc76-2658-43c` at `77c1187` independently confirmed the two misclassified `[3,3]` oracle branches (fixed in `c22db94`) and only the two previously observed Clippy blockers in solver source. Focused 12 private tests, mixed check, fmt/diff passed; independent public modeled memory boundary accepted/reported 4,304 bytes, cap 4,303 rejected attempting 4,304. No concrete solver behavior/accounting defect reported, allocator failure unforced. Targeted production repair 1 `a7ed2daa-ddd5-499` dispatched at `abef86c` to group enumeration buffers/evaluation inputs without changing semantics/accounting or using lint allowances. Pending guide remains independent.
 
+- P09-F2 documentation `0b7c694` → `fabc2e2` (`8a7bf570-a6d0-456`, isolated Luna Max), only `docs/phase-9-probability-profile.md`. Worker’s fixture run was on the pre-correction baseline; corrected fixtures already pass at `c22db94`. Coordinator extracted the guide’s exact example into a temporary local consumer and `cargo run --locked --offline` compiled and passed its `2/3`, `1/3`, zero-failure assertions (`/tmp/fourfaam-p09-f2-guide.MCONM8`); direct rustc attempt with a nonexistent `target/debug/deps` search path failed first, not an example defect. Lint repair remains in flight.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
