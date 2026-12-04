@@ -543,6 +543,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F3 closed: reviewed production `757ac51` at `4f8ad1e`, final oracle candidate `57c8d2e`. Reviewer `9106e858-c3ae-4ae` independently reproduced the now-corrected fixture failure; confirms +2 (not +4) ordinary double-advantage modifier is applied before its separate tier shift per §17.3. Four private typed resource/numeric checks, six F2 checks, 7 ordinary adapter/3 profile/5 outcome-table checks passed independently. No concrete source or memory-accounting blocker. Verified final combined suites 324/343/413, prior production-identical strict lints/Rustdoc and compile-only WASM. See D039. Native probability interchange is next; Phase 9 remains open.
 
+- P09-G1 native fraction/PMF/limits/usage codec worker `6fffa358-f748-441` dispatched from `e409f22` in a verified separate detached worktree, pinned OpenAI Luna Max. Plan: bounded, versioned, precision-preserving generic codec; strict checked reconstruction; decoded usage diagnostic only; no new dependencies or changes to accepted native Serde contracts. G2 concrete types and web transport await this foundation.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
