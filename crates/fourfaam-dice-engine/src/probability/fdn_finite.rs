@@ -45,12 +45,14 @@ struct DistributionSlot {
 /// Finite unmodified standard, percentile, Fate, and custom numeric pools are
 /// supported, together with per-face `mi`/`ma` bounds, keep/drop selection,
 /// reroll compositions, terminal success/failure counts, scalar arithmetic,
-/// and fixed functions. Explosions return a structured `Unsupported` error;
-/// unbounded explosions have a specific error
-/// because a finite PMF cannot represent their infinite support. Checked pool
-/// sum or scalar-operator runtime failures remain explicit `failure_mass`,
-/// without renormalization. Invalid ASTs, unsupported mechanics, and probability
-/// resource failures remain distinct errors.
+/// and fixed functions. Bounded explosions are supported, including bounded
+/// compositions with rerolls applied in their valid written order. Expressions
+/// with unbounded explosions remain unsupported because a finite PMF cannot
+/// represent their infinite support; the reported unsupported analysis may
+/// depend on the modifier composition. Checked pool sum or scalar-operator
+/// runtime failures remain explicit `failure_mass`, without renormalization.
+/// Invalid ASTs, unsupported mechanics, and probability resource failures
+/// remain distinct errors.
 ///
 /// The function consumes no RNG state. It validates before starting one shared
 /// probability tracker that covers node work, universal leaf convolution,
