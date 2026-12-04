@@ -647,6 +647,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H5C independent draft review `6412b117-29ee-42f` (verified isolated Luna Max) found structural `ProbabilityProfileScalar` union admits `{integer:1n, boolean:true}` despite the one-key contract. Node/diff/syntax and bare release build passed in reviewer checkout; strict TS remained red on draft due to already-fixed locals and separate repro compiled. Targeted repair 2 `ec1e327e-5b9a-447` at `9875f45` covers declaration exclusivity and type smoke only. Repair 1 review `f9378c40-b039-49a` was a zero-turn provider timeout; retry `9bd85a22-11bf-44a` at source-equivalent `9875f45` pending. H5C remains open.
 
+- Independent H5C repair 1 review `9bd85a22-11bf-44a` at source-equivalent `9875f45` found no blocker. Confirmed arity, repeated ID equality, sort validation and real/mocked regression coverage; JS syntax/diff passed. Reviewer did not rerun actual Node or strict TS (no local artifact/compiler); coordinator gates above. H5C remains open for the separate declaration-only repair 2.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
