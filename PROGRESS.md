@@ -579,6 +579,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H2 worker `1731bc80-67c8-485` dispatched from `38dccc8`, OpenAI Luna Max pinned and separate detached checkout confirmed. Adds bounded strict Rust ABI operations for numeric faces, weighted sums and physical weighted positions. JS/TS and runtime gates remain separate.
 
+- P09-H2 initial worker `1731bc80-67c8-485` (verified isolated Luna Max) reached turn limit after saving `3f6cf9b`, integrated as draft `7bcd0a5` (four authorized paths). Coordinator locked/offline workspace 482/wrapper 49, strict workspace Clippy/wrapper Rustdoc, diff/protected and bare release WASM build passed; fmt check failed (`/tmp/fourfaam-p09-h2.MiWZDi`; draft WASM SHA-256 `9ae82fa5b1afd60d6516aae894e0c28386659dcd4e729fafb55790e76d834157`, compile only). Isolated independent reviewer `aae47800-56e6-48b` and formatting-only continuation `89d07b33-084f-48a` dispatched from exact draft. H2 not accepted; no JS or runtime claim.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
