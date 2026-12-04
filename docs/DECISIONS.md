@@ -88,6 +88,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D047 (Phase 9 official universal probability JS/TS, reviewed source `ca651f9`): Four synchronous bigint methods wrap H1/H2 through the existing bounded ABI. Ordered face slots and repeated values are preserved. Optional limits accept only known own fields with bounded bigint inputs; an undefined limits argument omits the field. Readonly typed PMFs retain arbitrary-width reduced fraction components, explicit failure mass, ordered outcomes and exact usage; JS validates the wire, does not recompute the law. Actual Node and both strict TypeScript modes passed in coordinator gates; independent review was source-only plus syntax/diff. Firefox and native/WASM parity are separate gates.
 
+- D048 (Phase 9 official scalar and analytical probability JS/TS, reviewed `223ac5a`): `probabilityFiniteExpression` accepts exactly one bounded source or opaque AST and optional typed rounding, retains native numeric order for exact rational outcomes and explicit failure mass. `probabilityExplodingDie` accepts one die representation and a strict query whose outcome is present only for point/CDF. The analytical range is unbounded, and exact expectation fractions may exceed one; PMF and point/CDF bounds are unchanged. Reuse shared H5A budgets/transport and keep native execution authoritative. Actual Node and strict TS in both optional-property modes passed in coordinator gates; independent source/syntax/diff review found no blocker. No Firefox/native parity claim here.
+
 ## Entry template
 
 - ID / date / phase / status:

@@ -633,6 +633,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5B isolated Luna Max worker `d6dd6fa0-c7e5-4cb` saved `a59ebee` → `223ac5a0ad4bdaaeae5b79d961e4673713b552df` (four authorized JS/TS files). Coordinator locked/offline release WASM, actual Node v26.13.0 smoke, strict TS 5.9.3 both modes, JS syntax, diff and unchanged protected sources passed (`/tmp/fourfaam-p09-h5b.4rF43X`); release artifact unchanged. Independent reviewer `bd879d48-5459-4ec` at exact detached candidate; not closed pending report. H6/H7 verification expectations recorded in task plan; no Firefox/native parity, benchmark, or Phase 9 acceptance yet.
 
+- P09-H5B closed at `223ac5a0ad4bdaaeae5b79d961e4673713b552df` (D048). Independent isolated Luna Max reviewer `bd879d48-5459-4ec` found no material blocker, syntax/diff passed, no artifact/compiler in reviewer checkout. Coordinator actual Node and both TS modes passed as above. H5C follows; Firefox/native parity and benchmarks remain open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
