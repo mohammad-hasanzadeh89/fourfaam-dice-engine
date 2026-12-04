@@ -558,6 +558,181 @@ await assertInvalidProbabilityWire({
   usage: { ...probabilityWireFixture.usage, elementary_operations: '18446744073709551616' },
 }, /usage\.elementary_operations exceeds its supported range/);
 
+// H5B scalar and analytical bindings delegate to the H3 WASM operations,
+// preserve exact rational order and values, and retain H5A transport checks.
+const scalarPmf = engine.probabilityFiniteExpression({ source: '1d4/2' });
+assert.deepEqual(scalarPmf.rows, [
+  { outcome: { numerator: 1n, denominator: 2n }, mass: { numerator: 1n, denominator: 4n } },
+  { outcome: { numerator: 1n, denominator: 1n }, mass: { numerator: 1n, denominator: 4n } },
+  { outcome: { numerator: 3n, denominator: 2n }, mass: { numerator: 1n, denominator: 4n } },
+  { outcome: { numerator: 2n, denominator: 1n }, mass: { numerator: 1n, denominator: 4n } },
+], 'finite scalar outcomes are returned in exact rational numeric order');
+assert.deepEqual(scalarPmf.failure_mass, { numerator: 0n, denominator: 1n });
+assert.ok(Object.isFrozen(scalarPmf));
+assert.ok(Object.isFrozen(scalarPmf.rows));
+assert.ok(Object.isFrozen(scalarPmf.rows[0].outcome));
+assert.ok(Object.isFrozen(scalarPmf.failure_mass));
+const scalarAstJson = engine.parseExpression('1d4/2');
+const scalarAstPmf = engine.probabilityFiniteExpression({ ast_json: scalarAstJson });
+assert.deepEqual(scalarAstPmf.rows, scalarPmf.rows, 'source and opaque-AST finite scalar PMFs agree');
+assert.deepEqual(scalarAstPmf.failure_mass, scalarPmf.failure_mass);
+const failingScalarPmf = engine.probabilityFiniteExpression({ source: '1d2/(1d2-1)' });
+assert.deepEqual(failingScalarPmf.rows, [
+  { outcome: { numerator: 1n, denominator: 1n }, mass: { numerator: 1n, denominator: 4n } },
+  { outcome: { numerator: 2n, denominator: 1n }, mass: { numerator: 1n, denominator: 4n } },
+]);
+assert.deepEqual(failingScalarPmf.failure_mass, { numerator: 1n, denominator: 2n },
+  'sample-dependent division-by-zero probability remains explicit');
+const defaultRoundedScalar = engine.probabilityFiniteExpression({ source: 'round(1d4/2)' });
+assert.deepEqual(defaultRoundedScalar.rows, [
+  { outcome: { numerator: 1n, denominator: 1n }, mass: { numerator: 1n, denominator: 2n } },
+  { outcome: { numerator: 2n, denominator: 1n }, mass: { numerator: 1n, denominator: 2n } },
+]);
+const explicitDefaultRounding = engine.probabilityFiniteExpression(
+  { source: 'round(1d4/2)' },
+  {},
+);
+assert.deepEqual(explicitDefaultRounding.rows, defaultRoundedScalar.rows);
+const roundedDownScalar = engine.probabilityFiniteExpression(
+  { source: 'round(1d4/2)' },
+  { mode: 'down' },
+);
+assert.deepEqual(roundedDownScalar.rows, [
+  { outcome: { numerator: 0n, denominator: 1n }, mass: { numerator: 1n, denominator: 4n } },
+  { outcome: { numerator: 1n, denominator: 1n }, mass: { numerator: 1n, denominator: 2n } },
+  { outcome: { numerator: 2n, denominator: 1n }, mass: { numerator: 1n, denominator: 4n } },
+]);
+assertProbabilityFailure(
+  () => engine.probabilityFiniteExpression(
+    { source: '1d2' },
+    undefined,
+    { max_distribution_entries: 0n },
+  ),
+  'resource_limit_exceeded',
+);
+const exactExplodingExpectation = engine.probabilityExplodingDie(
+  { sides: 2n },
+  { query: 'expectation' },
+);
+assert.deepEqual(exactExplodingExpectation, {
+  probability_version: 1,
+  range: { minimum: 1n, maximum: null },
+  value: { numerator: 3n, denominator: 1n },
+}, 'analytical expectations are exact fractions and may exceed one');
+const hugeExplodingPoint = engine.probabilityExplodingDie(
+  { sides: 2n },
+  { query: 'probability_of', outcome: 257n },
+);
+assert.deepEqual(hugeExplodingPoint.value, { numerator: 1n, denominator: 1n << 129n });
+assert.ok(hugeExplodingPoint.value.denominator > exactU128Max);
+assert.deepEqual(
+  engine.probabilityExplodingDie({ source: '1d6!' }, { query: 'probability_of', outcome: 4n }).value,
+  { numerator: 1n, denominator: 6n },
+);
+const explodingAstJson = engine.parseExpression('1d6!');
+assert.deepEqual(
+  engine.probabilityExplodingDie({ ast_json: explodingAstJson }, {
+    query: 'cumulative_probability', outcome: 9n,
+  }).value,
+  engine.probabilityExplodingDie({ source: '1d6!' }, {
+    query: 'cumulative_probability', outcome: 9n,
+  }).value,
+  'source and opaque-AST analytical queries agree',
+);
+assert.deepEqual(
+  engine.probabilityExplodingDie({ sides: 6n }, {
+    query: 'cumulative_probability', outcome: 0n,
+  }).value,
+  { numerator: 0n, denominator: 1n },
+);
+assert.throws(() => engine.probabilityFiniteExpression({ source: '1', ast_json: '{}' }), TypeError);
+assert.throws(() => engine.probabilityFiniteExpression({ source: '1', extra: true }), TypeError);
+assert.throws(() => engine.probabilityFiniteExpression({}), TypeError);
+assert.throws(() => engine.probabilityFiniteExpression({ ast_json: {} }), TypeError);
+assert.throws(() => engine.probabilityFiniteExpression(null), TypeError);
+assert.throws(() => engine.probabilityFiniteExpression({ source: 'é'.repeat(2_049) }),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded');
+assert.throws(() => engine.probabilityFiniteExpression({ ast_json: '💩'.repeat(8_193) }),
+  (error) => error instanceof FourFaamWasmError && error.code === 'resource_limit_exceeded');
+assert.throws(() => engine.probabilityFiniteExpression({ source: '1' }, null), TypeError);
+assert.throws(() => engine.probabilityFiniteExpression({ source: '1' }, { mode: 'HalfUp' }), TypeError);
+assert.throws(() => engine.probabilityFiniteExpression({ source: '1' }, { convention: null }), TypeError);
+assert.throws(() => engine.probabilityFiniteExpression({ source: '1' }, { unknown: 'value' }), TypeError);
+const roundingWithSymbol = { mode: 'half_up', [Symbol('extra')]: true };
+assert.throws(() => engine.probabilityFiniteExpression({ source: '1' }, roundingWithSymbol), TypeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 1n }, { query: 'expectation' }), RangeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 1 }, { query: 'expectation' }), TypeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 1n << 64n }, { query: 'expectation' }), RangeError);
+assert.throws(() => engine.probabilityExplodingDie({ source: '1d6!', ast_json: explodingAstJson }, {
+  query: 'expectation',
+}), TypeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 6n, unknown: true }, {
+  query: 'expectation',
+}), TypeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 6n }, { query: 'survival', outcome: 1n }), TypeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 6n }, {
+  query: 'expectation', outcome: 1n,
+}), TypeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 6n }, { query: 'probability_of' }), TypeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 6n }, {
+  query: 'probability_of', outcome: null,
+}), TypeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 6n }, {
+  query: 'probability_of', outcome: -1n,
+}), RangeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 6n }, {
+  query: 'probability_of', outcome: 1n << 128n,
+}), RangeError);
+assert.throws(() => engine.probabilityExplodingDie({ sides: 6n }, { query: 'expectation' }, null), TypeError);
+assertProbabilityFailure(
+  () => engine.probabilityExplodingDie({ sides: 6n }, { query: 'probability_of', outcome: 4n }, {
+    max_numerator_denominator_bits: 0n,
+  }),
+  'resource_limit_exceeded',
+);
+const scalarRationalWireFixture = {
+  ...probabilityWireFixture,
+  rows: [
+    { outcome: { numerator: '1', denominator: '3' }, mass: { numerator: '1', denominator: '2' } },
+    { outcome: { numerator: '1', denominator: '2' }, mass: { numerator: '1', denominator: '2' } },
+  ],
+};
+const scalarRationalFixtureEngine = await engineWithProfileResponse(scalarRationalWireFixture);
+assert.deepEqual(
+  scalarRationalFixtureEngine.probabilityFiniteExpression({ source: '1' }).rows.map((row) => row.outcome),
+  [exactOutput(1n, 3n), exactOutput(1n, 2n)],
+  'rational row order uses exact cross multiplication rather than lexicographic fields',
+);
+const reverseScalarFixtureEngine = await engineWithProfileResponse({
+  ...scalarRationalWireFixture,
+  rows: scalarRationalWireFixture.rows.slice().reverse(),
+});
+assert.throws(
+  () => reverseScalarFixtureEngine.probabilityFiniteExpression({ source: '1' }),
+  /strictly ascending outcome order/,
+);
+const analyticalWireFixture = await engineWithProfileResponse({
+  probability_version: 1,
+  range: { minimum: '1', maximum: null },
+  value: { numerator: '3', denominator: '1' },
+});
+assert.deepEqual(
+  analyticalWireFixture.probabilityExplodingDie({ sides: 2n }, { query: 'expectation' }).value,
+  { numerator: 3n, denominator: 1n },
+);
+const invalidPointValueFixture = await engineWithProfileResponse({
+  probability_version: 1,
+  range: { minimum: '1', maximum: null },
+  value: { numerator: '3', denominator: '1' },
+});
+assert.throws(
+  () => invalidPointValueFixture.probabilityExplodingDie(
+    { sides: 2n },
+    { query: 'probability_of', outcome: 1n },
+  ),
+  /canonical probability fraction/,
+);
+
 // Independent raw ChaCha8 vectors in docs/phase-1-rng-vectors.md, combined
 // with the separately specified sampling-v1 multiply-high mapping, give these
 // exact native/WASM dice values and continuation.

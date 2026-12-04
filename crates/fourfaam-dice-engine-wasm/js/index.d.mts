@@ -406,7 +406,7 @@ export interface ProbabilityLimits {
   readonly max_estimated_memory_bytes?: bigint;
 }
 
-/** Canonical nonnegative exact probability mass with unbounded-width components. */
+/** Canonical nonnegative exact fraction with unbounded-width components. */
 export interface ProbabilityFraction {
   readonly numerator: bigint;
   readonly denominator: bigint;
@@ -429,6 +429,37 @@ export interface FiniteProbabilityResult<T> {
   }[];
   readonly failure_mass: ProbabilityFraction;
   readonly usage: ProbabilityUsage;
+}
+
+/** One strict source-or-opaque-AST request for finite FDN scalar analysis. */
+export type FiniteProbabilityExpression =
+  | { readonly source: string; readonly ast_json?: never }
+  | { readonly ast_json: string; readonly source?: never };
+
+/** One strict source, opaque AST, or standard-side input for exploding-die analysis. */
+export type ExplodingDieInput =
+  | { readonly sides: bigint; readonly source?: never; readonly ast_json?: never }
+  | { readonly source: string; readonly sides?: never; readonly ast_json?: never }
+  | { readonly ast_json: string; readonly sides?: never; readonly source?: never };
+
+type ExplodingDieProbabilityQueryPayloadByKind = {
+  readonly probability_of: { readonly outcome: bigint };
+  readonly cumulative_probability: { readonly outcome: bigint };
+  readonly expectation: { readonly outcome?: never };
+};
+
+/** Exact analytical query with an outcome only for point probability or CDF. */
+export type ExplodingDieProbabilityQuery = {
+  [Kind in keyof ExplodingDieProbabilityQueryPayloadByKind]:
+    { readonly query: Kind } & ExplodingDieProbabilityQueryPayloadByKind[Kind] &
+    { readonly [Key in Exclude<keyof ExplodingDieProbabilityQueryPayloadByKind, Kind>]?: never };
+}[keyof ExplodingDieProbabilityQueryPayloadByKind];
+
+/** Exact analytical result; expectation may be greater than one. */
+export interface ExplodingDieProbabilityResult {
+  readonly probability_version: 1;
+  readonly range: { readonly minimum: bigint; readonly maximum: null };
+  readonly value: ProbabilityFraction;
 }
 
 /** One ordered weighted numeric face slot; repeated values remain distinct slots. */
@@ -496,6 +527,18 @@ export interface FourFaamDiceEngine {
     faces: readonly WeightedProbabilityFace[],
     limits?: ProbabilityLimits,
   ): FiniteProbabilityResult<bigint>;
+  /** Exact finite scalar PMF from exactly one FDN source or opaque Phase 7 AST. */
+  probabilityFiniteExpression(
+    expression: FiniteProbabilityExpression,
+    rounding?: RoundingConfig,
+    limits?: ProbabilityLimits,
+  ): FiniteProbabilityResult<ExactRational>;
+  /** Exact point, inclusive cumulative, or expectation query for a supported exploding die. */
+  probabilityExplodingDie(
+    die: ExplodingDieInput,
+    query: ExplodingDieProbabilityQuery,
+    limits?: ProbabilityLimits,
+  ): ExplodingDieProbabilityResult;
   /**
    * Parse and canonically format FDN v1 without consuming random state.
    * Host preflight rejects sources above 4096 UTF-8 bytes with no parse span.

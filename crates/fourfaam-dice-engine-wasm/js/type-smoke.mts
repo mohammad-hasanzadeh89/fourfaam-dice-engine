@@ -18,6 +18,10 @@ import {
   type FdnExpressionVocabulary,
   type FdnOperandCardinality,
   type FdnTraceJsonValue,
+  type ExplodingDieInput,
+  type ExplodingDieProbabilityQuery,
+  type ExplodingDieProbabilityResult,
+  type FiniteProbabilityExpression,
   type FiniteProbabilityResult,
   type NumericDiceRoll,
   type PortableRngSnapshot,
@@ -108,7 +112,52 @@ async function checkPublicTypes(source: ArrayBuffer): Promise<void> {
   const exactMassDenominator: bigint = probabilityMass.denominator;
   const exactProbabilityCounter: bigint = probabilityUsage.elementary_operations;
   const physicalPosition: bigint = positionPmf.rows[0].outcome;
-  void [weightedPmf, exactOutcome, exactMassNumerator, exactMassDenominator, exactProbabilityCounter, physicalPosition];
+  const finiteExpressionInput: FiniteProbabilityExpression = { source: '1d4/2' };
+  const finiteExpressionAst: FiniteProbabilityExpression = { ast_json: engine.parseExpression('1d4/2') };
+  const finiteScalar: FiniteProbabilityResult<ExactRational> = engine.probabilityFiniteExpression(
+    finiteExpressionInput,
+    config,
+    probabilityLimits,
+  );
+  const scalarOutcome: ExactRational = finiteScalar.rows[0].outcome;
+  const pointQuery: ExplodingDieProbabilityQuery = { query: 'probability_of', outcome: 257n };
+  const cdfQuery: ExplodingDieProbabilityQuery = { query: 'cumulative_probability', outcome: 257n };
+  const expectationQuery: ExplodingDieProbabilityQuery = { query: 'expectation' };
+  const explodingResult: ExplodingDieProbabilityResult = engine.probabilityExplodingDie(
+    { sides: 2n },
+    expectationQuery,
+    probabilityLimits,
+  );
+  const analyticalMinimum: bigint = explodingResult.range.minimum;
+  const analyticalMaximum: null = explodingResult.range.maximum;
+  const analyticalNumerator: bigint = explodingResult.value.numerator;
+  const sourceDie: ExplodingDieInput = { source: '1d6!' };
+  const astDie: ExplodingDieInput = { ast_json: engine.parseExpression('1d6!') };
+  void [
+    weightedPmf, exactOutcome, exactMassNumerator, exactMassDenominator,
+    exactProbabilityCounter, physicalPosition, finiteExpressionAst, scalarOutcome,
+    pointQuery, cdfQuery, analyticalMinimum, analyticalMaximum, analyticalNumerator,
+    sourceDie, astDie,
+  ];
+  // @ts-expect-error Finite scalar input must select exactly one opaque/native representation.
+  const bothFiniteInputs: FiniteProbabilityExpression = { source: '1', ast_json: '{}' };
+  // @ts-expect-error Finite scalar input must include one recognized discriminant.
+  const missingFiniteInput: FiniteProbabilityExpression = {};
+  // @ts-expect-error Exploding die source input cannot also supply sides.
+  const conflictingDie: ExplodingDieInput = { sides: 6n, source: '1d6!' };
+  // @ts-expect-error Expectation queries forbid the point/CDF outcome.
+  const invalidExpectationQuery: ExplodingDieProbabilityQuery = { query: 'expectation', outcome: 1n };
+  // @ts-expect-error Probability point queries require an exact bigint outcome.
+  const missingPointOutcome: ExplodingDieProbabilityQuery = { query: 'probability_of' };
+  // @ts-expect-error Analytical range maximum is always explicitly unbounded.
+  const invalidAnalyticalMaximum: bigint = explodingResult.range.maximum;
+  void [bothFiniteInputs, missingFiniteInput, conflictingDie, invalidExpectationQuery, missingPointOutcome, invalidAnalyticalMaximum];
+  // @ts-expect-error The analytical query name is a closed discriminant union.
+  engine.probabilityExplodingDie({ sides: 6n }, { query: 'survival', outcome: 2n });
+  // @ts-expect-error Exploding-die discriminants cannot be supplemented by unknown fields.
+  engine.probabilityExplodingDie({ sides: 6n, extra: true }, expectationQuery);
+  // @ts-expect-error Finite scalar AST input remains opaque text, not parsed JSON objects.
+  engine.probabilityFiniteExpression({ ast_json: { root: 0 } });
   // @ts-expect-error Probability limits are exact bigint values.
   engine.probabilityStandardDice(2n, 6n, { max_distribution_entries: 100 });
   // @ts-expect-error Explicit null is not omission for probability limits.

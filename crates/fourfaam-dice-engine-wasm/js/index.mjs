@@ -870,17 +870,17 @@ function parseCanonicalUnboundedUnsigned(value, label) {
   return BigInt(value);
 }
 
-function probabilityFractionFromWire(value, label) {
+function probabilityFractionFromWire(value, label, allowAboveOne = false) {
   const fraction = requireObject(value, label);
   assertExactKeys(fraction, ['numerator', 'denominator'], label);
   const numerator = parseCanonicalUnboundedUnsigned(fraction.numerator, `${label}.numerator`);
   const denominator = parseCanonicalUnboundedUnsigned(fraction.denominator, `${label}.denominator`);
   if (
     denominator === 0n ||
-    numerator > denominator ||
+    (!allowAboveOne && numerator > denominator) ||
     greatestCommonDivisor(numerator, denominator) !== 1n
   ) {
-    throw new Error(`${label} is not a canonical probability fraction`);
+    throw new Error(`${label} is not a canonical ${allowAboveOne ? 'exact fraction' : 'probability fraction'}`);
   }
   return Object.freeze({ numerator, denominator });
 }
@@ -900,7 +900,13 @@ function probabilityUsageFromWire(value) {
   ])));
 }
 
-function finiteProbabilityResultFromWire(value, parseOutcome, minimum, maximum) {
+function finiteProbabilityResultFromWire(
+  value,
+  parseOutcome,
+  minimum,
+  maximum,
+  compareOutcomes = (left, right) => left < right ? -1 : left > right ? 1 : 0,
+) {
   const result = requireObject(value, 'WASM finite probability result');
   assertExactKeys(result, ['probability_version', 'rows', 'failure_mass', 'usage'], 'WASM finite probability result');
   if (result.probability_version !== 1) {
@@ -913,10 +919,13 @@ function finiteProbabilityResultFromWire(value, parseOutcome, minimum, maximum) 
     const row = requireObject(rowValue, label);
     assertExactKeys(row, ['outcome', 'mass'], label);
     const outcome = parseOutcome(row.outcome, `${label}.outcome`);
-    if (outcome < minimum || outcome > maximum) {
+    if (
+      (minimum !== undefined && compareOutcomes(outcome, minimum) < 0) ||
+      (maximum !== undefined && compareOutcomes(outcome, maximum) > 0)
+    ) {
       throw new Error(`${label}.outcome is outside the supported result range`);
     }
-    if (previous !== undefined && outcome <= previous) {
+    if (previous !== undefined && compareOutcomes(outcome, previous) <= 0) {
       throw new Error('WASM probability rows are not in strictly ascending outcome order');
     }
     previous = outcome;
@@ -966,6 +975,148 @@ function exactRationalFromWire(value, label) {
     throw new Error(`${label} is not a canonical reduced rational`);
   }
   return Object.freeze({ numerator, denominator });
+}
+
+function exactRationalCompare(left, right) {
+  const leftCross = left.numerator * right.denominator;
+  const rightCross = right.numerator * left.denominator;
+  return leftCross < rightCross ? -1 : leftCross > rightCross ? 1 : 0;
+}
+
+function rejectUnknownProbabilityOwnKeys(value, allowed, label) {
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== 'string' || !allowed.includes(key)) {
+      throw new TypeError(`${label} contains unknown field ${String(key)}`);
+    }
+  }
+}
+
+function requireEnumerableProbabilityField(value, key, label) {
+  if (!Object.prototype.propertyIsEnumerable.call(value, key)) {
+    throw new TypeError(`${label}.${key} must be an enumerable own field`);
+  }
+}
+
+function finiteExpressionInputToWire(value, encoder) {
+  const expression = requireObject(value, 'expression');
+  const keys = Reflect.ownKeys(expression);
+  if (
+    keys.length !== 1 ||
+    typeof keys[0] !== 'string' ||
+    !['source', 'ast_json'].includes(keys[0])
+  ) {
+    throw new TypeError('expression must contain exactly one of source or ast_json');
+  }
+  const kind = keys[0];
+  assertExactOwnKeys(expression, [kind], 'expression');
+  requireEnumerableProbabilityField(expression, kind, 'expression');
+  const text = expression[kind];
+  if (kind === 'source') preflightFdnSource(text, encoder);
+  else preflightExpressionAstJson(text, encoder);
+  return { [kind]: text };
+}
+
+function explodingDieInputToWire(value, encoder) {
+  const die = requireObject(value, 'die');
+  const keys = Reflect.ownKeys(die);
+  if (
+    keys.length !== 1 ||
+    typeof keys[0] !== 'string' ||
+    !['sides', 'source', 'ast_json'].includes(keys[0])
+  ) {
+    throw new TypeError('die must contain exactly one of sides, source, or ast_json');
+  }
+  const kind = keys[0];
+  assertExactOwnKeys(die, [kind], 'die');
+  requireEnumerableProbabilityField(die, kind, 'die');
+  if (kind === 'sides') {
+    return { sides: requireBigInt(die.sides, 'die.sides', 2n, U64_MAX) };
+  }
+  const text = die[kind];
+  if (kind === 'source') preflightFdnSource(text, encoder);
+  else preflightExpressionAstJson(text, encoder);
+  return { [kind]: text };
+}
+
+function explodingDieQueryToWire(value) {
+  const query = requireObject(value, 'query');
+  const kind = query.query;
+  if (kind === 'expectation') {
+    assertExactOwnKeys(query, ['query'], 'query');
+    requireEnumerableProbabilityField(query, 'query', 'query');
+    return { query: kind };
+  }
+  if (kind === 'probability_of' || kind === 'cumulative_probability') {
+    assertExactOwnKeys(query, ['query', 'outcome'], 'query');
+    requireEnumerableProbabilityField(query, 'query', 'query');
+    requireEnumerableProbabilityField(query, 'outcome', 'query');
+    return {
+      query: kind,
+      outcome: requireBigInt(query.outcome, 'query.outcome', 0n, U128_MAX),
+    };
+  }
+  throw new TypeError('query.query must be probability_of, cumulative_probability, or expectation');
+}
+
+function roundingConfigToProbabilityWire(value) {
+  if (value === undefined) return undefined;
+  const config = requireObject(value, 'rounding');
+  rejectUnknownProbabilityOwnKeys(config, ['mode', 'convention', 'minimumMagnitude'], 'rounding');
+  for (const key of Reflect.ownKeys(config)) {
+    requireEnumerableProbabilityField(config, key, 'rounding');
+  }
+  const modeValue = Object.hasOwn(config, 'mode') ? config.mode : undefined;
+  const conventionValue = Object.hasOwn(config, 'convention') ? config.convention : undefined;
+  const mode = modeValue === undefined ? 'half_up' : modeValue;
+  const convention = conventionValue === undefined ? 'magnitude' : conventionValue;
+  const wireMode = typeof mode === 'string' && Object.hasOwn(MODE_TO_WIRE, mode)
+    ? MODE_TO_WIRE[mode]
+    : undefined;
+  const wireConvention = typeof convention === 'string' && Object.hasOwn(CONVENTION_TO_WIRE, convention)
+    ? CONVENTION_TO_WIRE[convention]
+    : undefined;
+  if (wireMode === undefined) {
+    throw new TypeError('rounding.mode must be down, up, half_down, or half_up');
+  }
+  if (wireConvention === undefined) {
+    throw new TypeError('rounding.convention must be directional or magnitude');
+  }
+  const minimumValue = Object.hasOwn(config, 'minimumMagnitude')
+    ? config.minimumMagnitude
+    : undefined;
+  let minimumMagnitude = null;
+  if (minimumValue !== undefined && minimumValue !== null) {
+    minimumMagnitude = requireBigInt(minimumValue, 'rounding.minimumMagnitude', 0n, U128_MAX);
+  }
+  return {
+    mode: wireMode,
+    convention: wireConvention,
+    minimum_magnitude: minimumMagnitude,
+  };
+}
+
+function explodingDieProbabilityResultFromWire(value, query) {
+  const result = requireObject(value, 'WASM exploding-die probability result');
+  assertExactKeys(result, ['probability_version', 'range', 'value'], 'WASM exploding-die probability result');
+  if (result.probability_version !== 1) {
+    throw new Error('WASM probability result version is unsupported');
+  }
+  const range = requireObject(result.range, 'WASM exploding-die probability range');
+  assertExactKeys(range, ['minimum', 'maximum'], 'WASM exploding-die probability range');
+  const minimum = parseCanonicalUnsigned(range.minimum, 'range.minimum', U128_MAX);
+  if (minimum !== 1n || range.maximum !== null) {
+    throw new Error('WASM returned an invalid unbounded exploding-die range');
+  }
+  const fraction = probabilityFractionFromWire(
+    result.value,
+    'value',
+    query === 'expectation',
+  );
+  return Object.freeze({
+    probability_version: 1,
+    range: Object.freeze({ minimum, maximum: null }),
+    value: fraction,
+  });
 }
 
 const FDN_TRACE_ENTRY_KINDS = new Set([
@@ -1816,6 +1967,32 @@ export async function createFourFaamDiceEngine(source) {
         0n,
         BigInt(plannedFaces.faces.length - 1),
       );
+    },
+    /** Analyze the exact finite FDN scalar distribution without sampling. */
+    probabilityFiniteExpression(expression, rounding, limits) {
+      const expressionFields = finiteExpressionInputToWire(expression, encoder);
+      const roundingValue = roundingConfigToProbabilityWire(rounding);
+      const fields = { ...expressionFields };
+      if (roundingValue !== undefined) fields.rounding = roundingValue;
+      const result = probabilityRequest('probability_finite_expression', fields, limits);
+      return finiteProbabilityResultFromWire(
+        result,
+        exactRationalFromWire,
+        undefined,
+        undefined,
+        exactRationalCompare,
+      );
+    },
+    /** Query the canonical analytical law for one supported unbounded exploding die. */
+    probabilityExplodingDie(die, query, limits) {
+      const dieFields = explodingDieInputToWire(die, encoder);
+      const queryFields = explodingDieQueryToWire(query);
+      const result = probabilityRequest(
+        'probability_exploding_die',
+        { ...dieFields, ...queryFields },
+        limits,
+      );
+      return explodingDieProbabilityResultFromWire(result, queryFields.query);
     },
     /** Parse an FDN v1 expression and return its canonical core-formatted notation. */
     formatExpression(source) {
