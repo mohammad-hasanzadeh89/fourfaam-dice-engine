@@ -621,6 +621,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5A worker `ffdf2f2b-f94a-4d4` dispatched from `85df74bceb637bad13b13c20dcd4c8aa9ca9a636` (isolated detached checkout and Luna Max transcript confirmed). Four universal JS/TS methods and common exact probability marshalling; actual Node smoke and strict TypeScript in both optional-property modes. No Rust, docs, Firefox/native parity, other probability bindings or benchmark assigned in this slice.
 
+- P09-H5A isolated Luna Max worker `ffdf2f2b-f94a-4d4` saved `0001843` → `ca651f97749904be4a0495edb161a0744fa97b42` (four authorized JS/TS files). Coordinator locked/offline release WASM, actual Node v26.13.0 smoke, strict TS 5.9.3 both optional modes, syntax, diff and unchanged protected sources passed (`/tmp/fourfaam-p09-h5a.C8Jt6o`); artifact SHA-256 unchanged from H4B. Final isolated Luna Max reviewer `397b1963-490a-4e9` at candidate; not closed pending report. H5B scalar and analytical JS/TS contract prepared in task record, with dependent dispatch after H5A review.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
