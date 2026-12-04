@@ -515,6 +515,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F1 repair 1 `2eb3b19` → `e48a3f3` (`ab50d6e3-b225-422`, verified isolated Luna Max). `ProfilePreflight::evaluate_with_meter` now uses a scoped projection returning `Result<Result<T,E>, ProfileAnalysisError>`; a private guard ties retained-vector release to the acquiring meter after dropping storage, including projection error/unwind. Coordinator reran 8 mixed metering units, 282 workspace tests, strict workspace/mixed/expressions-only Clippy, strict mixed Rustdoc, fmt/diff/protected and bare mixed WASM compile: all passed (`/tmp/fourfaam-p09-f1-r1.R7qYxg`). Allocator-induced failure and unreachable reserve replacement not directly probed. Three temporary stranded-entry warnings suppressed narrowly until F2 wiring; remove in F2. Independent reviewer `cee9830d-efd0-49d` dispatched at exact candidate in separate detached worktree; F1 closure awaits result.
 
+- P09-F1 closed at `e48a3f3` after read-only independent reviewer `cee9830d-efd0-49d` confirmed the scoped release fix and no remaining blocker; 8 mixed meter tests plus full default and mixed (`std,expressions,probability`) package suites, strict mixed Clippy, fmt/diff passed independently. See D037; ordinary APIs unchanged. F2 contract recorded in `task/09-probability.md`, including ordered fixed-size scalar keys and exact sample pool prefix failure handling; F1 is not acceptance of Phase 9.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
