@@ -692,6 +692,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P10-C closed at `fe7623d128b2af08519558b5a369f222df31a661`: isolated Luna Max reviewer `0a868c18-440e-4bc` independently ran positive/repeat/negative/forced Node failure cases against the release WASM, Bash syntax and checksum validation. Confirmed private distinct children, cleanup on failure, untouched inputs/sentinel, seven payload files with notices and deterministic manifest SHA-256 `d5c8d2a0d8a8b2b426fd33bc7d31497aa248e0b52a0eb16b18355f054b5e6801`, staged wrapper ABI v1, no npm metadata or placeholder license. Non-distributable stage only. P10-D remains pending.
 
+- P10-D worker `3c8e0f8e-2a02-46b` saved `a547990`, integrated as `ad25585` (only `.github/workflows/release-validation.yml`). Coordinator validated YAML with PyYAML BaseLoader, dispatch-only/contents-read, 12 defined native matrix jobs, eight Bash blocks via `bash -n`, and locally ran three sampling and two RNG feature-preset golden test invocations locked/offline (`/tmp/fourfaam-p10d.5ehAfg`). Independent reviewer `95f935ef-9c6f-4ae` pending. Defined jobs are not platform test results and were not remotely executed; no CI, audit, or publication claim.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
