@@ -613,6 +613,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H4A repair 2 `43c05391-18c1-40b` (verified isolated Luna Max) saved `7285465` → candidate `cc984cb390d590ed6f72346ae547754d15b1bcc3`. Only the two wrapper test fixtures changed: checked all 1,024 ordered `2d32` rows with mass `1/1024` before proving >65,536 bytes and a no-result fallback; the repeated-wide-face AST profile fits the transport but its canonical source exceeds the default parser cap. Coordinator locked/offline wrapper/workspace/isolated expressions/isolated expressions+probability+serde passed 70/503/168/411, strict workspace and expressions Clippy, strict workspace Rustdoc, fmt/diff/protected including lock, and bare release WASM passed (`/tmp/fourfaam-p09-h4a-final.4821Ym`; WASM SHA-256 `f6c1a1e3d290f03d6b9542d19677755967e14a155e1043e974b2e1131cff573d`). Final review `b0f6d633-ffe0-4a3` hit zero-turn `UND_ERR_CONNECT_TIMEOUT`; isolated Luna Max retry `4486d9f6-aed6-44d` at exact candidate. H4A awaits independent final review; no runtime claim.
 
+- P09-H4A closed at `cc984cb390d590ed6f72346ae547754d15b1bcc3` (D045). Independent final reviewer `4486d9f6-aed6-44d` verified isolated Luna Max and the exact candidate; no blockers. Workspace/wrapper 70/70 wrapper tests, fmt/diff, strict wrapper Clippy, and bare release target check passed. Confirmed checked ID lookup, opaque source-cap regression, full 1,024-row PMF before fixed buffer overflow, and docs/legacy behavior. Coordinator counts and checksum above. H4B follows using the settled typed statistics contract; Phase 9 remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
