@@ -686,6 +686,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P10-A independent preflight `265748d8-edad-471` at `3caa8f5`: isolated Luna Max reviewer passed core `cargo package --locked --offline --list` and verified offline packaging (111 files, 2.2 MiB / 401.4 KiB compressed); archive lacks final MIT, notices, README and project docs. Private wrapper file list succeeds, wrapper Cargo package exits 101 on unversioned core path dependency (not a required distribution form). Fresh release WASM build and actual Node smoke pass. No npm metadata/lockfile or automated audit tooling; local `cargo deny check --all-features` exits 101; no Git remote or remote CI evidence; Linux ARM64/Windows/macOS lack runtime evidence. Owner attribution/npm identity and publication are reserved. Continue independent local documentation and name-neutral staging before treating external requirements as blockers. No publish, package-ready, or unsupported-platform claims.
 
+- P10-B closed at `19b2dcd` (worker `4feacd7d-3b8c-4be`, retained `1a95613`): README status and versioned compatibility/release evidence updated. Coordinator checked scoped diff, relative links and version constants; isolated reviewer `f479c93b-e7ba-464` found no actionable inaccuracies against Phase 9 and P10-A evidence. No code change or broad platform/compliance claim. Independent P10-C staging worker `05dc8dc7-e1b8-482` at `28270c9` and P10-D workflow-definition worker `3c8e0f8e-2a02-46b` at `0f2d5ca` remain pending. No remote execution authorized by these tasks.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
