@@ -481,6 +481,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - D2A guide `c983a9b` integrated at `7a5d42a` (only guide change from preceding `dev`); coordinator verified D2A source/test identity, diff hygiene, and reran 18 focused tests successfully. Guide polish `0627aee7-590e-41b` is isolated at `7a5d42a` to preserve the finite/infinite API distinction and document D1 versus D2A no-op shortcuts accurately; an earlier launch on pre-guide `c97067c` exited without edits. Disjoint D2B oracle-only preparation `b067b8e4-f465-433` dispatched in a separate detached checkout at `7a5d42a`; no D2B production or Phase 9 acceptance yet.
 
+- **P09-E2D2A closed**, D034: independently reviewed source `7972570c2397fb194b102f9b1b3110ee85adf07d`; guide-only correction `aca0463` integrated at `11e84552944cbf8a9f25786fe57f9832cdbe91c8`. Final `git diff --check`, verification of source/tests/manifests/lock/spec/license-template identity with the reviewed candidate, and formatting check exited 0; the 18 focused tests were rerun after guide integration and the private exact-cap overlap regression also passed independently of the reported group. No production repair used, no benchmark or runtime WASM claim, and the remaining phase gates are not accepted. D2B oracle-only worker `b067b8e4-f465-433` confirmed OpenAI Luna Max and isolation; production will follow committed test preparation.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
