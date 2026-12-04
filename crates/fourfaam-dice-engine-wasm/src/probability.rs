@@ -15,9 +15,11 @@ use serde::{Deserialize, Serialize, Serializer};
 use super::{ABI_VERSION, ErrorBody, OptionalRawValue, Response};
 
 mod expression;
+mod profile;
 mod universal;
 
 pub(super) use expression::{ExplodingDieSuccessResponse, FiniteExpressionSuccessResponse};
+pub(super) use profile::FiniteProfileSuccessResponse;
 pub(super) use universal::ProbabilitySuccessResponse as UniversalProbabilitySuccessResponse;
 
 const PROBABILITY_VERSION: u32 = 1;
@@ -215,6 +217,10 @@ pub(super) fn execute_finite_expression(input: &[u8]) -> Response {
 
 pub(super) fn execute_exploding_die(input: &[u8]) -> Response {
     expression::execute_exploding_die(input)
+}
+
+pub(super) fn execute_finite_profile(input: &[u8]) -> Response {
+    profile::execute(input)
 }
 
 pub(super) fn execute(input: &[u8]) -> Response {

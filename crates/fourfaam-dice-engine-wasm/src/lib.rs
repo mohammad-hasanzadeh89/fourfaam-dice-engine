@@ -290,6 +290,7 @@ enum Response {
     UniversalProbabilitySuccess(probability::UniversalProbabilitySuccessResponse),
     FiniteExpressionProbabilitySuccess(probability::FiniteExpressionSuccessResponse),
     ExplodingDieProbabilitySuccess(probability::ExplodingDieSuccessResponse),
+    FiniteProfileProbabilitySuccess(probability::FiniteProfileSuccessResponse),
     Failure(FailureResponse),
 }
 
@@ -581,6 +582,7 @@ fn execute_json(input: &[u8]) -> Response {
         "probability_standard_dice" => probability::execute(input),
         "probability_finite_expression" => probability::execute_finite_expression(input),
         "probability_exploding_die" => probability::execute_exploding_die(input),
+        "probability_finite_profile" => probability::execute_finite_profile(input),
         "probability_numeric_faces"
         | "probability_weighted_numeric_dice"
         | "probability_weighted_face_positions" => {
@@ -1499,6 +1501,7 @@ impl Buffers {
                         | Response::UniversalProbabilitySuccess(_)
                         | Response::FiniteExpressionProbabilitySuccess(_)
                         | Response::ExplodingDieProbabilitySuccess(_)
+                        | Response::FiniteProfileProbabilitySuccess(_)
                 ) =>
             {
                 let resource_limit = Response::failure(

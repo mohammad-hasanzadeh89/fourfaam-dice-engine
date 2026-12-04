@@ -27,7 +27,7 @@ pub(super) struct TransportError {
 }
 
 impl TransportError {
-    const fn new(code: &'static str, message: &'static str) -> Self {
+    pub(super) const fn new(code: &'static str, message: &'static str) -> Self {
         Self { code, message }
     }
 }
@@ -71,7 +71,7 @@ struct IntegerRangeWire {
 }
 
 #[derive(Debug)]
-enum OwnedInputValue {
+pub(super) enum OwnedInputValue {
     Integer(i128),
     IntegerList(Vec<i128>),
     Boolean(bool),
@@ -80,7 +80,7 @@ enum OwnedInputValue {
 }
 
 impl OwnedInputValue {
-    fn as_input_value(&self) -> InputValue<'_> {
+    pub(super) fn as_input_value(&self) -> InputValue<'_> {
         match self {
             Self::Integer(value) => InputValue::Integer(*value),
             Self::IntegerList(values) => InputValue::IntegerList(values),
@@ -205,7 +205,7 @@ fn check_request_header(
     Ok(())
 }
 
-fn decode_profile(profile_json: &str) -> Result<Profile, TransportError> {
+pub(super) fn decode_profile(profile_json: &str) -> Result<Profile, TransportError> {
     if profile_json.len() > MAX_PROFILE_JSON_BYTES {
         return Err(TransportError::new(
             "resource_limit_exceeded",
@@ -305,7 +305,7 @@ fn decode_inputs(
     Ok(owned)
 }
 
-fn matches_input_type(input_type: InputType, value: &OwnedInputValue) -> bool {
+pub(super) fn matches_input_type(input_type: InputType, value: &OwnedInputValue) -> bool {
     matches!(
         (input_type, value),
         (InputType::Integer, OwnedInputValue::Integer(_))
@@ -379,7 +379,7 @@ fn decode_bindings(
     Ok(bindings)
 }
 
-fn parse_i128(value: &str, error_code: &'static str) -> Result<i128, TransportError> {
+pub(super) fn parse_i128(value: &str, error_code: &'static str) -> Result<i128, TransportError> {
     if !canonical_signed_decimal(value) {
         return Err(TransportError::new(
             error_code,
