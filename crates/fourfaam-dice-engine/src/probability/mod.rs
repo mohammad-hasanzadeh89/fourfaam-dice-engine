@@ -438,13 +438,38 @@ impl<T: Ord> FinitePmf<T> {
         let raw_vector_memory = vector_storage_estimate::<(T, ExactProbability)>(raw.capacity())?;
         let mut aggregated: Vec<(T, ExactProbability)> = Vec::new();
         let mut output_mass_memory = 0_u64;
-        for (outcome, mass) in raw {
+        let mut raw = raw.into_iter();
+        while let Some((outcome, mass)) = raw.next() {
             tracker.checkpoint()?;
-            if mass.is_zero() {
-                continue;
-            }
+            let mass_memory = rational_storage_estimate(mass.numer().bits(), mass.denom().bits())?;
+            raw_mass_memory = raw_mass_memory.checked_sub(mass_memory).ok_or(
+                ProbabilityError::ArithmeticOverflow {
+                    operation: "moving a finite PMF input mass to aggregation",
+                },
+            )?;
             let aggregated_vector_memory =
                 vector_storage_estimate::<(T, ExactProbability)>(aggregated.capacity())?;
+            tracker.observe_live_memory(pmf_builder_live_memory(
+                failure_memory,
+                raw_mass_memory,
+                raw_vector_memory,
+                output_mass_memory,
+                aggregated_vector_memory,
+                mass_memory,
+            )?)?;
+
+            if mass.is_zero() {
+                drop((outcome, mass));
+                tracker.observe_live_memory(pmf_builder_live_memory(
+                    failure_memory,
+                    raw_mass_memory,
+                    raw_vector_memory,
+                    output_mass_memory,
+                    aggregated_vector_memory,
+                    0,
+                )?)?;
+                continue;
+            }
             if let Some((previous_outcome, previous_mass)) = aggregated.last_mut() {
                 tracker.checkpoint()?;
                 tracker.charge_operations(1)?;
@@ -456,22 +481,23 @@ impl<T: Ord> FinitePmf<T> {
                     let sum = checked_add(previous_mass, &mass, tracker)?;
                     let new_memory =
                         rational_storage_estimate(sum.numer().bits(), sum.denom().bits())?;
-                    output_mass_memory = output_mass_memory
+                    let updated_output_memory = output_mass_memory
                         .checked_sub(old_memory)
                         .and_then(|bytes| bytes.checked_add(new_memory))
                         .ok_or(ProbabilityError::ArithmeticOverflow {
                             operation: "updating aggregated PMF memory estimate",
                         })?;
-                    let current_memory = failure_memory
-                        .checked_add(raw_mass_memory)
-                        .and_then(|bytes| bytes.checked_add(raw_vector_memory))
-                        .and_then(|bytes| bytes.checked_add(output_mass_memory))
-                        .and_then(|bytes| bytes.checked_add(aggregated_vector_memory))
-                        .ok_or(ProbabilityError::ArithmeticOverflow {
-                            operation: "estimating duplicate PMF aggregation storage",
-                        })?;
-                    tracker.observe_live_memory(current_memory)?;
+                    drop((outcome, mass));
                     *previous_mass = sum;
+                    output_mass_memory = updated_output_memory;
+                    tracker.observe_live_memory(pmf_builder_live_memory(
+                        failure_memory,
+                        raw_mass_memory,
+                        raw_vector_memory,
+                        output_mass_memory,
+                        aggregated_vector_memory,
+                        0,
+                    )?)?;
                     continue;
                 }
             }
@@ -484,19 +510,19 @@ impl<T: Ord> FinitePmf<T> {
                         operation: "counting finite PMF result entries",
                     })?;
             tracker.check_distribution_entries(next_entries)?;
-            let mass_memory = rational_storage_estimate(mass.numer().bits(), mass.denom().bits())?;
             output_mass_memory = output_mass_memory.checked_add(mass_memory).ok_or(
                 ProbabilityError::ArithmeticOverflow {
                     operation: "estimating aggregated PMF masses",
                 },
             )?;
-            let base_memory = failure_memory
-                .checked_add(raw_mass_memory)
-                .and_then(|bytes| bytes.checked_add(raw_vector_memory))
-                .and_then(|bytes| bytes.checked_add(output_mass_memory))
-                .ok_or(ProbabilityError::ArithmeticOverflow {
-                    operation: "estimating aggregated PMF storage",
-                })?;
+            let base_memory = pmf_builder_live_memory(
+                failure_memory,
+                raw_mass_memory,
+                raw_vector_memory,
+                output_mass_memory,
+                0,
+                0,
+            )?;
             reserve_vector(
                 &mut aggregated,
                 next_entries,
@@ -505,6 +531,12 @@ impl<T: Ord> FinitePmf<T> {
                 tracker,
             )?;
             aggregated.push((outcome, mass));
+        }
+        drop(raw);
+        if raw_mass_memory != 0 {
+            return Err(ProbabilityError::AnalysisInvariant {
+                description: "finite PMF input mass accounting did not drain",
+            });
         }
 
         // The raw input vector and its values have now been dropped. Validation
@@ -589,6 +621,32 @@ impl<T: Ord> FinitePmf<T> {
     pub(super) fn row_at(&self, index: usize) -> Option<(&T, &ExactProbability)> {
         self.rows.get(index).map(|(outcome, mass)| (outcome, mass))
     }
+}
+
+fn pmf_builder_live_memory(
+    failure_memory: u64,
+    raw_mass_memory: u64,
+    raw_vector_memory: u64,
+    output_mass_memory: u64,
+    aggregated_vector_memory: u64,
+    current_mass_memory: u64,
+) -> Result<u64, ProbabilityError> {
+    let mut total = 0_u64;
+    for component in [
+        failure_memory,
+        raw_mass_memory,
+        raw_vector_memory,
+        output_mass_memory,
+        aggregated_vector_memory,
+        current_mass_memory,
+    ] {
+        total = total
+            .checked_add(component)
+            .ok_or(ProbabilityError::ArithmeticOverflow {
+                operation: "estimating live finite PMF builder storage",
+            })?;
+    }
+    Ok(total)
 }
 
 /// Normalize untrusted public BigRational values before any ratio operation.

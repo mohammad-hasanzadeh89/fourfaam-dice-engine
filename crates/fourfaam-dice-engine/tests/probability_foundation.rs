@@ -284,6 +284,57 @@ fn vector_memory_preflight_includes_actual_capacities_and_both_live_buffers() {
 }
 
 #[test]
+fn builder_live_memory_tracks_zero_duplicate_and_growing_distinct_rows() {
+    fn build(limits: ProbabilityLimits) -> Result<FinitePmf<i32>, ProbabilityError> {
+        FinitePmf::try_new(
+            [
+                (0, q(0, 1)),
+                (1, q(1, 16)),
+                (1, q(1, 16)),
+                (2, q(1, 8)),
+                (3, q(1, 4)),
+                (4, q(1, 4)),
+                (5, q(1, 4)),
+            ],
+            q(0, 1),
+            limits,
+            ProbabilityControl::new(),
+        )
+    }
+
+    let pmf = build(ProbabilityLimits::unlimited()).unwrap();
+    assert_eq!(
+        pmf.rows()
+            .map(|(value, mass)| (*value, mass.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (1, q(1, 8)),
+            (2, q(1, 8)),
+            (3, q(1, 4)),
+            (4, q(1, 4)),
+            (5, q(1, 4)),
+        ]
+    );
+    let peak = pmf.usage().peak_estimated_memory_bytes;
+    assert!(build(ProbabilityLimits {
+        max_estimated_memory_bytes: Some(peak),
+        ..ProbabilityLimits::unlimited()
+    })
+    .is_ok());
+    assert!(matches!(
+        build(ProbabilityLimits {
+            max_estimated_memory_bytes: Some(peak - 1),
+            ..ProbabilityLimits::unlimited()
+        }),
+        Err(ProbabilityError::BudgetExceeded {
+            resource: ProbabilityResource::EstimatedMemoryBytes,
+            limit,
+            attempted,
+        }) if limit == peak - 1 && attempted == peak
+    ));
+}
+
+#[test]
 fn progress_can_cancel_and_deadlines_use_only_the_supplied_clock() {
     let mut seen = 0;
     let mut on_progress = |progress: ProbabilityProgress| {
