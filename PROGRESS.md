@@ -665,6 +665,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H7A build continuation `44f8f6f7-ef36-409` saved `2dce833`, integrated as `623e537` (only assertion operand type). Coordinator release benchmark, strict example Clippy, fmt and diff checks passed (`/tmp/fourfaam-p09-h7a.aUOqJf`). Actual successful bounded composition had two rows with masses `1/4,3/4`; ordered profile 1,024 rows; d2 mass `1/2^129`; TD14 expectations `54805/648`, `52085/648`; zero-entry cap rejected with limit 0, attempt 6. Independent review `a0e21913-1b41-4f0` at that candidate pending. Disjoint P09-H7B worker `8e29a5aa-31e6-479` at `0543590` is implementing standalone official Node/WASM timing.
 
+- P09-H6B closed at `2f877a9a9916c769ebb4a0683b37f15fda37fdf8`. Isolated Luna Max reviewer `20923250-3828-4d9` found no actionable blocker; independently rebuilt release WASM, reproduced byte-identical native manifest, and ran actual Node v26.13.0 and headless Firefox 160.0.1 across 15 cases/eight operations. Confirmed zero WASM imports (2,462,028 bytes), same-instance oversized-response recovery, legacy sentinel, bounded local browser lifecycle, syntax and diff checks. Reviewer report `/tmp/review-p09-h6b-firefox-report.json`. This verifies only local Linux x86-64 browser/Node runtimes, not Android or other OS/browser runtimes.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
