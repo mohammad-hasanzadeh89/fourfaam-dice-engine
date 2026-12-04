@@ -273,8 +273,6 @@ pub(crate) fn preflight<'p, 'a>(
 }
 
 #[cfg(feature = "probability")]
-// P09-F2 reaches this only through the metered profile preflight wrapper.
-#[allow(dead_code)]
 pub(crate) fn preflight_with_meter<'p, 'a>(
     profile: &'p Profile,
     inputs: &'a [InputValue<'a>],

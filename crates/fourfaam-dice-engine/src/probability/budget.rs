@@ -121,14 +121,25 @@ impl<'a> ProbabilityTracker<'a> {
         &mut self,
         count: usize,
     ) -> Result<(), ProbabilityError> {
-        self.observe_count(
-            count,
-            self.limits.max_intermediate_states,
+        let attempted = u64::try_from(count).map_err(|_| ProbabilityError::ArithmeticOverflow {
+            operation: "converting a probability state count to u64",
+        })?;
+        self.check_intermediate_state_count(attempted)
+    }
+
+    /// Check a previously checked cardinality without narrowing it through the
+    /// host's `usize` representation.
+    pub(crate) fn check_intermediate_state_count(
+        &mut self,
+        attempted: u64,
+    ) -> Result<(), ProbabilityError> {
+        check_cap(
             ProbabilityResource::IntermediateStates,
-            |usage, attempted| {
-                usage.peak_intermediate_states = usage.peak_intermediate_states.max(attempted);
-            },
-        )
+            self.limits.max_intermediate_states,
+            attempted,
+        )?;
+        self.usage.peak_intermediate_states = self.usage.peak_intermediate_states.max(attempted);
+        Ok(())
     }
 
     fn observe_count(

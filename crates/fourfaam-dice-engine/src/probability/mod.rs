@@ -17,6 +17,8 @@ mod fdn_explosion_composed;
 #[cfg(feature = "expressions")]
 mod fdn_finite;
 #[cfg(feature = "expressions")]
+mod fdn_profile;
+#[cfg(feature = "expressions")]
 mod fdn_reroll;
 #[cfg(feature = "expressions")]
 mod fdn_reroll_ordered;
@@ -44,6 +46,8 @@ use crate::fdn::FdnError;
 
 #[cfg(feature = "expressions")]
 pub use self::fdn_finite::finite_expression;
+#[cfg(feature = "expressions")]
+pub use self::fdn_profile::{ProfileOutcome, ProfileScalar, finite_profile};
 pub use self::infinite::ExplodingStandardDie;
 pub use self::universal::{
     numeric_faces, standard_dice, weighted_face_positions, weighted_numeric_dice,
@@ -87,6 +91,8 @@ pub enum ProbabilityInvalidInput {
     MustBePositive,
     /// A required collection was empty.
     MustNotBeEmpty,
+    /// A requested profile output ID does not name a declared output.
+    InvalidOutputId,
     /// An exact division was attempted with a zero divisor.
     DivisionByZero,
     /// The supplied host clock moved backwards.
@@ -136,6 +142,9 @@ pub enum ProbabilityError {
     /// FDN expression validation rejected the supplied canonical AST.
     #[cfg(feature = "expressions")]
     Expression(FdnError),
+    /// Canonical profile preflight or a per-history profile work limit failed.
+    #[cfg(feature = "expressions")]
+    Profile(crate::fdn::profile::ProfileError),
     /// A canonical validated input violated an internal analysis invariant.
     AnalysisInvariant {
         /// Failed invariant description.
@@ -175,6 +184,13 @@ impl core::fmt::Display for ProbabilityError {
             #[cfg(feature = "expressions")]
             Self::Expression(error) => {
                 write!(formatter, "invalid FDN probability expression: {error}")
+            }
+            #[cfg(feature = "expressions")]
+            Self::Profile(error) => {
+                write!(
+                    formatter,
+                    "FDN probability profile analysis failed: {error}"
+                )
             }
             Self::AnalysisInvariant { description } => {
                 write!(

@@ -151,8 +151,6 @@ impl<'p, 'a> ProfilePreflight<'p, 'a> {
     /// capacity before returning `MeterInterrupted`; the adapter must retain
     /// its exact latched cause across that cleanup.
     #[cfg(feature = "probability")]
-    // P09-F2 is the production caller; remove this temporary allowance when wired.
-    #[allow(dead_code)]
     pub(crate) fn evaluate_with_meter<T, E>(
         self,
         bindings: &'a [SampleBinding<'a>],

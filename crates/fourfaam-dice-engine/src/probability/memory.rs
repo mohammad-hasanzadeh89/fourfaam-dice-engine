@@ -53,6 +53,30 @@ pub(crate) enum MemorySlot {
     ConditionalPower,
     #[cfg(feature = "expressions")]
     ConditionalNextDenominator,
+    #[cfg(feature = "expressions")]
+    ProfileAxes,
+    #[cfg(feature = "expressions")]
+    ProfileBindings,
+    #[cfg(feature = "expressions")]
+    ProfileOdometer,
+    #[cfg(feature = "expressions")]
+    ProfileRawFaces,
+    #[cfg(feature = "expressions")]
+    ProfileOutcomes,
+    #[cfg(feature = "expressions")]
+    ProfileCapture,
+    #[cfg(feature = "expressions")]
+    ProfilePreflightStates,
+    #[cfg(feature = "expressions")]
+    ProfilePreflightKnownValues,
+    #[cfg(feature = "expressions")]
+    ProfilePreflightStack,
+    #[cfg(feature = "expressions")]
+    ProfileEvaluationDerived,
+    #[cfg(feature = "expressions")]
+    ProfileEvaluationStack,
+    #[cfg(feature = "expressions")]
+    ProfileEvaluationOutputs,
     PmfResult,
 }
 
