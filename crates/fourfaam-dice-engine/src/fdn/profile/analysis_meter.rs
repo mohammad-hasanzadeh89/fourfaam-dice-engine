@@ -77,12 +77,19 @@ pub(crate) struct ProfileAllocationRelease {
 ///
 /// `charge_work` is called before the reported work. `before_allocation` is
 /// called before reserve and sees planned capacity plus any replacement
-/// overlap. `allocation_acquired` reconciles the plan with actual capacity
-/// after reserve; if it interrupts, the vector is dropped and released before
-/// returning. A failed reserve calls `allocation_cancelled`. `allocation_released`
-/// is called only after storage has been dropped. Return `false` only after
-/// latching the exact interruption in the adapter; this is the explicit
-/// sentinel contract used by downstream probability code.
+/// overlap. If it returns `false`, no reserve occurred and no acquire/release
+/// callback follows for that plan. After a successful reserve,
+/// `allocation_acquired` reconciles the plan with actual capacity. If it
+/// returns `false`, the owning vector is dropped and its actual capacity is
+/// released before returning; the adapter must preserve the precise latched
+/// cause during this rollback. A failed allocator reserve calls
+/// `allocation_cancelled` to undo the accepted plan, with no acquire/release
+/// event. `allocation_released` is called only after storage has been dropped.
+/// On successful evaluation, the probability-facing projection is scoped:
+/// the evaluator's retained vectors live only inside that call, and release
+/// events go to the same mutably borrowed meter before it returns. Return
+/// `false` only after latching the exact interruption in the adapter; this is
+/// the explicit sentinel contract used by downstream probability code.
 pub(crate) trait ProfileAnalysisMeter {
     /// Check and account work before it is performed.
     fn charge_work(&mut self, kind: ProfileAnalysisWorkKind, units: u64) -> bool;

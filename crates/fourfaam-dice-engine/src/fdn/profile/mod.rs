@@ -37,6 +37,12 @@ pub use error::{ProfileError, ProfileSamplingError, SampleBindingProblem};
 pub use pure::{ProfileEvaluation, ProfileValue};
 pub use sampling::{ProfileSampled, sample};
 
+/// Probability-only metered preflight over the canonical profile analyzer.
+/// The meter is borrowed for this call; any temporary allocations acquired
+/// before an interruption are dropped and released before the error returns.
+#[cfg(feature = "probability")]
+// P09-F2 is the production caller; remove this temporary allowance when wired.
+#[allow(dead_code)]
 pub(crate) fn preflight_with_meter<'p, 'a>(
     profile: &'p Profile,
     inputs: &'a [InputValue<'a>],

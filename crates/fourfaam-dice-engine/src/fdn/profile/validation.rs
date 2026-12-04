@@ -1,12 +1,10 @@
 //! Type/reference validation and no-RNG input/sample-shape preflight.
 
+use super::analysis_meter::{ProfileAnalysisError, ProfileAnalysisMeter, ProfileAnalysisWorkKind};
 use super::definition::{
     DerivedDefinition, InputDefinition, InputType, InputValue, IntegerRange, PreflightLimits,
     Profile, ProfileLimits, ProfilePreflight, PureOperation, SampleDeclaration, ValueRef,
     ValueType,
-};
-use super::analysis_meter::{
-    ProfileAnalysisError, ProfileAnalysisMeter, ProfileAnalysisWorkKind,
 };
 use super::error::ProfileError;
 
@@ -271,10 +269,12 @@ pub(crate) fn preflight<'p, 'a>(
     inputs: &'a [InputValue<'a>],
     limits: PreflightLimits,
 ) -> Result<ProfilePreflight<'p, 'a>, ProfileError> {
-    preflight_inner(profile, inputs, limits, None)
-        .map_err(ProfileAnalysisError::into_profile_error)
+    preflight_inner(profile, inputs, limits, None).map_err(ProfileAnalysisError::into_profile_error)
 }
 
+#[cfg(feature = "probability")]
+// P09-F2 reaches this only through the metered profile preflight wrapper.
+#[allow(dead_code)]
 pub(crate) fn preflight_with_meter<'p, 'a>(
     profile: &'p Profile,
     inputs: &'a [InputValue<'a>],
@@ -374,12 +374,7 @@ fn preflight_inner<'p, 'a>(
     // Charge the unavoidable sample-membership checks and use the same bounded
     // pure-operation semantics as evaluation to prove input-only failures and
     // the minimum work required by every necessarily demanded output.
-    let minimum_work = super::pure::preflight_work_metered(
-        profile,
-        inputs,
-        work_limit,
-        meter,
-    )?;
+    let minimum_work = super::pure::preflight_work_metered(profile, inputs, work_limit, meter)?;
     Ok(ProfilePreflight {
         profile,
         inputs,

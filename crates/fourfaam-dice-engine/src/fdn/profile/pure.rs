@@ -135,46 +135,64 @@ impl<'p, 'a> ProfilePreflight<'p, 'a> {
         evaluate_preflight(self, bindings)
     }
 
-    /// Internal probability-facing path over the same reusable preflight plan
-    /// and canonical evaluator. The returned owner releases retained capacity
-    /// only after its evaluation is dropped through `with_evaluation`.
-    pub(crate) fn evaluate_with_meter(
+    /// Run a synchronous, owned projection through the canonical evaluator.
+    ///
+    /// The projection observes the evaluation while its retained vectors are
+    /// live and must return owned data; it cannot return a borrow of evaluator
+    /// storage. Those vectors are dropped before this call reports their exact
+    /// releases to the same meter. This also happens when the projection
+    /// returns an error or unwinds. The meter remains mutably borrowed for the
+    /// whole scope, so another meter cannot be substituted for the acquiring
+    /// meter and cannot be used until all release events have completed.
+    ///
+    /// An allocation rejected by `before_allocation` was not acquired and is
+    /// not released. If `allocation_acquired` rejects after reserve succeeds,
+    /// this scope drops the newly allocated vector and reports its actual
+    /// capacity before returning `MeterInterrupted`; the adapter must retain
+    /// its exact latched cause across that cleanup.
+    #[cfg(feature = "probability")]
+    // P09-F2 is the production caller; remove this temporary allowance when wired.
+    #[allow(dead_code)]
+    pub(crate) fn evaluate_with_meter<T, E>(
         self,
         bindings: &'a [SampleBinding<'a>],
         meter: &mut dyn ProfileAnalysisMeter,
-    ) -> Result<ProfileMeteredEvaluation<'p, 'a>, ProfileAnalysisError> {
+        project: impl FnOnce(&ProfileEvaluation<'p, 'a>) -> Result<T, E>,
+    ) -> Result<Result<T, E>, ProfileAnalysisError> {
         let (evaluation, retained) = evaluate_preflight_inner(self, bindings, Some(meter))?;
-        Ok(ProfileMeteredEvaluation {
-            evaluation,
+        let guard = ProfileMeteredEvaluationGuard {
+            evaluation: Some(evaluation),
             retained,
-        })
+            meter,
+        };
+        let projected = project(
+            guard
+                .evaluation
+                .as_ref()
+                .expect("metered evaluation guard owns an evaluation"),
+        );
+        drop(guard);
+        Ok(projected)
     }
 }
 
-/// Private ownership handoff for the allocations retained by a successful
-/// metered evaluation. Call `with_evaluation` to copy any fixed projection,
-/// drop the evaluator-owned vectors, and then issue exact release events.
-pub(crate) struct ProfileMeteredEvaluation<'p, 'a> {
-    evaluation: ProfileEvaluation<'p, 'a>,
+/// Scoped owner for successful evaluator allocations. Its destructor drops the
+/// vectors before returning their retained capacity to the exact acquiring
+/// meter, including when a projection exits early or unwinds.
+#[cfg(feature = "probability")]
+struct ProfileMeteredEvaluationGuard<'m, 'p, 'a> {
+    evaluation: Option<ProfileEvaluation<'p, 'a>>,
     retained: [Option<ProfileAllocationRelease>; 2],
+    meter: &'m mut dyn ProfileAnalysisMeter,
 }
 
-impl ProfileMeteredEvaluation<'_, '_> {
-    pub(crate) fn with_evaluation<T>(
-        self,
-        meter: &mut dyn ProfileAnalysisMeter,
-        project: impl FnOnce(&ProfileEvaluation<'_, '_>) -> T,
-    ) -> T {
-        let Self {
-            evaluation,
-            retained,
-        } = self;
-        let result = project(&evaluation);
-        drop(evaluation);
-        for allocation in retained.into_iter().flatten() {
-            meter.allocation_released(allocation);
+#[cfg(feature = "probability")]
+impl Drop for ProfileMeteredEvaluationGuard<'_, '_, '_> {
+    fn drop(&mut self) {
+        drop(self.evaluation.take());
+        for allocation in self.retained.into_iter().flatten() {
+            self.meter.allocation_released(allocation);
         }
-        result
     }
 }
 
@@ -422,10 +440,13 @@ impl<'m> Work<'m> {
     }
 
     fn charge_local(&mut self, amount: u64) -> Result<(), ProfileAnalysisError> {
-        let attempted = self.used.checked_add(amount).ok_or(ProfileError::WorkLimit {
-            limit: self.limit,
-            attempted: u64::MAX,
-        })?;
+        let attempted = self
+            .used
+            .checked_add(amount)
+            .ok_or(ProfileError::WorkLimit {
+                limit: self.limit,
+                attempted: u64::MAX,
+            })?;
         if attempted > self.limit {
             return Err(ProfileError::WorkLimit {
                 limit: self.limit,
@@ -526,7 +547,10 @@ impl<'m> Work<'m> {
     }
 }
 
-fn capacity_bytes<T>(capacity: usize, collection: &'static str) -> Result<u64, ProfileAnalysisError> {
+fn capacity_bytes<T>(
+    capacity: usize,
+    collection: &'static str,
+) -> Result<u64, ProfileAnalysisError> {
     let bytes = capacity
         .checked_mul(core::mem::size_of::<T>())
         .and_then(|bytes| u64::try_from(bytes).ok())
@@ -871,7 +895,6 @@ fn preflight_eager_value<'a>(
     let result = apply_eager(operation, inputs, &[], known_values, &mut operation_work);
     let operation_units = operation_work.used;
     work.meter = operation_work.meter.take();
-    drop(operation_work);
     work.charge_local(operation_units)?;
     match result {
         Ok(value) => {
@@ -906,9 +929,7 @@ fn unknown_operation_work(
     work: &mut Work<'_>,
 ) -> Result<u64, ProfileAnalysisError> {
     match operation {
-        PureOperation::Sum { values } => {
-            Ok(preflight_list_length(*values, profile, inputs)?)
-        }
+        PureOperation::Sum { values } => Ok(preflight_list_length(*values, profile, inputs)?),
         PureOperation::Index { .. } => Ok(1),
         PureOperation::UniqueFrequency { values, .. } => {
             let length = preflight_list_length(*values, profile, inputs)?;
@@ -1620,5 +1641,586 @@ fn expect_list<'a>(value: ProfileValue<'a>) -> Result<&'a [i128], ProfileError> 
 fn type_invariant(_expected: ValueType) -> ProfileError {
     ProfileError::InvalidDefinition {
         reason: "statically validated profile value had an impossible runtime type",
+    }
+}
+
+#[cfg(all(test, feature = "probability", feature = "expressions"))]
+mod meter_tests {
+    extern crate std;
+
+    use alloc::rc::Rc;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use core::cell::RefCell;
+
+    use super::super::analysis_meter::{
+        ProfileAllocationAcquired, ProfileAllocationPlan, ProfileAllocationRelease,
+        ProfileAnalysisBuffer, ProfileAnalysisError, ProfileAnalysisMeter, ProfileAnalysisWorkKind,
+    };
+    use super::super::definition::ProfilePreflight;
+    use super::super::error::ProfileError;
+    use super::{ProfileEvaluation, ProfileValue};
+    use crate::fdn::parse;
+    use crate::fdn::profile::{
+        DecisionCase, InputType, InputValue, PreflightLimits, Profile, ProfileBuilder,
+        PureOperation, SampleBinding, ValueRef,
+    };
+
+    #[derive(Default)]
+    struct MeterState {
+        work: Vec<(ProfileAnalysisWorkKind, u64)>,
+        plans: Vec<ProfileAllocationPlan>,
+        acquired: Vec<ProfileAllocationAcquired>,
+        cancelled: Vec<ProfileAllocationPlan>,
+        released: Vec<ProfileAllocationRelease>,
+        active: Vec<ProfileAllocationRelease>,
+        live_bytes: u64,
+        reject_plan: Option<ProfileAnalysisBuffer>,
+        reject_acquired: Option<ProfileAnalysisBuffer>,
+        latched_cause: Option<&'static str>,
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingMeter {
+        state: Rc<RefCell<MeterState>>,
+    }
+
+    impl RecordingMeter {
+        fn work_units(&self, kind: ProfileAnalysisWorkKind) -> u64 {
+            self.state
+                .borrow()
+                .work
+                .iter()
+                .filter(|(recorded, _)| *recorded == kind)
+                .map(|(_, units)| *units)
+                .sum()
+        }
+
+        fn assert_released(&self) {
+            let state = self.state.borrow();
+            assert_eq!(state.live_bytes, 0);
+            assert!(state.active.is_empty());
+            assert_eq!(state.acquired.len(), state.released.len());
+            for allocation in &state.acquired {
+                assert!(state.released.iter().any(|release| {
+                    release.buffer == allocation.buffer
+                        && release.actual_capacity_bytes == allocation.actual_capacity_bytes
+                }));
+            }
+        }
+    }
+
+    impl ProfileAnalysisMeter for RecordingMeter {
+        fn charge_work(&mut self, kind: ProfileAnalysisWorkKind, units: u64) -> bool {
+            self.state.borrow_mut().work.push((kind, units));
+            true
+        }
+
+        fn before_allocation(&mut self, plan: ProfileAllocationPlan) -> bool {
+            let mut state = self.state.borrow_mut();
+            state.plans.push(plan);
+            if state.reject_plan == Some(plan.buffer) {
+                state.latched_cause = Some("planned allocation rejected");
+                false
+            } else {
+                true
+            }
+        }
+
+        fn allocation_acquired(&mut self, allocation: ProfileAllocationAcquired) -> bool {
+            let mut state = self.state.borrow_mut();
+            state.acquired.push(allocation);
+            state.live_bytes = state
+                .live_bytes
+                .saturating_sub(allocation.replaced_capacity_bytes)
+                .saturating_add(allocation.actual_capacity_bytes);
+            if allocation.replaced_capacity_bytes != 0 {
+                state
+                    .active
+                    .retain(|active| active.buffer != allocation.buffer);
+            }
+            state.active.push(ProfileAllocationRelease {
+                buffer: allocation.buffer,
+                actual_capacity_bytes: allocation.actual_capacity_bytes,
+            });
+            if state.reject_acquired == Some(allocation.buffer) {
+                state.latched_cause = Some("acquired allocation rejected");
+                false
+            } else {
+                true
+            }
+        }
+
+        fn allocation_cancelled(&mut self, plan: ProfileAllocationPlan) {
+            self.state.borrow_mut().cancelled.push(plan);
+        }
+
+        fn allocation_released(&mut self, allocation: ProfileAllocationRelease) {
+            let mut state = self.state.borrow_mut();
+            let index = state
+                .active
+                .iter()
+                .position(|active| *active == allocation)
+                .expect("release must match live capacity on the same meter");
+            state.active.remove(index);
+            state.live_bytes -= allocation.actual_capacity_bytes;
+            state.released.push(allocation);
+        }
+    }
+
+    fn profile_with_integer_and_sample() -> Profile {
+        let mut builder = ProfileBuilder::new("meter.tests", "integer-and-sample", 1).unwrap();
+        let number = builder.add_input("number", InputType::Integer).unwrap();
+        let sample = builder
+            .add_sample("faces", parse("2d[1,4,9]").unwrap())
+            .unwrap();
+        let doubled = builder
+            .add_derived(
+                "doubled",
+                PureOperation::Add {
+                    left: ValueRef::Input(number),
+                    right: ValueRef::Input(number),
+                },
+            )
+            .unwrap();
+        builder
+            .add_output("doubled", ValueRef::Derived(doubled))
+            .unwrap();
+        builder
+            .add_output("faces", ValueRef::SampleList(sample))
+            .unwrap();
+        builder.build().unwrap()
+    }
+
+    fn metered_preflight<'p, 'a>(
+        profile: &'p Profile,
+        inputs: &'a [InputValue<'a>],
+        limits: PreflightLimits,
+        meter: &mut dyn ProfileAnalysisMeter,
+    ) -> Result<ProfilePreflight<'p, 'a>, ProfileAnalysisError> {
+        super::super::preflight_with_meter(profile, inputs, limits, meter)
+    }
+
+    fn assert_live_evaluation(state: &Rc<RefCell<MeterState>>) {
+        let state = state.borrow();
+        assert!(state.live_bytes > 0);
+        assert!(
+            state.active.iter().any(|allocation| {
+                allocation.buffer == ProfileAnalysisBuffer::EvaluationDerived
+            })
+        );
+        assert!(
+            state.active.iter().any(|allocation| {
+                allocation.buffer == ProfileAnalysisBuffer::EvaluationOutputs
+            })
+        );
+        assert!(state.released.iter().all(|allocation| {
+            !matches!(
+                allocation.buffer,
+                ProfileAnalysisBuffer::EvaluationDerived | ProfileAnalysisBuffer::EvaluationOutputs
+            )
+        }));
+    }
+
+    #[test]
+    fn successful_scoped_projection_keeps_capacity_live_then_releases_to_acquiring_meter() {
+        let profile = profile_with_integer_and_sample();
+        let inputs = [InputValue::Integer(7)];
+        let raw = [1, 4];
+        let bindings = [SampleBinding::new(&raw)];
+        let mut meter = RecordingMeter::default();
+        let plan =
+            metered_preflight(&profile, &inputs, PreflightLimits::default(), &mut meter).unwrap();
+        let minimum = plan.minimum_work_units();
+        assert!(meter.work_units(ProfileAnalysisWorkKind::PreflightStructure) > 0);
+        assert!(meter.work_units(ProfileAnalysisWorkKind::PreflightMinimumWork) >= minimum);
+        assert_released_after_preflight(&meter);
+
+        let state = Rc::clone(&meter.state);
+        let projected = plan
+            .evaluate_with_meter(&bindings, &mut meter, |evaluation| {
+                assert_live_evaluation(&state);
+                Ok::<_, ()>(evaluation.outputs().to_vec())
+            })
+            .unwrap();
+        assert_eq!(
+            projected,
+            Ok(vec![
+                ProfileValue::Integer(14),
+                ProfileValue::IntegerList(&raw)
+            ])
+        );
+        assert!(meter.work_units(ProfileAnalysisWorkKind::EvaluationStructure) > 0);
+        assert_eq!(
+            meter.work_units(ProfileAnalysisWorkKind::EvaluationProfileUnits),
+            6
+        );
+        assert_released_after_preflight(&meter);
+        meter.assert_released();
+        assert!(meter.state.borrow().cancelled.is_empty());
+    }
+
+    fn assert_released_after_preflight(meter: &RecordingMeter) {
+        let state = meter.state.borrow();
+        assert!(state.active.iter().all(|allocation| !matches!(
+            allocation.buffer,
+            ProfileAnalysisBuffer::EvaluationDerived | ProfileAnalysisBuffer::EvaluationOutputs
+        )));
+    }
+
+    #[test]
+    fn projection_error_and_unwind_release_after_the_scoped_projection() {
+        let profile = profile_with_integer_and_sample();
+        let inputs = [InputValue::Integer(7)];
+        let raw = [1, 4];
+        let bindings = [SampleBinding::new(&raw)];
+
+        let mut error_meter = RecordingMeter::default();
+        let plan = metered_preflight(
+            &profile,
+            &inputs,
+            PreflightLimits::default(),
+            &mut error_meter,
+        )
+        .unwrap();
+        let state = Rc::clone(&error_meter.state);
+        let result = plan.evaluate_with_meter(&bindings, &mut error_meter, |_| {
+            assert_live_evaluation(&state);
+            Err::<(), _>("projection failed")
+        });
+        assert_eq!(result, Ok(Err("projection failed")));
+        error_meter.assert_released();
+
+        let mut panic_meter = RecordingMeter::default();
+        let plan = metered_preflight(
+            &profile,
+            &inputs,
+            PreflightLimits::default(),
+            &mut panic_meter,
+        )
+        .unwrap();
+        let state = Rc::clone(&panic_meter.state);
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = plan.evaluate_with_meter(&bindings, &mut panic_meter, |_| -> Result<(), ()> {
+                assert_live_evaluation(&state);
+                panic!("projection unwind")
+            });
+        }));
+        assert!(panic.is_err());
+        panic_meter.assert_released();
+    }
+
+    #[test]
+    fn allocation_rejections_preserve_cause_and_roll_back_actual_acquisitions() {
+        let profile = profile_with_integer_and_sample();
+        let inputs = [InputValue::Integer(7)];
+        let raw = [1, 4];
+        let bindings = [SampleBinding::new(&raw)];
+
+        let mut planned_preflight = RecordingMeter::default();
+        planned_preflight.state.borrow_mut().reject_plan =
+            Some(ProfileAnalysisBuffer::PreflightStates);
+        assert_eq!(
+            metered_preflight(
+                &profile,
+                &inputs,
+                PreflightLimits::default(),
+                &mut planned_preflight,
+            )
+            .unwrap_err(),
+            ProfileAnalysisError::MeterInterrupted
+        );
+        assert_eq!(
+            planned_preflight.state.borrow().latched_cause,
+            Some("planned allocation rejected")
+        );
+        assert!(planned_preflight.state.borrow().acquired.is_empty());
+        assert!(planned_preflight.state.borrow().released.is_empty());
+        assert!(planned_preflight.state.borrow().cancelled.is_empty());
+        planned_preflight.assert_released();
+
+        let mut planned_evaluation = RecordingMeter::default();
+        planned_evaluation.state.borrow_mut().reject_plan =
+            Some(ProfileAnalysisBuffer::EvaluationDerived);
+        let plan = profile
+            .preflight(&inputs, PreflightLimits::default())
+            .unwrap();
+        assert_eq!(
+            plan.evaluate_with_meter(&bindings, &mut planned_evaluation, |_| Ok::<_, ()>(())),
+            Err(ProfileAnalysisError::MeterInterrupted)
+        );
+        assert_eq!(
+            planned_evaluation.state.borrow().latched_cause,
+            Some("planned allocation rejected")
+        );
+        assert!(planned_evaluation.state.borrow().acquired.is_empty());
+        assert!(planned_evaluation.state.borrow().released.is_empty());
+        planned_evaluation.assert_released();
+
+        let mut acquired_preflight = RecordingMeter::default();
+        acquired_preflight.state.borrow_mut().reject_acquired =
+            Some(ProfileAnalysisBuffer::PreflightStates);
+        assert_eq!(
+            metered_preflight(
+                &profile,
+                &inputs,
+                PreflightLimits::default(),
+                &mut acquired_preflight,
+            )
+            .unwrap_err(),
+            ProfileAnalysisError::MeterInterrupted
+        );
+        assert_eq!(
+            acquired_preflight.state.borrow().latched_cause,
+            Some("acquired allocation rejected")
+        );
+        assert!(!acquired_preflight.state.borrow().acquired.is_empty());
+        acquired_preflight.assert_released();
+
+        let mut acquired_evaluation = RecordingMeter::default();
+        acquired_evaluation.state.borrow_mut().reject_acquired =
+            Some(ProfileAnalysisBuffer::EvaluationDerived);
+        let plan = profile
+            .preflight(&inputs, PreflightLimits::default())
+            .unwrap();
+        assert_eq!(
+            plan.evaluate_with_meter(&bindings, &mut acquired_evaluation, |_| Ok::<_, ()>(())),
+            Err(ProfileAnalysisError::MeterInterrupted)
+        );
+        assert_eq!(
+            acquired_evaluation.state.borrow().latched_cause,
+            Some("acquired allocation rejected")
+        );
+        assert!(!acquired_evaluation.state.borrow().acquired.is_empty());
+        acquired_evaluation.assert_released();
+    }
+
+    #[test]
+    fn sample_dependent_overflow_keeps_charged_work_and_releases_all_capacity() {
+        let mut builder = ProfileBuilder::new("meter.tests", "sample-overflow", 1).unwrap();
+        let sample = builder
+            .add_sample(
+                "faces",
+                parse("2d[1,170141183460469231731687303715884105727]").unwrap(),
+            )
+            .unwrap();
+        let sum = builder
+            .add_derived(
+                "sum",
+                PureOperation::Sum {
+                    values: ValueRef::SampleList(sample),
+                },
+            )
+            .unwrap();
+        builder.add_output("sum", ValueRef::Derived(sum)).unwrap();
+        let profile = builder.build().unwrap();
+        let raw = [i128::MAX, 1];
+        let bindings = [SampleBinding::new(&raw)];
+        let plan = profile.preflight(&[], PreflightLimits::default()).unwrap();
+        let mut meter = RecordingMeter::default();
+        assert_eq!(
+            plan.evaluate_with_meter(&bindings, &mut meter, |_| Ok::<_, ()>(())),
+            Err(ProfileAnalysisError::Profile(
+                ProfileError::ArithmeticOverflow {
+                    operation: "integer list sum"
+                }
+            ))
+        );
+        assert!(meter.work_units(ProfileAnalysisWorkKind::EvaluationProfileUnits) > 0);
+        assert!(
+            meter
+                .state
+                .borrow()
+                .acquired
+                .iter()
+                .any(|allocation| allocation.buffer == ProfileAnalysisBuffer::EvaluationDerived)
+        );
+        meter.assert_released();
+    }
+
+    #[test]
+    fn partial_custom_face_validation_charges_only_visited_membership_work() {
+        let mut builder = ProfileBuilder::new("meter.tests", "partial-custom-face", 1).unwrap();
+        let sample = builder
+            .add_sample("faces", parse("2d[1,4,9]").unwrap())
+            .unwrap();
+        builder
+            .add_output("faces", ValueRef::SampleList(sample))
+            .unwrap();
+        let profile = builder.build().unwrap();
+        let invalid = [1, 2];
+        let bindings = [SampleBinding::new(&invalid)];
+        let expected = profile
+            .preflight(&[], PreflightLimits::default())
+            .unwrap()
+            .evaluate(&bindings)
+            .unwrap_err();
+        assert_eq!(
+            expected,
+            ProfileError::InvalidSampleBinding {
+                sample: 0,
+                problem: super::super::error::SampleBindingProblem::FaceNotDeclared,
+                value: Some(2),
+            }
+        );
+
+        let mut meter = RecordingMeter::default();
+        let plan =
+            metered_preflight(&profile, &[], PreflightLimits::default(), &mut meter).unwrap();
+        assert_eq!(
+            plan.evaluate_with_meter(&bindings, &mut meter, |_| Ok::<_, ()>(())),
+            Err(ProfileAnalysisError::Profile(expected))
+        );
+        assert_eq!(
+            meter.work_units(ProfileAnalysisWorkKind::EvaluationProfileUnits),
+            6
+        );
+        assert!(meter.state.borrow().acquired.is_empty());
+        meter.assert_released();
+    }
+
+    #[test]
+    fn skipped_decision_branch_does_not_run_expensive_unique_frequency_work() {
+        let mut builder = ProfileBuilder::new("meter.tests", "lazy-branch", 1).unwrap();
+        let choose = builder.add_input("choose", InputType::Boolean).unwrap();
+        let fallback = builder
+            .add_input("fallback", InputType::OptionalInteger)
+            .unwrap();
+        let sample = builder.add_sample("faces", parse("3d6").unwrap()).unwrap();
+        let expensive = builder
+            .add_derived(
+                "frequency",
+                PureOperation::UniqueFrequency {
+                    values: ValueRef::SampleList(sample),
+                    minimum: 2,
+                },
+            )
+            .unwrap();
+        let decision = builder
+            .add_derived(
+                "decision",
+                PureOperation::Decision {
+                    cases: vec![DecisionCase {
+                        condition: ValueRef::Input(choose),
+                        result: ValueRef::Derived(expensive),
+                    }],
+                    fallback: ValueRef::Input(fallback),
+                },
+            )
+            .unwrap();
+        builder
+            .add_output("decision", ValueRef::Derived(decision))
+            .unwrap();
+        let profile = builder.build().unwrap();
+        let inputs = [
+            InputValue::Boolean(false),
+            InputValue::OptionalInteger(Some(17)),
+        ];
+        let raw = [1, 2, 3];
+        let bindings = [SampleBinding::new(&raw)];
+        let mut meter = RecordingMeter::default();
+        let plan =
+            metered_preflight(&profile, &inputs, PreflightLimits::default(), &mut meter).unwrap();
+        let result = plan
+            .evaluate_with_meter(&bindings, &mut meter, |evaluation| {
+                assert_eq!(evaluation.derived_value(expensive), None);
+                Ok::<_, ()>(evaluation.outputs().first().copied())
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result, Some(ProfileValue::OptionalInteger(Some(17))));
+        assert!(meter.work_units(ProfileAnalysisWorkKind::EvaluationProfileUnits) < 13);
+        meter.assert_released();
+    }
+
+    #[test]
+    fn preflight_charges_structure_minimum_and_eager_work_and_rejects_expensive_minimum() {
+        let profile = profile_with_integer_and_sample();
+        let inputs = [InputValue::Integer(8)];
+        let mut meter = RecordingMeter::default();
+        let plan =
+            metered_preflight(&profile, &inputs, PreflightLimits::default(), &mut meter).unwrap();
+        assert!(plan.minimum_work_units() > 0);
+        assert!(meter.work_units(ProfileAnalysisWorkKind::PreflightStructure) > 0);
+        assert!(meter.work_units(ProfileAnalysisWorkKind::PreflightMinimumWork) > 0);
+        meter.assert_released();
+
+        let mut builder = ProfileBuilder::new("meter.tests", "unique-minimum", 1).unwrap();
+        let sample = builder.add_sample("faces", parse("3d6").unwrap()).unwrap();
+        let unique = builder
+            .add_derived(
+                "frequency",
+                PureOperation::UniqueFrequency {
+                    values: ValueRef::SampleList(sample),
+                    minimum: 2,
+                },
+            )
+            .unwrap();
+        builder
+            .add_output("frequency", ValueRef::Derived(unique))
+            .unwrap();
+        let expensive = builder.build().unwrap();
+        let limits = PreflightLimits::new(65_536, 65_536, 12).unwrap();
+        let mut rejection_meter = RecordingMeter::default();
+        assert_eq!(
+            metered_preflight(&expensive, &[], limits, &mut rejection_meter).unwrap_err(),
+            ProfileAnalysisError::Profile(ProfileError::WorkLimit {
+                limit: 12,
+                attempted: 13,
+            })
+        );
+        assert!(rejection_meter.work_units(ProfileAnalysisWorkKind::PreflightMinimumWork) > 0);
+        assert_eq!(
+            rejection_meter.work_units(ProfileAnalysisWorkKind::EvaluationProfileUnits),
+            0
+        );
+        rejection_meter.assert_released();
+    }
+
+    #[test]
+    fn metered_and_ordinary_successes_and_sample_errors_agree() {
+        let profile = profile_with_integer_and_sample();
+        let inputs = [InputValue::Integer(11)];
+        let raw = [1, 9];
+        let bindings = [SampleBinding::new(&raw)];
+        let ordinary_preflight = profile
+            .preflight(&inputs, PreflightLimits::default())
+            .unwrap();
+        let ordinary_minimum = ordinary_preflight.minimum_work_units();
+        let ordinary: ProfileEvaluation<'_, '_> = ordinary_preflight.evaluate(&bindings).unwrap();
+
+        let mut meter = RecordingMeter::default();
+        let metered_plan =
+            metered_preflight(&profile, &inputs, PreflightLimits::default(), &mut meter).unwrap();
+        assert_eq!(metered_plan.minimum_work_units(), ordinary_minimum);
+        let metered = metered_plan
+            .evaluate_with_meter(&bindings, &mut meter, |evaluation| {
+                Ok::<_, ()>(evaluation.outputs().to_vec())
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(metered.as_slice(), ordinary.outputs());
+        assert_eq!(
+            meter.work_units(ProfileAnalysisWorkKind::EvaluationProfileUnits),
+            ordinary.work_units()
+        );
+        meter.assert_released();
+
+        let invalid = [1, 2];
+        let invalid_bindings = [SampleBinding::new(&invalid)];
+        let expected = profile
+            .preflight(&inputs, PreflightLimits::default())
+            .unwrap()
+            .evaluate(&invalid_bindings)
+            .unwrap_err();
+        let plan = profile
+            .preflight(&inputs, PreflightLimits::default())
+            .unwrap();
+        let mut error_meter = RecordingMeter::default();
+        assert_eq!(
+            plan.evaluate_with_meter(&invalid_bindings, &mut error_meter, |_| Ok::<_, ()>(())),
+            Err(ProfileAnalysisError::Profile(expected))
+        );
+        error_meter.assert_released();
     }
 }
