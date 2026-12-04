@@ -569,6 +569,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-G2 closed at `a991ce4` (D041). Final reviewer `c28d7fb4-0b8b-426` confirmed matching numeric Serde indexes, early invalid-identifier and excess-value rejection, strict JSON behavior and isolated feature gating: 6 G2 + 12 G1 integration tests, 1 private cap test, 2 isolated strict Clippy configs and fmt/diff passed. Coordinator full matrix results above. No concrete external binary format or WASM runtime result. Next P09-H1 Rust web transport foundation; Phase 9 remains open.
 
+- P09-H1 worker `5c6070c1-3246-474` dispatched from `886078a`, pinned OpenAI Luna Max, confirmed separate detached checkout. Scope: strict versioned standard-dice probability ABI foundation, tighter work limits, exact bounded response writer and legacy ABI compatibility. No official JS/TS or runtime/benchmark gate yet.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
