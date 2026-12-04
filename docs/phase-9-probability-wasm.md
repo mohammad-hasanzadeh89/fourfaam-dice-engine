@@ -385,3 +385,165 @@ finite-support cutoff. Each analytic query uses no RNG or runtime roll budget.
 
 H3 remains a Rust transport slice. It adds no JavaScript/TypeScript API and
 makes no Node.js, browser-runtime, or broader runtime-support claim.
+
+# Phase 9 H4A — generic finite profile projection
+
+H4A adds the ABI v1 operation `probability_finite_profile` to the same Rust
+probability transport. It delegates to the canonical native
+`probability::finite_profile` analyzer for a supplied native FDN profile and
+its finite, fixed sample pools, projecting the selected scalar outputs. It does
+not implement a second profile evaluator. The operation has no snapshot or
+sample-binding field, draws no RNG, and applies no runtime roll-sampling
+policy or roll budget. This is a Rust transport slice only: it adds no
+JavaScript/TypeScript probability API and makes no Node.js or browser-runtime
+support claim.
+
+## Request
+
+The request is a strict JSON object decoded from its original UTF-8 bytes. Its
+exact field set is `abi_version`, `op`, `probability_version`, `profile_json`,
+`inputs`, `output_ids`, and optional `limits`. This shape sketch uses a
+placeholder string for `profile_json`, not a complete native profile:
+
+```json
+{
+  "abi_version": 1,
+  "op": "probability_finite_profile",
+  "probability_version": 1,
+  "profile_json": "<native profile-definition JSON text>",
+  "inputs": [
+    {"integer": "-7"},
+    {"boolean": true},
+    {"optional_integer": null}
+  ],
+  "output_ids": [0, 1]
+}
+```
+
+The `profile_json` field is a string containing opaque native FDN
+profile-definition JSON, not a JSON object in this request. Its UTF-8 text limit
+is 32,768 bytes, independently of the overall transport request limit. The
+native profile decoder validates the definition and its embedded identity,
+limits, declarations, and typed operations. Over-cap profile text returns
+`resource_limit_exceeded`; text that does not decode as a valid native profile
+definition returns `invalid_probability_input`.
+
+`inputs` contains exactly one value for each declared profile input, in
+profile declaration order. Every element is a strict one-key tagged object
+using the Phase 8 value tags and forms below. All signed integer strings are
+canonical signed `i128` decimals: `"0"` or an unpadded positive decimal, or a
+negative nonzero decimal; `"+1"`, `"-0"`, leading zeroes, JSON numbers, and
+out-of-range values are invalid.
+
+| Tag | Value |
+|---|---|
+| `integer` | One canonical signed `i128` decimal string. |
+| `integer_list` | An ordered JSON array of canonical signed `i128` decimal strings. |
+| `boolean` | A JSON Boolean. |
+| `optional_integer` | JSON `null` or a canonical signed `i128` decimal string. |
+| `optional_integer_range` | JSON `null` or an object with exactly required `lower` and `upper` canonical signed `i128` decimal-string fields, defining an inclusive range. The lower bound must not exceed the upper bound. Positional arrays are not accepted. |
+
+The native profile input type and domain checks still apply, including any
+profile rule that a range contain zero. At most 64 input values are accepted;
+intake rejects an excess 65th value before deserializing it. Across all
+`integer_list` values, at most 256 elements are accepted, with an excess
+element rejected before it is deserialized. These are transport intake bounds,
+separate from the native profile and probability-analysis budgets.
+
+`output_ids` is an ordered JSON array of one through eight numeric `u32`
+zero-based IDs into the native profile's output declarations. JSON strings are
+not accepted as IDs. An excess ninth ID is rejected before deserialization
+with `resource_limit_exceeded`; an empty array is `invalid_probability_input`.
+IDs may repeat; the result retains each occurrence in the requested order. An
+ID that does not name a declared output is `invalid_probability_input`. Only
+integer, Boolean, and optional-integer outputs can be projected. Selecting an
+integer-list or optional-integer-range output returns
+`unsupported_probability_analysis` rather than flattening, truncating, or
+otherwise changing that value.
+
+`abi_version` is numeric 1 and the independent numeric
+`probability_version` is 1. Unknown or duplicate top-level fields, a
+non-object request, missing required fields, wrong JSON value kinds, malformed
+or multi-key input tags, and `limits: null` are `invalid_request` errors. The
+optional `limits` object has exactly the five H1 non-time probability budget
+fields and H1 semantics: each field is optional, omission uses that native
+default, and a supplied canonical unsigned decimal `u64` string can only
+lower the default (zero is valid). Unknown/duplicate fields, nulls, JSON
+numbers, and wrong types in `limits` are `invalid_request`; malformed,
+noncanonical, or out-of-range decimal limit strings are
+`invalid_probability_input`. The H1 limit names, defaults, and meanings are
+listed above. H4A uses native default `PreflightLimits` separately from these
+probability budgets; it accepts no clock, timeout, callback, or runtime roll
+budget.
+
+## Success response and projection semantics
+
+Success uses the H1 ABI envelope and `result` fields:
+`probability_version`, `rows`, `failure_mass`, and `usage`. Rows are in
+ascending deterministic tuple order. Each row has `{ "outcome": [...],
+"mass": ... }`; its `outcome` has one typed scalar object per requested ID,
+in the same order, including repeated IDs:
+
+- `{"integer":"<canonical signed i128>"}`
+- `{"boolean":true}` or `{"boolean":false}`
+- `{"optional_integer":null}` or
+  `{"optional_integer":"<canonical signed i128>"}`
+
+Each scalar object has exactly one field. Masses and `failure_mass` are exact
+fractions in H1's canonical decimal-string `{ "numerator", "denominator" }`
+form, with a positive denominator; fraction components remain arbitrary
+precision. `usage` contains only the four H1 decimal-string counters:
+`peak_distribution_entries`, `peak_intermediate_states`,
+`elementary_operations`, and `peak_estimated_memory_bytes`. Rows are traversed
+from the owned PMF directly into the fixed response writer; the transport does
+not stage a second array of serialized row strings.
+
+For example, consider the two distinct outputs in declaration order from one
+`2d2` profile sample pool and select them with `output_ids: [1, 0, 1]`. The
+complete `rows` array is:
+
+```json
+[
+  {"outcome":[{"integer":"1"},{"integer":"1"},{"integer":"1"}],"mass":{"numerator":"1","denominator":"4"}},
+  {"outcome":[{"integer":"1"},{"integer":"2"},{"integer":"1"}],"mass":{"numerator":"1","denominator":"4"}},
+  {"outcome":[{"integer":"2"},{"integer":"1"},{"integer":"2"}],"mass":{"numerator":"1","denominator":"4"}},
+  {"outcome":[{"integer":"2"},{"integer":"2"},{"integer":"2"}],"mass":{"numerator":"1","denominator":"4"}}
+]
+```
+
+The explicit failure mass is not discarded or renormalized into successful
+rows. It aggregates sample-dependent checked pool-prefix overflows and pure
+profile numerical failures. Invalid profile/input preflight, unsupported
+output kinds, unsupported analysis, and budget exhaustion are errors rather
+than failure mass. An all-failure analysis may return no rows with failure
+mass one. Failure mass does not identify individual failing histories or
+failure causes.
+
+The result describes analysis of exactly the supplied profile definition and
+input values. A profile identity embedded in `profile_json` is caller-supplied
+data, not proof of authorship, catalog membership, or provenance; the response
+does not authenticate the profile or its inputs and carries no provenance
+proof.
+
+## Errors and transport bounds
+
+Errors use the existing `{ "abi_version": 1, "ok": false, "error": ... }`
+ABI envelope. H4A's stable operation errors are:
+
+| Code | Meaning |
+|---|---|
+| `invalid_request` | Malformed strict request or tagged-value shape, duplicate/unknown fields, or wrong JSON type. |
+| `unsupported_version` | ABI version is not 1. |
+| `unsupported_probability_version` | Probability payload version is not 1. |
+| `invalid_probability_input` | Invalid native profile definition or input, noncanonical/out-of-range numeric string, empty selection, or output ID outside the profile. |
+| `unsupported_probability_analysis` | A selected output has an unsupported kind, or a valid profile query exceeds the native analyzer's supported capabilities. |
+| `resource_limit_exceeded` | The profile-text or bounded-intake cap, native preflight/allocation, one of the five probability budgets, or fixed response-byte capacity is exceeded. No partial PMF is returned. |
+| `probability_execution_error` | Checked arithmetic or a native profile/probability execution invariant fails. |
+| `unknown_operation` | The ABI v1 dispatcher receives an operation name it does not implement. |
+
+The request and response buffers remain fixed at 65,536 bytes. An oversized
+request uses `request_too_large`; an otherwise valid success response that
+cannot fit becomes `resource_limit_exceeded`, never a truncated result. The
+estimated-memory probability budget is engine accounting, not an allocator or
+process-wide RSS bound. H4A makes no process-wide memory or broader runtime
+support claim.
