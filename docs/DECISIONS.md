@@ -90,6 +90,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D048 (Phase 9 official scalar and analytical probability JS/TS, reviewed `223ac5a`): `probabilityFiniteExpression` accepts exactly one bounded source or opaque AST and optional typed rounding, retains native numeric order for exact rational outcomes and explicit failure mass. `probabilityExplodingDie` accepts one die representation and a strict query whose outcome is present only for point/CDF. The analytical range is unbounded, and exact expectation fractions may exceed one; PMF and point/CDF bounds are unchanged. Reuse shared H5A budgets/transport and keep native execution authoritative. Actual Node and strict TS in both optional-property modes passed in coordinator gates; independent source/syntax/diff review found no blocker. No Firefox/native parity claim here.
 
+- D049 (Phase 9 official profile and 4Faam6 probability JS/TS, reviewed runtime `bd131f6`, declaration `b57bc47`): `probabilityFiniteProfile` sends bound-checked opaque native profile text, Phase 8 typed inputs and ordered numeric u32 output IDs. Scalar tuples enforce canonical order/arity and identical values for repeats; TS excludes simultaneous known variant keys. `probabilityFourFaam6Statistics` uses existing strict configuration/tables and returns fixed typed axes, exact arbitrary-width signed expectations, separate failure mass and shared diagnostics. No solver, RNG or state in JS. Actual Node and strict TS in both optional-property modes passed in coordinator gates, with independent review of source and repairs. Cross-target runtime parity and benchmarks remain separate gates.
+
 ## Entry template
 
 - ID / date / phase / status:

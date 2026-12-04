@@ -651,6 +651,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-H5C targeted repair 2 `ec1e327e-5b9a-447` saved `530d131` → `b57bc47df98c344a5fc2240a7b3a7a11f618ba7a`; only declaration/type smoke files. Exclusive scalar alternatives reject conflicting known keys through a variable, with positive checks for each variant and explicit null. Coordinator actual Node, strict TS both modes, syntax, diff and unchanged runtime/protected/artifact checks passed (`/tmp/fourfaam-p09-h5c-final.nJOScz`). Independent final declaration reviewer `2297f731-023f-452` dispatched at exact candidate; H5C and H6B remain pending.
 
+- P09-H5C closed at `b57bc47df98c344a5fc2240a7b3a7a11f618ba7a` (D049). Independent final reviewer `2297f731-023f-452`, isolated Luna Max at exact candidate, found no defect in declaration-only repair and passed diff check; no local TS compiler. Both actual coordinator TS modes and Node smoke green as recorded. All eight JS/TS probability methods now implemented; H6B actual Node/Firefox/native consumer follows, with native fixtures already verified.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
