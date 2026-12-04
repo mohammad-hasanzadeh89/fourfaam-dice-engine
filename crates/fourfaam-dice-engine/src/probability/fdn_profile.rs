@@ -153,7 +153,7 @@ pub fn finite_profile(
             operation: "converting profile history cardinality to usize",
         })?;
 
-    let (axes, mut raw_faces, mut odometer) = allocate_history_storage(
+    let mut history_storage = allocate_history_storage(
         profile,
         preflight.sample_value_count(),
         &mut owner,
@@ -165,11 +165,11 @@ pub fn finite_profile(
     for history in 0..history_count {
         step(&mut tracker)?;
         let evaluated = evaluate_history(
-            &preflight,
-            &axes,
-            &odometer,
-            &mut raw_faces,
-            outputs,
+            &mut HistoryEvaluationContext {
+                preflight: &preflight,
+                history: &mut history_storage,
+                outputs,
+            },
             cardinality,
             &mut failure_count,
             &mut owner,
@@ -195,7 +195,11 @@ pub fn finite_profile(
         }
 
         if history + 1 < history_count {
-            advance_odometer(&axes, &mut odometer, &mut tracker)?;
+            advance_odometer(
+                &history_storage.axes,
+                &mut history_storage.odometer,
+                &mut tracker,
+            )?;
         }
     }
 
@@ -277,6 +281,11 @@ pub fn finite_profile(
     )?;
 
     drop(denominator);
+    let ProfileHistoryStorage {
+        axes,
+        raw_faces,
+        odometer,
+    } = history_storage;
     drop(raw_faces);
     drop(axes);
     drop(odometer);
@@ -363,12 +372,18 @@ fn history_cardinality(
     Ok(cardinality)
 }
 
+struct ProfileHistoryStorage<'p> {
+    axes: Vec<Axis<'p>>,
+    raw_faces: Vec<i128>,
+    odometer: Vec<usize>,
+}
+
 fn allocate_history_storage<'p>(
     profile: &'p Profile,
     sample_value_count: u64,
     owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
-) -> Result<(Vec<Axis<'p>>, Vec<i128>, Vec<usize>), ProbabilityError> {
+) -> Result<ProfileHistoryStorage<'p>, ProbabilityError> {
     let sample_count = profile.samples().len();
     let slot_count =
         usize::try_from(sample_value_count).map_err(|_| ProbabilityError::ArithmeticOverflow {
@@ -434,7 +449,11 @@ fn allocate_history_storage<'p>(
             description: "profile axes do not match the preflight sample shape",
         });
     }
-    Ok((axes, raw_faces, odometer))
+    Ok(ProfileHistoryStorage {
+        axes,
+        raw_faces,
+        odometer,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -502,17 +521,23 @@ fn bind_history(
     Ok(())
 }
 
+struct HistoryEvaluationContext<'e, 'p, 'a> {
+    preflight: &'e ProfilePreflight<'p, 'a>,
+    history: &'e mut ProfileHistoryStorage<'p>,
+    outputs: &'e [OutputId],
+}
+
 fn evaluate_history(
-    preflight: &ProfilePreflight<'_, '_>,
-    axes: &[Axis<'_>],
-    odometer: &[usize],
-    raw_faces: &mut [i128],
-    outputs: &[OutputId],
+    context: &mut HistoryEvaluationContext<'_, '_, '_>,
     cardinality: u64,
     failure_count: &mut u64,
     owner: &mut MemoryOwner,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<Option<ProfileOutcome>, ProbabilityError> {
+    let history = &mut *context.history;
+    let axes = &history.axes;
+    let odometer = &history.odometer;
+    let raw_faces = &mut history.raw_faces;
     bind_history(axes, odometer, raw_faces, tracker)?;
     let binding_bytes =
         super::budget::vector_storage_estimate::<SampleBinding<'_>>(MAX_PROFILE_SAMPLES as usize)?;
@@ -547,10 +572,10 @@ fn evaluate_history(
 
             let (evaluation, meter_error) = {
                 let mut meter = ProfileMeter::new(tracker, owner);
-                let result = preflight.reborrow().evaluate_with_meter(
+                let result = context.preflight.reborrow().evaluate_with_meter(
                     &bindings[..axes.len()],
                     &mut meter,
-                    |evaluation| project(evaluation, outputs),
+                    |evaluation| project(evaluation, context.outputs),
                 );
                 (result, meter.latched_error)
             };
