@@ -44,8 +44,9 @@ expectation(limits, control) -> Result<ExactProbability, ProbabilityError>
 
 Every query constructs one fresh shared `ProbabilityTracker` and returns either
 a complete exact rational or a structured error. There is no public complete
-PMF for this infinite distribution. No universal finite solver, FDN
-integration, approximation, sampling, or RNG path is involved.
+PMF for this infinite distribution. The standalone solver has no universal
+finite-distribution path, approximation, sampling, or RNG integration; the
+narrow validated FDN linkage is documented below.
 
 ## Exact mathematics
 
@@ -116,4 +117,38 @@ and deadline behavior.
 This slice supports only one standard die exploding on its maximum for more
 than one side. It does not implement a finite distribution for the infinite
 die, bounded explosions, arbitrary trigger faces, multiple exploding dice,
-compositions, FDN analysis, approximate probability, or probability bindings.
+compositions, approximate probability, or probability bindings.
+
+## P09-E2D3: validated FDN linkage
+
+With both `probability` and `expressions` enabled,
+`ExplodingStandardDie::from_expression(&Expression, ExpressionLimits)` links
+the validated FDN shape `1dY!` to this same analytic distribution. It first
+revalidates the complete canonical AST under the supplied expression limits;
+validation failures, including resource-limit failures, take precedence over
+shape classification. The constructor then performs constant-time shape
+classification: only a one-node expression containing one standard die with
+count one and exactly one unbounded `Explode` modifier is accepted. The
+condition must be omitted (the FDN maximum-face default) or select exactly the
+maximum physical face. For `Y > 1`, accepted explicit comparisons include
+`=Y`, `>=Y`, and `>Y-1`; for `Y=2`, `!=1` is also equivalent. Comparison
+recognition uses the full `u64` side count without face enumeration or narrowing.
+
+A bounded explosion, any other modifier or face variant, a pool count other
+than one, multiple explosion stages, or any scalar composition is returned as
+`Unsupported { capability: "analytical FDN exploding die", .. }` after AST
+validation. This is intentionally not general expression simplification: even
+an unreachable or otherwise equivalent nonmaximum trigger is unsupported.
+Canonical FDN validation rejects a provably nonterminating unbounded trigger
+(such as `1d1!`) before this shape check. Safe builders, parsing, and AST
+deserialization cannot produce an invalid expression for a constructor caller.
+
+The returned type owns no FDN expression and adds no second solver: its existing
+point-mass, CDF, expectation, and range methods provide the results. The
+constructor accepts only `ExpressionLimits`; each subsequent analytic query
+continues to own its own `ProbabilityLimits` and `ProbabilityControl`. Those
+mathematical queries describe infinite support independently of finite runtime
+draw limits and never produce a finite PMF or consume RNG state. In particular,
+`finite_expression` remains unchanged and continues to reject `1dY!` because a
+finite PMF cannot represent its infinite support. Focused integration coverage
+is in `tests/probability_fdn_infinite.rs`.
