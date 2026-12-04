@@ -80,6 +80,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D043 (Phase 9 Rust WASM universal probability, verified `20e88d0`): `probability_numeric_faces`, `probability_weighted_numeric_dice`, and `probability_weighted_face_positions` reuse H1 limits and exact streaming PMFs. Intake is capped at 1,024 ordered physical slots; canonical signed i64 face strings, positive u64 weights with checked total, signed i128 sum or unsigned zero-based position strings. Unknown/duplicate fields, positional weighted entries and excess intake are rejected; equal-valued positions remain distinct. Host/native checks and release WASM build verified; no actual runtime or JS/TS claim. See [the WASM probability guide](phase-9-probability-wasm.md).
 
+- D044 (Phase 9 Rust WASM scalar and analytical probability, reviewed `d2593d3`, guide corrected `0536f4b`): versioned `probability_finite_expression` accepts FDN source or opaque Phase 7 AST plus optional strict rounding, returning ordered exact rational outcomes with explicit numerical failure mass. `probability_exploding_die` delegates the supported unbounded maximum-face analytical law, returning exact queried value and unbounded range without truncation. Source/AST use ordinary structural policies but not sampling work, logical draws, or RNG call caps; H1 probability budgets remain independent. Old FDN rolling/validation and ABI unchanged. Host checks and release WASM build verified; no runtime/JS claim. See [the WASM probability guide](phase-9-probability-wasm.md).
+
 ## Entry template
 
 - ID / date / phase / status:

@@ -601,6 +601,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - H3 guide factual correction `dcec23b` → `0536f4b` (`0008fb3a-8356-43f`, verified isolated Luna Max), docs-only. Removed incorrect rounding caveat; now distinguishes strict shape vs decimal-value errors, AST text cap vs native decoder errors, and retained structural limits vs disabled runtime-only sampling caps. Reviewed docs-only diff and cumulative diff check passed. Await final independent source review.
 
+- P09-H3 closed at `d2593d3` with corrected docs `0536f4b` (D044). Independent `79e93023-3465-4b1` verified isolated Luna Max, 61 wrapper tests and fmt/diff. Confirmed source/AST `10001d1` exact law, ordinary `10000d1`/`10001d1` boundary, analysis zero-cap control, strict rounding and compact error semantics. No blocking source defect; guide caveat in reviewer checkout since fixed by docs-only commit. Coordinator matrix above; no runtime claim. Next H4A generic finite profile transport with recorded contract.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
