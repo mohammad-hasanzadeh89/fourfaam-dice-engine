@@ -509,6 +509,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - P09-F1 implementation worker `2efe840c-b293-4cb` dispatched from `0b1346a` in a verified separate detached worktree, pinned OpenAI Luna Max. Scope: private canonical profile preflight/evaluation instrumentation, fail-before-work, capacity and lifetime accounting without public/runtime changes. F2 enumeration and F3 mappings not dispatched pending the verified private interface.
 
+- P09-F1 initial `2efe840c-b293-4cb` stopped before any turns/edits (`UND_ERR_CONNECT_TIMEOUT`); isolated retry `44b744a5-fc27-491` at `e1a75bf` verified OpenAI Luna Max and saved incomplete draft `92b1b20` at its turn limit. Diff is limited to four approved profile source files (`analysis_meter`, `mod`, `pure`, `validation`; +678/−167). Worker reported only default cargo check with five dead-code warnings; no regressions or full gates. Kept off `dev`. Independent isolated draft reviewer `da97c10e-0686-41a` dispatched against `92b1b20` to prioritize concrete semantics/accounting fixes before a targeted repair. F2/F3 remain undispatched.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
