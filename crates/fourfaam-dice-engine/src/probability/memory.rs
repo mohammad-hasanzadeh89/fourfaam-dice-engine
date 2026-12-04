@@ -12,15 +12,25 @@ use super::budget::{ProbabilityTracker, vector_storage_estimate};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(usize)]
 pub(crate) enum MemorySlot {
+    #[cfg(any(test, feature = "expressions"))]
     External,
+    #[cfg(any(test, feature = "expressions"))]
     RawFaceRows,
+    #[cfg(feature = "expressions")]
     RawFacePayload,
+    #[cfg(feature = "expressions")]
     InitialFaceRows,
+    #[cfg(feature = "expressions")]
     InitialFacePayload,
+    #[cfg(any(test, feature = "expressions"))]
     FrontierRows,
+    #[cfg(feature = "expressions")]
     FrontierPayload,
+    #[cfg(any(test, feature = "expressions"))]
     NextFrontierRows,
+    #[cfg(feature = "expressions")]
     NextFrontierPayload,
+    #[cfg(any(test, feature = "expressions"))]
     ProducerCapture,
     ProducerRow,
     PmfFailure,
@@ -49,6 +59,7 @@ pub(crate) struct MemoryOwner {
 }
 
 impl MemoryOwner {
+    #[cfg(any(test, feature = "expressions"))]
     pub(crate) const fn new() -> Self {
         Self {
             slots: [0; SLOT_COUNT],
@@ -56,6 +67,7 @@ impl MemoryOwner {
         }
     }
 
+    #[cfg(any(test, feature = "expressions"))]
     pub(crate) const fn total(&self) -> u64 {
         self.total
     }
@@ -85,6 +97,7 @@ impl MemoryOwner {
         Ok(())
     }
 
+    #[cfg(feature = "expressions")]
     pub(crate) fn add(
         &mut self,
         slot: MemorySlot,
@@ -221,6 +234,8 @@ impl MemoryOwner {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
+
     use super::*;
     use crate::probability::{ProbabilityControl, ProbabilityLimits, ProbabilityResource};
 
@@ -281,6 +296,7 @@ mod tests {
         assert_eq!(bounded_owner.get(MemorySlot::External), 20);
         assert_eq!(bounded_owner.get(MemorySlot::FrontierRows), 30);
         assert_eq!(bounded_owner.get(MemorySlot::ProducerCapture), 0);
+        assert_eq!(bounded_owner.total(), 50);
     }
 
     #[test]
@@ -322,8 +338,12 @@ mod tests {
                 attempted,
             }) if limit == cap && attempted == cap + 1
         ));
+        assert_eq!(old.capacity(), old_capacity);
+        assert_eq!(full.get(MemorySlot::RawFaceRows), old_bytes);
+        assert_eq!(full.total(), 8 + old_bytes);
     }
 
+    #[cfg(feature = "expressions")]
     #[test]
     fn checked_component_overflow_is_reported() {
         let mut tracker = new_tracker(u64::MAX);

@@ -21,7 +21,6 @@ mod fdn_reroll_ordered;
 #[cfg(feature = "expressions")]
 mod fdn_selection;
 mod infinite;
-#[cfg(feature = "expressions")]
 mod memory;
 mod universal;
 
@@ -36,7 +35,6 @@ pub use num_bigint::BigInt;
 use self::budget::{
     ProbabilityTracker, bigint_payload_estimate, rational_storage_estimate, vector_storage_estimate,
 };
-#[cfg(feature = "expressions")]
 use self::memory::{MemoryOwner, MemorySlot};
 
 #[cfg(feature = "expressions")]
@@ -737,7 +735,7 @@ impl<T: Ord> FinitePmf<T> {
         }
 
         drop(total);
-        if let Some(memory_owner) = owner.as_deref_mut() {
+        if let Some(memory_owner) = owner {
             memory_owner.replace(MemorySlot::PmfScratch, 0, tracker)?;
             for slot in [
                 MemorySlot::PmfFailure,
@@ -1358,6 +1356,9 @@ fn checked_product(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "expressions")]
+    use alloc::vec;
+
     use super::*;
 
     fn q(numerator: i64, denominator: i64) -> ExactProbability {
@@ -1373,6 +1374,120 @@ mod tests {
         I: IntoIterator<Item = (i32, ExactProbability)>,
     {
         FinitePmf::try_new(rows, failure, limits, ProbabilityControl::new())
+    }
+
+    #[cfg(feature = "expressions")]
+    fn accounted_builder_with_capture_growth(
+        max_memory: Option<u64>,
+        boundary: &core::cell::Cell<u64>,
+        completed_rows: &core::cell::Cell<usize>,
+    ) -> Result<FinitePmf<usize>, ProbabilityError> {
+        let mut limits = ProbabilityLimits::unlimited();
+        limits.max_estimated_memory_bytes = max_memory;
+        let mut tracker = ProbabilityTracker::new(limits, ProbabilityControl::new())?;
+        let mut owner = MemoryOwner::new();
+        owner.replace(MemorySlot::External, 32, &mut tracker)?;
+        let mut capture = BigInt::one();
+        owner.replace(
+            MemorySlot::ProducerCapture,
+            bigint_payload_estimate(capture.bits())?,
+            &mut tracker,
+        )?;
+        let mut next = 0_usize;
+        FinitePmf::try_new_generated_accounted_with_tracker(
+            move |tracker, owner| {
+                let capture_bits = [8_u64, 128, 4096, 8192].get(next).copied();
+                let Some(capture_bits) = capture_bits else {
+                    return Ok(None);
+                };
+                assert_eq!(
+                    owner.get(MemorySlot::ProducerCapture),
+                    bigint_payload_estimate(capture.bits())?
+                );
+                let new_capture_memory = bigint_payload_estimate(capture_bits)?;
+                if next == 2 {
+                    assert!(owner.get(MemorySlot::PmfRawRows) > 0);
+                    assert!(owner.get(MemorySlot::PmfRawPayload) > 0);
+                    assert_eq!(
+                        owner.get(MemorySlot::ProducerCapture),
+                        bigint_payload_estimate(128)?
+                    );
+                    let named_live_components = [
+                        MemorySlot::External,
+                        MemorySlot::ProducerCapture,
+                        MemorySlot::ProducerRow,
+                        MemorySlot::PmfFailure,
+                        MemorySlot::PmfRawRows,
+                        MemorySlot::PmfRawPayload,
+                        MemorySlot::PmfAggregateRows,
+                        MemorySlot::PmfAggregatePayload,
+                        MemorySlot::PmfScratch,
+                        MemorySlot::PmfResult,
+                    ]
+                    .into_iter()
+                    .map(|slot| owner.get(slot))
+                    .sum::<u64>();
+                    assert_eq!(owner.total(), named_live_components);
+                    boundary.set(named_live_components + new_capture_memory);
+                }
+                owner.preflight(new_capture_memory, tracker)?;
+                let next_capture = BigInt::one()
+                    << usize::try_from(capture_bits - 1).map_err(|_| {
+                        ProbabilityError::ArithmeticOverflow {
+                            operation: "converting producer-capture fixture width",
+                        }
+                    })?;
+                owner.replace(MemorySlot::ProducerCapture, new_capture_memory, tracker)?;
+                let numerator_bits = next_capture.bits();
+                let denominator = &next_capture << 2_usize;
+                let row_memory = rational_storage_estimate(numerator_bits, denominator.bits())?;
+                owner.preflight(row_memory, tracker)?;
+                let mass = ExactProbability::new_raw(next_capture.clone(), denominator);
+                capture = next_capture;
+                owner.replace(MemorySlot::ProducerRow, row_memory, tracker)?;
+                let outcome = next;
+                next += 1;
+                completed_rows.set(completed_rows.get() + 1);
+                Ok(Some((outcome, mass)))
+            },
+            ExactProbability::zero(),
+            &mut tracker,
+            &mut owner,
+        )
+    }
+
+    #[cfg(feature = "expressions")]
+    #[test]
+    fn producer_capture_growth_composes_with_live_pmf_builder_storage() {
+        use core::cell::Cell;
+
+        let observed_boundary = Cell::new(0_u64);
+        let completed_rows = Cell::new(0_usize);
+        let pmf = accounted_builder_with_capture_growth(None, &observed_boundary, &completed_rows)
+            .unwrap();
+        assert_eq!(completed_rows.get(), 4);
+        assert_eq!(pmf.rows().len(), 4);
+        assert_eq!(
+            pmf.rows().map(|(_, mass)| mass.clone()).collect::<Vec<_>>(),
+            vec![q(1, 4); 4]
+        );
+
+        let boundary = observed_boundary.get();
+        assert!(boundary > 1);
+        let bounded_completions = Cell::new(0_usize);
+        assert_eq!(
+            accounted_builder_with_capture_growth(
+                Some(boundary - 1),
+                &Cell::new(0_u64),
+                &bounded_completions,
+            ),
+            Err(ProbabilityError::BudgetExceeded {
+                resource: ProbabilityResource::EstimatedMemoryBytes,
+                limit: boundary - 1,
+                attempted: boundary,
+            })
+        );
+        assert_eq!(bounded_completions.get(), 2);
     }
 
     #[test]
