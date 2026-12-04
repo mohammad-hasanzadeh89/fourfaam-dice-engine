@@ -74,6 +74,8 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 
 - D040 (Phase 9 native probability Serde base, reviewed candidate `5b05e9a`): `probability,serde` adds native v1 `FinitePmf<T>`, `ProbabilityLimits`, `ProbabilityUsage`, and `probability::serde_fraction` for canonical signed exact decimal fractions. Both map and positional struct decoding share validators; strict order/positive success/exact unit total, bounded row/decimal/bit reconstruction and no trusted size hints. Reject excess sequence elements before decoding their payloads. Encoded usage is unauthenticated diagnostics, not a bypass for fresh reconstruction limits. No production concrete codec dependency or old contract change. JSON maps and positional regression shapes verified; no binary codec claim. See [the Serde guide](phase-9-probability-serde.md).
 
+- D041 (Phase 9 concrete native probability Serde, reviewed `a991ce4`): v1 analytical die definitions, ordered typed profile keys, and typed 4Faam6 sufficient statistics use checked reconstruction and reuse G1 strict exact-decimal and positional/map conventions. Natural/final marginals are derived from the joint table, unit mass and initial success totals checked on the canonical 1,296-history lattice, and signed expectations checked for lattice and feasible bounds. Diagnosed usage and absent originating tables do not authenticate results. Scalar tags accept matching unsigned Serde indexes as well as names; tested JSON and custom Serde visitor paths, not an external binary codec. See [the Serde guide](phase-9-probability-serde.md).
+
 ## Entry template
 
 - ID / date / phase / status:

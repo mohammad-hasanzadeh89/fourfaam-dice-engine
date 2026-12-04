@@ -567,6 +567,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - G2 repair 1 `c241104` → `a991ce4` (`52c8458c-7462-428`, verified isolated Luna Max), narrow scalar-name/unsigned-index visitor, custom numeric enum regression with invalid-tag payload guard, and contract note. Coordinator workspace/isolated `probability,serde`/`probability,expressions`/combined/full tests 282/126/324/411/435 and corresponding strict Clippy, both strict isolated docs and bare WASM compile gates, fmt/diff/protected passed (`/tmp/fourfaam-p09-g2-final.9ev8Ad`). Final independent reviewer `c28d7fb4-0b8b-426` dispatched from exact `a991ce4` with detached checkout verified. No closure until review; custom enum tests are not a tested binary codec.
 
+- P09-G2 closed at `a991ce4` (D041). Final reviewer `c28d7fb4-0b8b-426` confirmed matching numeric Serde indexes, early invalid-identifier and excess-value rejection, strict JSON behavior and isolated feature gating: 6 G2 + 12 G1 integration tests, 1 private cap test, 2 isolated strict Clippy configs and fmt/diff passed. Coordinator full matrix results above. No concrete external binary format or WASM runtime result. Next P09-H1 Rust web transport foundation; Phase 9 remains open.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
