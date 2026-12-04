@@ -83,6 +83,82 @@ fn standalone_fraction_adapter_preserves_signed_wide_exact_values() {
 }
 
 #[test]
+fn positional_struct_sequences_decode_nested_pmf_fraction_usage_and_limits_duration() {
+    let fraction: FractionField = serde_json::from_str(r#"{"value":["1","2"]}"#).unwrap();
+    assert_eq!(fraction.value, q(1, 2));
+
+    let pmf: FinitePmf<i32> =
+        serde_json::from_str(r#"[1,[[7,["1","2"]]],["1","2"],[1,"1","2","3","4"]]"#).unwrap();
+    assert_eq!(
+        pmf.rows()
+            .map(|(outcome, mass)| (*outcome, mass.clone()))
+            .collect::<Vec<_>>(),
+        [(7, q(1, 2))]
+    );
+    assert_eq!(pmf.failure_mass(), &q(1, 2));
+    assert_eq!(
+        pmf.usage(),
+        &ProbabilityUsage {
+            peak_distribution_entries: 1,
+            peak_intermediate_states: 2,
+            elementary_operations: 3,
+            peak_estimated_memory_bytes: 4,
+        }
+    );
+
+    let limits: ProbabilityLimits = serde_json::from_str(
+        r#"[1,"0",null,"18446744073709551615","65536","7",["9","999999999"]]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        limits,
+        ProbabilityLimits {
+            max_distribution_entries: Some(0),
+            max_intermediate_states: None,
+            max_elementary_operations: Some(u64::MAX),
+            max_numerator_denominator_bits: Some(65_536),
+            max_estimated_memory_bytes: Some(7),
+            max_elapsed: Some(Duration::new(9, 999_999_999)),
+        }
+    );
+}
+
+#[test]
+fn positional_struct_sequences_reject_bad_version_and_truncated_or_extra_arity() {
+    let pmf = r#"[1,[[7,["1","2"]]],["1","2"],[1,"1","1","0","0"]]"#;
+    for wire in [
+        pmf.replacen("[1,", "[2,", 1),
+        pmf.replace(r#"[7,["1","2"]]"#, r#"[7]"#),
+        pmf.replace(r#"[7,["1","2"]]"#, r#"[7,["1","2"],0]"#),
+        pmf.replace(r#",[1,"1","1","0","0"]]"#, "]"),
+        pmf.replace(r#",[1,"1","1","0","0"]]"#, r#",[1,"1","1","0","0"],null]"#),
+        pmf.replace(r#"[1,"1","1","0","0"]"#, r#"[2,"1","1","0","0"]"#),
+    ] {
+        assert!(
+            serde_json::from_str::<FinitePmf<i32>>(&wire).is_err(),
+            "accepted {wire}"
+        );
+    }
+
+    for wire in [
+        r#"[9,null,null,null,null,null,null]"#,
+        r#"[1,null,null,null,null,null]"#,
+        r#"[1,null,null,null,null,null,null,null]"#,
+        r#"[1,null,null,null,null,null,["1"]]"#,
+        r#"[1,null,null,null,null,null,["1","0","extra"]]"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ProbabilityLimits>(wire).is_err(),
+            "accepted {wire}"
+        );
+    }
+
+    for wire in [r#"{"value":["1"]}"#, r#"{"value":["1","2","3"]}"#] {
+        assert!(serde_json::from_str::<FractionField>(wire).is_err());
+    }
+}
+
+#[test]
 fn fraction_adapter_rejects_raw_noncanonical_values_on_serialize_and_decode() {
     let unreduced = ExactProbability::new_raw(BigInt::from(2_u8), BigInt::from(4_u8));
     assert!(serde_json::to_string(&FractionField { value: unreduced }).is_err());

@@ -10,9 +10,7 @@ use core::{fmt, marker::PhantomData, time::Duration};
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
-use serde::de::{
-    self, Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
-};
+use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, SerializeStruct, Serializer};
 
 use super::{ExactProbability, FinitePmf, ProbabilityControl, ProbabilityLimits, ProbabilityUsage};
@@ -102,8 +100,8 @@ where
 }
 
 /// Decode a bounded sequence without reserving from an untrusted size hint.
-/// At the cap, an extra element is skipped as `IgnoredAny` and rejected without
-/// invoking the caller's payload `Deserialize` implementation.
+/// At the cap, an extra element is rejected before invoking any method on its
+/// deserializer, without invoking the caller's payload `Deserialize` implementation.
 #[allow(dead_code)] // Shared by the next probability-serde slice (G2).
 pub(crate) fn deserialize_bounded_vec<'de, D, T>(
     deserializer: D,
@@ -139,11 +137,10 @@ where
             let mut values = Vec::new();
             loop {
                 if values.len() == self.maximum {
-                    if sequence.next_element::<IgnoredAny>()?.is_some() {
-                        return Err(de::Error::custom(
-                            "sequence exceeds the configured Serde collection limit",
-                        ));
-                    }
+                    reject_extra(
+                        &mut sequence,
+                        "sequence exceeds the configured Serde collection limit",
+                    )?;
                     return Ok(values);
                 }
                 values
@@ -161,6 +158,30 @@ where
         maximum,
         marker: PhantomData,
     })
+}
+
+/// Probe for another sequence element with a seed that fails before using the
+/// element deserializer. `SeqAccess` reports end-of-sequence without invoking
+/// the seed, so extra payload content is never decoded merely to reject it.
+struct RejectExtraSeed(&'static str);
+
+impl<'de> DeserializeSeed<'de> for RejectExtraSeed {
+    type Value = ();
+
+    fn deserialize<D>(self, _deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Err(de::Error::custom(self.0))
+    }
+}
+
+fn reject_extra<'de, A>(sequence: &mut A, message: &'static str) -> Result<(), A::Error>
+where
+    A: SeqAccess<'de>,
+{
+    sequence.next_element_seed(RejectExtraSeed(message))?;
+    Ok(())
 }
 
 fn canonical_unsigned(value: &str, max_bytes: usize) -> Result<(), &'static str> {
@@ -424,6 +445,26 @@ impl<'de> DeserializeSeed<'de> for FractionSeed<'_> {
                 reduced_fraction::<A::Error>(&numerator, &denominator)?;
                 Ok(BigRational::new_raw(numerator, denominator))
             }
+            fn visit_seq<A>(self, mut sequence: A) -> Result<BigRational, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let numerator = sequence
+                    .next_element_seed(BigIntDecimalSeed {
+                        budget: self.budget,
+                        signed: true,
+                    })?
+                    .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+                let denominator = sequence
+                    .next_element_seed(BigIntDecimalSeed {
+                        budget: self.budget,
+                        signed: false,
+                    })?
+                    .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+                reject_extra(&mut sequence, "exact fraction has extra positional fields")?;
+                reduced_fraction::<A::Error>(&numerator, &denominator)?;
+                Ok(BigRational::new_raw(numerator, denominator))
+            }
         }
         deserializer.deserialize_struct(
             "ExactProbability",
@@ -552,6 +593,18 @@ impl<'de> DeserializeSeed<'de> for OptionalU64Seed {
 
 #[derive(Clone, Copy)]
 struct WireDuration(Duration);
+
+fn make_wire_duration<E: de::Error>(seconds: u64, nanoseconds: u64) -> Result<WireDuration, E> {
+    if nanoseconds > 999_999_999 {
+        return Err(E::custom(
+            "duration nanoseconds must be less than one billion",
+        ));
+    }
+    let nanoseconds = u32::try_from(nanoseconds)
+        .map_err(|_| E::custom("duration nanoseconds are out of range"))?;
+    Ok(WireDuration(Duration::new(seconds, nanoseconds)))
+}
+
 impl Serialize for WireDuration {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -609,14 +662,22 @@ impl<'de> DeserializeSeed<'de> for DurationSeed {
                 let seconds = seconds.ok_or_else(|| de::Error::missing_field("seconds"))?;
                 let nanoseconds =
                     nanoseconds.ok_or_else(|| de::Error::missing_field("nanoseconds"))?;
-                if nanoseconds > 999_999_999 {
-                    return Err(de::Error::custom(
-                        "duration nanoseconds must be less than one billion",
-                    ));
-                }
-                let nanoseconds = u32::try_from(nanoseconds)
-                    .map_err(|_| de::Error::custom("duration nanoseconds are out of range"))?;
-                Ok(WireDuration(Duration::new(seconds, nanoseconds)))
+                make_wire_duration::<A::Error>(seconds, nanoseconds)
+            }
+            fn visit_seq<A>(self, mut sequence: A) -> Result<WireDuration, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let seconds = sequence
+                    .next_element::<DecimalU64>()?
+                    .ok_or_else(|| de::Error::invalid_length(0, &self))?
+                    .0;
+                let nanoseconds = sequence
+                    .next_element::<DecimalU64>()?
+                    .ok_or_else(|| de::Error::invalid_length(1, &self))?
+                    .0;
+                reject_extra(&mut sequence, "duration has extra positional fields")?;
+                make_wire_duration::<A::Error>(seconds, nanoseconds)
             }
         }
         deserializer.deserialize_struct(
@@ -692,6 +753,34 @@ field_enum!(LimitsField {
     MaxEstimatedMemoryBytes => "max_estimated_memory_bytes",
     MaxElapsed => "max_elapsed"
 });
+
+fn finish_limits<E: de::Error>(
+    version: Option<u16>,
+    distribution: Option<Option<u64>>,
+    intermediate: Option<Option<u64>>,
+    operations: Option<Option<u64>>,
+    bits: Option<Option<u64>>,
+    memory: Option<Option<u64>>,
+    elapsed: Option<Option<WireDuration>>,
+) -> Result<ProbabilityLimits, E> {
+    check_version(version.ok_or_else(|| de::Error::missing_field("schema_version"))?)?;
+    Ok(ProbabilityLimits {
+        max_distribution_entries: distribution
+            .ok_or_else(|| de::Error::missing_field("max_distribution_entries"))?,
+        max_intermediate_states: intermediate
+            .ok_or_else(|| de::Error::missing_field("max_intermediate_states"))?,
+        max_elementary_operations: operations
+            .ok_or_else(|| de::Error::missing_field("max_elementary_operations"))?,
+        max_numerator_denominator_bits: bits
+            .ok_or_else(|| de::Error::missing_field("max_numerator_denominator_bits"))?,
+        max_estimated_memory_bytes: memory
+            .ok_or_else(|| de::Error::missing_field("max_estimated_memory_bytes"))?,
+        max_elapsed: elapsed
+            .ok_or_else(|| de::Error::missing_field("max_elapsed"))?
+            .map(|duration| duration.0),
+    })
+}
+
 impl<'de> Deserialize<'de> for ProbabilityLimits {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -751,21 +840,42 @@ impl<'de> Deserialize<'de> for ProbabilityLimits {
                         )?,
                     }
                 }
-                check_version(version.ok_or_else(|| de::Error::missing_field("schema_version"))?)?;
-                Ok(ProbabilityLimits {
-                    max_distribution_entries: distribution
-                        .ok_or_else(|| de::Error::missing_field("max_distribution_entries"))?,
-                    max_intermediate_states: intermediate
-                        .ok_or_else(|| de::Error::missing_field("max_intermediate_states"))?,
-                    max_elementary_operations: operations
-                        .ok_or_else(|| de::Error::missing_field("max_elementary_operations"))?,
-                    max_numerator_denominator_bits: bits.ok_or_else(|| {
-                        de::Error::missing_field("max_numerator_denominator_bits")
-                    })?,
-                    max_estimated_memory_bytes: memory
-                        .ok_or_else(|| de::Error::missing_field("max_estimated_memory_bytes"))?,
-                    max_elapsed: elapsed.ok_or_else(|| de::Error::missing_field("max_elapsed"))?,
-                })
+                finish_limits::<A::Error>(
+                    version,
+                    distribution,
+                    intermediate,
+                    operations,
+                    bits,
+                    memory,
+                    elapsed.map(|duration| duration.map(WireDuration)),
+                )
+            }
+            fn visit_seq<A>(self, mut sequence: A) -> Result<ProbabilityLimits, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let version = sequence.next_element::<u16>()?;
+                let distribution = sequence.next_element_seed(OptionalU64Seed)?;
+                let intermediate = sequence.next_element_seed(OptionalU64Seed)?;
+                let operations = sequence.next_element_seed(OptionalU64Seed)?;
+                let bits = sequence.next_element_seed(OptionalU64Seed)?;
+                let memory = sequence.next_element_seed(OptionalU64Seed)?;
+                let elapsed = sequence
+                    .next_element_seed(OptionalDurationSeed)?
+                    .map(|duration| duration.map(WireDuration));
+                reject_extra(
+                    &mut sequence,
+                    "probability limits have extra positional fields",
+                )?;
+                finish_limits::<A::Error>(
+                    version,
+                    distribution,
+                    intermediate,
+                    operations,
+                    bits,
+                    memory,
+                    elapsed,
+                )
             }
         }
         deserializer.deserialize_struct(
@@ -817,6 +927,27 @@ field_enum!(UsageField {
     ElementaryOperations => "elementary_operations",
     PeakEstimatedMemoryBytes => "peak_estimated_memory_bytes"
 });
+
+fn finish_usage<E: de::Error>(
+    version: Option<u16>,
+    distribution: Option<u64>,
+    intermediate: Option<u64>,
+    operations: Option<u64>,
+    memory: Option<u64>,
+) -> Result<ProbabilityUsage, E> {
+    check_version(version.ok_or_else(|| de::Error::missing_field("schema_version"))?)?;
+    Ok(ProbabilityUsage {
+        peak_distribution_entries: distribution
+            .ok_or_else(|| de::Error::missing_field("peak_distribution_entries"))?,
+        peak_intermediate_states: intermediate
+            .ok_or_else(|| de::Error::missing_field("peak_intermediate_states"))?,
+        elementary_operations: operations
+            .ok_or_else(|| de::Error::missing_field("elementary_operations"))?,
+        peak_estimated_memory_bytes: memory
+            .ok_or_else(|| de::Error::missing_field("peak_estimated_memory_bytes"))?,
+    })
+}
+
 impl<'de> Deserialize<'de> for ProbabilityUsage {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -864,17 +995,22 @@ impl<'de> Deserialize<'de> for ProbabilityUsage {
                         )?,
                     }
                 }
-                check_version(version.ok_or_else(|| de::Error::missing_field("schema_version"))?)?;
-                Ok(ProbabilityUsage {
-                    peak_distribution_entries: distribution
-                        .ok_or_else(|| de::Error::missing_field("peak_distribution_entries"))?,
-                    peak_intermediate_states: intermediate
-                        .ok_or_else(|| de::Error::missing_field("peak_intermediate_states"))?,
-                    elementary_operations: operations
-                        .ok_or_else(|| de::Error::missing_field("elementary_operations"))?,
-                    peak_estimated_memory_bytes: memory
-                        .ok_or_else(|| de::Error::missing_field("peak_estimated_memory_bytes"))?,
-                })
+                finish_usage::<A::Error>(version, distribution, intermediate, operations, memory)
+            }
+            fn visit_seq<A>(self, mut sequence: A) -> Result<ProbabilityUsage, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let version = sequence.next_element::<u16>()?;
+                let distribution = sequence.next_element::<DecimalU64>()?.map(|value| value.0);
+                let intermediate = sequence.next_element::<DecimalU64>()?.map(|value| value.0);
+                let operations = sequence.next_element::<DecimalU64>()?.map(|value| value.0);
+                let memory = sequence.next_element::<DecimalU64>()?.map(|value| value.0);
+                reject_extra(
+                    &mut sequence,
+                    "probability usage has extra positional fields",
+                )?;
+                finish_usage::<A::Error>(version, distribution, intermediate, operations, memory)
             }
         }
         deserializer.deserialize_struct(
@@ -899,6 +1035,50 @@ field_enum!(PmfField {
 });
 field_enum!(RowField { Outcome => "outcome", Mass => "mass" });
 
+fn finish_pmf<E: de::Error, T: Ord>(
+    version: Option<u16>,
+    rows: Option<Vec<(T, BigRational)>>,
+    failure_mass: Option<BigRational>,
+    usage: Option<ProbabilityUsage>,
+) -> Result<FinitePmf<T>, E> {
+    let version = version.ok_or_else(|| de::Error::missing_field("schema_version"))?;
+    check_version(version)?;
+    let rows = rows.ok_or_else(|| de::Error::missing_field("rows"))?;
+    let failure_mass = failure_mass.ok_or_else(|| de::Error::missing_field("failure_mass"))?;
+    let usage = usage.ok_or_else(|| de::Error::missing_field("usage"))?;
+    if failure_mass.numer().is_negative() {
+        return Err(de::Error::custom("PMF failure mass must be nonnegative"));
+    }
+    let row_count =
+        u64::try_from(rows.len()).map_err(|_| de::Error::custom("PMF row count exceeds u64"))?;
+    if usage.peak_distribution_entries < row_count {
+        return Err(de::Error::custom(
+            "PMF usage distribution peak is smaller than the encoded row count",
+        ));
+    }
+    // The encoded usage remains diagnostic only: reconstruction uses fixed
+    // native policy defaults, never limits or hints supplied by the payload.
+    let mut pmf = FinitePmf::try_new(
+        rows,
+        failure_mass,
+        ProbabilityLimits::default(),
+        ProbabilityControl::new(),
+    )
+    .map_err(de::Error::custom)?;
+    pmf.usage = usage;
+    Ok(pmf)
+}
+
+fn finish_row<E: de::Error, T>(
+    outcome: Option<T>,
+    mass: Option<BigRational>,
+) -> Result<(T, BigRational), E> {
+    Ok((
+        outcome.ok_or_else(|| de::Error::missing_field("outcome"))?,
+        mass.ok_or_else(|| de::Error::missing_field("mass"))?,
+    ))
+}
+
 struct RowSeed<'a, T> {
     budget: &'a mut DecimalByteBudget,
     marker: PhantomData<T>,
@@ -922,7 +1102,7 @@ where
         {
             type Value = (T, BigRational);
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a PMF row object with outcome and mass")
+                formatter.write_str("a PMF row struct with outcome and mass")
             }
             fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
             where
@@ -943,10 +1123,18 @@ where
                         }
                     }
                 }
-                Ok((
-                    outcome.ok_or_else(|| de::Error::missing_field("outcome"))?,
-                    mass.ok_or_else(|| de::Error::missing_field("mass"))?,
-                ))
+                finish_row::<A::Error, T>(outcome, mass)
+            }
+            fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let outcome = sequence.next_element::<T>()?;
+                let mass = sequence.next_element_seed(FractionSeed {
+                    budget: self.budget,
+                })?;
+                reject_extra(&mut sequence, "PMF row has extra positional fields")?;
+                finish_row::<A::Error, T>(outcome, mass)
             }
         }
         deserializer.deserialize_struct(
@@ -994,11 +1182,10 @@ where
                 let mut rows: Vec<(T, BigRational)> = Vec::new();
                 loop {
                     if rows.len() == self.maximum {
-                        if sequence.next_element::<IgnoredAny>()?.is_some() {
-                            return Err(de::Error::custom(
-                                "PMF rows exceed the configured Serde collection limit",
-                            ));
-                        }
+                        reject_extra(
+                            &mut sequence,
+                            "PMF rows exceed the configured Serde collection limit",
+                        )?;
                         return Ok(rows);
                     }
                     rows.try_reserve(1).map_err(|_| {
@@ -1014,12 +1201,12 @@ where
                     if mass.numer().sign() != num_bigint::Sign::Plus {
                         return Err(de::Error::custom("successful PMF masses must be positive"));
                     }
-                    if let Some((previous, _)) = rows.last() {
-                        if previous.cmp(&outcome) != core::cmp::Ordering::Less {
-                            return Err(de::Error::custom(
-                                "PMF outcomes must be strictly ascending and unique",
-                            ));
-                        }
+                    if let Some((previous, _)) = rows.last()
+                        && previous.cmp(&outcome) != core::cmp::Ordering::Less
+                    {
+                        return Err(de::Error::custom(
+                            "PMF outcomes must be strictly ascending and unique",
+                        ));
                     }
                     rows.push((outcome, mass));
                 }
@@ -1058,12 +1245,12 @@ where
             .map_err(serde::ser::Error::custom)?;
         let mut previous: Option<&T> = None;
         for (outcome, mass) in &self.rows {
-            if let Some(previous) = previous {
-                if previous.cmp(outcome) != core::cmp::Ordering::Less {
-                    return Err(serde::ser::Error::custom(
-                        "PMF outcomes must be strictly ascending and unique",
-                    ));
-                }
+            if let Some(previous) = previous
+                && previous.cmp(outcome) != core::cmp::Ordering::Less
+            {
+                return Err(serde::ser::Error::custom(
+                    "PMF outcomes must be strictly ascending and unique",
+                ));
             }
             if mass.numer().sign() != num_bigint::Sign::Plus {
                 return Err(serde::ser::Error::custom(
@@ -1184,33 +1371,24 @@ where
                         }
                     }
                 }
-                let version = version.ok_or_else(|| de::Error::missing_field("schema_version"))?;
-                check_version(version)?;
-                let rows = rows.ok_or_else(|| de::Error::missing_field("rows"))?;
-                let failure_mass =
-                    failure_mass.ok_or_else(|| de::Error::missing_field("failure_mass"))?;
-                let usage = usage.ok_or_else(|| de::Error::missing_field("usage"))?;
-                if failure_mass.numer().is_negative() {
-                    return Err(de::Error::custom("PMF failure mass must be nonnegative"));
-                }
-                let row_count = u64::try_from(rows.len())
-                    .map_err(|_| de::Error::custom("PMF row count exceeds u64"))?;
-                if usage.peak_distribution_entries < row_count {
-                    return Err(de::Error::custom(
-                        "PMF usage distribution peak is smaller than the encoded row count",
-                    ));
-                }
-                // The encoded usage remains diagnostic only: reconstruction uses fixed
-                // native policy defaults, never limits or hints supplied by the payload.
-                let mut pmf = FinitePmf::try_new(
-                    rows,
-                    failure_mass,
-                    ProbabilityLimits::default(),
-                    ProbabilityControl::new(),
-                )
-                .map_err(de::Error::custom)?;
-                pmf.usage = usage;
-                Ok(pmf)
+                finish_pmf::<A::Error, T>(version, rows, failure_mass, usage)
+            }
+            fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let version = sequence.next_element::<u16>()?;
+                let rows = sequence.next_element_seed(RowsSeed {
+                    budget: self.budget,
+                    maximum: MAX_SERDE_PROBABILITY_ROWS,
+                    marker: PhantomData,
+                })?;
+                let failure_mass = sequence.next_element_seed(FractionSeed {
+                    budget: self.budget,
+                })?;
+                let usage = sequence.next_element::<ProbabilityUsage>()?;
+                reject_extra(&mut sequence, "finite PMF has extra positional fields")?;
+                finish_pmf::<A::Error, T>(version, rows, failure_mass, usage)
             }
         }
         let mut budget = DecimalByteBudget::new();
@@ -1244,12 +1422,12 @@ fn set_once<T, E: de::Error>(slot: &mut Option<T>, value: T, field: &'static str
 mod tests {
     use super::{DecimalByteBudget, FractionSeed, deserialize_bounded_vec};
     use alloc::string::ToString;
-    use core::marker::PhantomData;
+    use core::{cell::Cell, marker::PhantomData};
     use serde::Deserialize;
     use serde::de::DeserializeSeed;
 
     #[test]
-    fn bounded_sequence_ignores_untrusted_size_hint_and_skips_extra_payload_type() {
+    fn bounded_sequences_ignore_untrusted_hints_and_reject_extra_payload_before_decoding() {
         #[derive(Debug)]
         struct Marker;
         impl<'de> Deserialize<'de> for Marker {
@@ -1261,8 +1439,11 @@ mod tests {
                 Ok(Self)
             }
         }
-        struct LyingDeserializer;
-        impl<'de> serde::Deserializer<'de> for LyingDeserializer {
+        struct LyingDeserializer<'a> {
+            index: u8,
+            touched: &'a Cell<bool>,
+        }
+        impl<'de> serde::Deserializer<'de> for LyingDeserializer<'_> {
             type Error = serde::de::value::Error;
             fn deserialize_any<V>(self, _visitor: V) -> Result<V::Value, Self::Error>
             where
@@ -1274,7 +1455,10 @@ mod tests {
             where
                 V: serde::de::Visitor<'de>,
             {
-                visitor.visit_seq(LyingSeq { index: 0 })
+                visitor.visit_seq(LyingSeq {
+                    index: self.index,
+                    touched: self.touched,
+                })
             }
             serde::forward_to_deserialize_any! {
                 bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
@@ -1282,10 +1466,11 @@ mod tests {
                 enum identifier ignored_any
             }
         }
-        struct LyingSeq {
+        struct LyingSeq<'a> {
             index: u8,
+            touched: &'a Cell<bool>,
         }
-        impl<'de> serde::de::SeqAccess<'de> for LyingSeq {
+        impl<'de> serde::de::SeqAccess<'de> for LyingSeq<'_> {
             type Error = serde::de::value::Error;
             fn next_element_seed<S>(&mut self, seed: S) -> Result<Option<S::Value>, Self::Error>
             where
@@ -1297,7 +1482,10 @@ mod tests {
                 let index = self.index;
                 self.index += 1;
                 if index == 1 {
-                    seed.deserialize(ExtraPayloadDeserializer).map(Some)
+                    seed.deserialize(ExtraPayloadDeserializer {
+                        touched: self.touched,
+                    })
+                    .map(Some)
                 } else {
                     seed.deserialize(serde::de::value::U8Deserializer::new(1))
                         .map(Some)
@@ -1307,19 +1495,23 @@ mod tests {
                 Some(usize::MAX)
             }
         }
-        struct ExtraPayloadDeserializer;
-        impl<'de> serde::Deserializer<'de> for ExtraPayloadDeserializer {
+        struct ExtraPayloadDeserializer<'a> {
+            touched: &'a Cell<bool>,
+        }
+        impl<'de> serde::Deserializer<'de> for ExtraPayloadDeserializer<'_> {
             type Error = serde::de::value::Error;
             fn deserialize_any<V>(self, _visitor: V) -> Result<V::Value, Self::Error>
             where
                 V: serde::de::Visitor<'de>,
             {
-                Err(serde::de::Error::custom("unexpected deserialize_any"))
+                self.touched.set(true);
+                Err(serde::de::Error::custom("extra payload was decoded"))
             }
             fn deserialize_ignored_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
             where
                 V: serde::de::Visitor<'de>,
             {
+                self.touched.set(true);
                 visitor.visit_unit()
             }
             serde::forward_to_deserialize_any! {
@@ -1328,8 +1520,31 @@ mod tests {
                 enum identifier
             }
         }
-        let error = deserialize_bounded_vec::<_, Marker>(LyingDeserializer, 1).unwrap_err();
+        let touched = Cell::new(false);
+        let error = deserialize_bounded_vec::<_, Marker>(
+            LyingDeserializer {
+                index: 0,
+                touched: &touched,
+            },
+            1,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("collection limit"));
+        assert!(!touched.get());
+
+        let mut budget = DecimalByteBudget::new();
+        let error = super::RowsSeed::<u8> {
+            budget: &mut budget,
+            maximum: 0,
+            marker: PhantomData,
+        }
+        .deserialize(LyingDeserializer {
+            index: 1,
+            touched: &touched,
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("PMF rows"));
+        assert!(!touched.get());
     }
 
     #[test]
