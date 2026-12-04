@@ -495,6 +495,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - D2B R1 worker `ebe42879-68d5-440` (Luna Max confirmed) saved `d41a38a`, integrated at `e508346`. Coordinator diff inspection found only format, needless borrow, private reroll transition parameter bundling and more precise unbounded diagnostic reason; capability and precedence unchanged. All previously listed gates now exit 0 including fmt and strict mixed/default+probability/full Clippy, with all earlier test suites, three bare WASM compile checks and strict mixed Rustdoc rerun (`/tmp/fourfaam-p09-d2b-r1.xyOQ0S`). Final delta reviewer `b43869e3-68af-423` confirmed isolated Luna Max at that commit. Coordinator also identified stale public Rustdoc claiming all explosions are unsupported, so disjoint doc-comment-only worker `963ceef7-afa9-4cb` dispatched at `e508346`. Closure awaits final review and doc correctness; no runtime WASM claim.
 
+- **P09-E2D2B closed** at `c26e281625de62d9040e01a8cc2e1a2a59b766ba`, D035. Independent final reviewer `b43869e3-68af-423` at `e508346` verified the R1 source delta without changes to law/accounting, and passed six oracle tests, public budget, strict mixed Clippy, fmt and diff. Doc comments only from `3a27cd2` corrected stale public Rustdoc; coordinator checked the final delta and re-ran fmt, strict mixed Rustdoc and seven focused tests (all exit 0). Full gates at source-equivalent `e508346` above; no second repair used, no WASM runtime or Phase 9 acceptance claim. E2D3 now starts analytical linkage separately from `finite_expression`.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:

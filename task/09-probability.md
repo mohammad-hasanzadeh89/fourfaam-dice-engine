@@ -1,6 +1,6 @@
 # Phase 09 — Exact probability analysis
 
-Status: authorized and in progress. P09-E2D2A closed with reviewed source `7972570c2397fb194b102f9b1b3110ee85adf07d` and final guide `11e8455`; D2B oracle preparation is underway. See `PROGRESS.md` for evidence. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`.
+Status: authorized and in progress. P09-E2D2B closed at `c26e281625de62d9040e01a8cc2e1a2a59b766ba` (reviewed source `e508346` plus Rustdoc only); the analytical infinite FDN linkage is next. See `PROGRESS.md` for evidence. Phase 8 was accepted at `32659ee57cc0cdf5201cd10bdc447872ba9f86ed`.
 
 Source: technical spec v3 §§8, 14.1, 16.8–16.9, 17.6.
 
@@ -25,6 +25,7 @@ Apply AGENTS.md and §14.3. Delegate implementation and independent verification
   - **P09-E2D**: Bounded explosions. Extras append in chain order after the original roots and remain individual dice. Keep optimized reductions where sound; use budgeted ordered-state aggregation where order matters.
     - **P09-E2D1**: One bounded explosion stage with face bounds, optional terminal count, and checked sums; closed at `ec76fa8`.
     - **P09-E2D2A**: Repeated bounded explosion and keep/drop without rerolls; closed at `7972570` (guide `11e8455`), D034.
-    - **P09-E2D2B**: Add once-only and terminating recursive reroll with variable active cardinality. Preserve active creation order and track the probability effect of discarded history independently of active length. Then link supported analytical infinite FDN queries separately from finite PMFs.
+    - **P09-E2D2B**: Add once-only and terminating recursive reroll with variable active cardinality and preserve active order and exact discarded-history mass; closed at `c26e281`, D035.
+    - **P09-E2D3**: Link a validated FDN single-standard-die unbounded maximum explosion to the existing analytical `ExplodingStandardDie` queries, separate from finite PMFs. Preserve validation and structured unsupported classification for other shapes; no new analytical distributions.
 - **Profiles**: Preserve ordered raw bindings through the pure evaluator. Use independent 4Faam6 reference counts and test independent direct/save numeric mappings; report unsupported generic profile queries explicitly.
 - **Interchange and gates**: Add precise native Serde and official JS/TS transport after the core interfaces settle. Verify mixed feature configurations, native/WASM parity, actual Node/browser behavior, budgets and provisional defaults via benchmarks. Do not claim process-wide memory bounds or browser cancellation without the required application mechanism.
