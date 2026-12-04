@@ -21,7 +21,7 @@ use super::{
     fallible_sort_by_checked, fdn_finite::integer_pool_support_to_scalar,
 };
 
-type WeightedFaces = Vec<(i128, BigInt)>;
+pub(super) type WeightedFaces = Vec<(i128, BigInt)>;
 
 #[derive(Default)]
 struct OrderedState {
@@ -399,7 +399,7 @@ fn sole_explosion(
     })
 }
 
-fn original_max_face(
+pub(super) fn original_max_face(
     faces: &PoolFaces,
     tracker: &mut ProbabilityTracker<'_>,
 ) -> Result<i128, ProbabilityError> {
@@ -454,14 +454,14 @@ fn condition_reachable_between(minimum: i128, maximum: i128, condition: Conditio
     }
 }
 
-fn apply_face_bound(value: i128, bound: FaceBound) -> i128 {
+pub(super) fn apply_face_bound(value: i128, bound: FaceBound) -> i128 {
     match bound {
         FaceBound::Minimum(minimum) => value.max(minimum),
         FaceBound::Maximum(maximum) => value.min(maximum),
     }
 }
 
-fn collect_physical_faces(
+pub(super) fn collect_physical_faces(
     faces: &PoolFaces,
     face_count: usize,
     owner: &mut MemoryOwner,
