@@ -501,6 +501,8 @@ Stage shared Serde support and foundational public models/snapshots before dispa
 
 - E2D3 worker `12ef6f5b-6cbd-453` (OpenAI Luna Max confirmed) completed `19bd701`, inspected and integrated at `4a16e4a`. Coordinator locked/offline full core suites passed: probability-only 103, no-default mixed 289 (7 new analytical FDN tests), default plus probability 308, full 378; workspace 282. All corresponding strict Clippy, strict mixed Rustdoc, fmt/diff, protected inputs and three bare WASM compile configurations passed (`/tmp/fourfaam-p09-d3-candidate.cHohui`); no actual WASM runtime result. Finite analyzer unchanged. Independent reviewer `650d8cf3-a24f-444` confirmed isolated Luna Max at committed `4a16e4a`; E2D3 and Phase 9 remain open.
 
+- **P09-E2D3 closed** at `4a16e4aedc25c501361af21161055cb55c7c5f3f`, D036. Independent reviewer `650d8cf3-a24f-444`: mixed analytical 14, probability-only standalone 7, default+probability 14; strict mixed Clippy, fmt and diff passed. In a separate scratch archive the physical-face oracle checked 420 conditions across d2–d8, six comparison types and thresholds -2 through Y+2: 22 accepted maximum-only conditions also satisfied `P(Y+1)=1/Y²`; 279 other valid conditions produced `Unsupported`; 119 all-face triggers were invalid/nonterminating. No blocker or repair. Coordinator matrix and compile-only WASM evidence above; Phase 9 remains open. Next P09-F exact profile statistics and mappings via the canonical pure evaluator.
+
 ## Gate report template
 - Phase / starting and candidate commit:
 - Tasks and reviewed worktree branches:
