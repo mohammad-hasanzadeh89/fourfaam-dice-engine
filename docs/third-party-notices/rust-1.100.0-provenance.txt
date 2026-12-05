@@ -1,0 +1,17 @@
+Rust 1.100.0 WASM runtime notice provenance
+
+Toolchain: official Rust 1.100.0, rustc commit 0ef1bc386059596dada8fb65b50425aab2ea637a
+Release: 1.100.0 (2026-11-09)
+Target reviewed: wasm32-unknown-unknown
+
+The following notice bytes were copied verbatim from the installed official toolchain sysroot:
+
+Repository filename                                      Upstream sysroot-relative path
+rust-1.100.0-COPYRIGHT-library.html                      share/doc/rust/COPYRIGHT-library.html
+rust-1.100.0-Apache-2.0.txt                              share/doc/rust/licenses/Apache-2.0.txt
+rust-1.100.0-MIT.txt                                     share/doc/rust/licenses/MIT.txt
+rust-1.100.0-Unicode-3.0.txt                             share/doc/rust/licenses/Unicode-3.0.txt
+rust-1.100.0-LLVM-exception.txt                         share/doc/rust/licenses/LLVM-exception.txt
+rust-1.100.0-compiler-builtins-LICENSE.txt              lib/rustlib/src/rust/library/compiler-builtins/LICENSE.txt
+
+Coverage is intentionally conservative. The official Rust library copyright document addresses Rust standard-library/runtime licensing broadly across targets; it is included for this bare WASM candidate, which contains Rust runtime components, and is not a component-by-component inventory or proof that every component it discusses is linked. The compiler-builtins license is included conservatively from the matching rust-src component; its presence is not proof that every compiler-builtins portion is linked. This notice set is not a complete legal clearance or a conclusion that no additional attribution obligations exist.

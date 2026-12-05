@@ -43,20 +43,55 @@ notice_source="$project_root/docs/third-party-notices"
 npm_source="$project_root/crates/fourfaam-dice-engine-wasm/npm"
 core_manifest="$project_root/crates/fourfaam-dice-engine/Cargo.toml"
 workspace_manifest="$project_root/Cargo.toml"
+notice_names=(
+  autocfg-mit.txt
+  num-rust-mit.txt
+  unicode-ident-1.0.27.txt
+  wasm-cargo-mit.txt
+  rust-1.100.0-COPYRIGHT-library.html
+  rust-1.100.0-Apache-2.0.txt
+  rust-1.100.0-MIT.txt
+  rust-1.100.0-Unicode-3.0.txt
+  rust-1.100.0-LLVM-exception.txt
+  rust-1.100.0-compiler-builtins-LICENSE.txt
+  rust-1.100.0-provenance.txt
+)
+declare -A notice_hashes=(
+  [autocfg-mit.txt]='2c76ce1dd90ff6c5b7a10ffeeeadf5fa9664d52db005725f00224e803f485032'
+  [num-rust-mit.txt]='4828cd839169fcd104fc33f6fba51542b4e85e5e8053dfaa51cc2d5ab73188cd'
+  [unicode-ident-1.0.27.txt]='7134bab8c05d4e365e70d20217318a9007625b5b9ec5a2cfcd403d69181fc0af'
+  [wasm-cargo-mit.txt]='645c716adf9b37a46251a6e56caa5e0c1ae4e2ef74d8a509b0291d1f9ac5bc0e'
+  [rust-1.100.0-COPYRIGHT-library.html]='626556344c12679d7cab2c1aa2ce80de01937b62c2c88c62f0650a469be18799'
+  [rust-1.100.0-Apache-2.0.txt]='074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff'
+  [rust-1.100.0-MIT.txt]='b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0'
+  [rust-1.100.0-Unicode-3.0.txt]='f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443'
+  [rust-1.100.0-LLVM-exception.txt]='e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e'
+  [rust-1.100.0-compiler-builtins-LICENSE.txt]='ab6eec6caf0fa5775e411c7a8bc6a45c4ef2956b0980b157ab74fc5cd62a928b'
+  [rust-1.100.0-provenance.txt]='7ed08ca488386ddffe03f4baf4b4bc97dd6df3db522f6dda9634e796f237f69d'
+)
+is_known_notice_name() {
+  local candidate=$1 name
+  for name in "${notice_names[@]}"; do
+    [[ "$candidate" == "$name" ]] && return 0
+  done
+  return 1
+}
 for required_file in \
   "$js_source/index.mjs" \
   "$js_source/index.d.mts" \
   "$npm_source/package.json" \
   "$npm_source/package-lock.json" \
   "$npm_source/README.md" \
-  "$notice_source/autocfg-mit.txt" \
-  "$notice_source/num-rust-mit.txt" \
-  "$notice_source/unicode-ident-1.0.27.txt" \
-  "$notice_source/wasm-cargo-mit.txt" \
   "$core_manifest" \
   "$workspace_manifest"; do
   if [[ ! -f "$required_file" || ! -r "$required_file" || -L "$required_file" ]]; then
     fail "required repository file is missing, unreadable, or a symlink: $required_file"
+  fi
+done
+for notice_name in "${notice_names[@]}"; do
+  required_file="$notice_source/$notice_name"
+  if [[ ! -f "$required_file" || ! -r "$required_file" || -L "$required_file" ]]; then
+    fail "required canonical third-party notice is missing, unreadable, or a symlink: $required_file"
   fi
 done
 
@@ -100,15 +135,8 @@ if [[ "$base_dir" == / ]]; then artifact_template=/fourfaam-npm-candidate.XXXXXX
 artifact_dir=$(mktemp -d -- "$artifact_template")
 work_dir=$(mktemp -d -- "$artifact_dir/.work.XXXXXXXX")
 
-# P10-C stages have a fixed payload and fixed notice filenames. Treat all
-# manifest paths as data: only these literal paths are ever opened or hashed.
-notice_names=(autocfg-mit.txt num-rust-mit.txt unicode-ident-1.0.27.txt wasm-cargo-mit.txt)
-declare -A notice_hashes=(
-  [autocfg-mit.txt]='2c76ce1dd90ff6c5b7a10ffeeeadf5fa9664d52db005725f00224e803f485032'
-  [num-rust-mit.txt]='4828cd839169fcd104fc33f6fba51542b4e85e5e8053dfaa51cc2d5ab73188cd'
-  [unicode-ident-1.0.27.txt]='7134bab8c05d4e365e70d20217318a9007625b5b9ec5a2cfcd403d69181fc0af'
-  [wasm-cargo-mit.txt]='645c716adf9b37a46251a6e56caa5e0c1ae4e2ef74d8a509b0291d1f9ac5bc0e'
-)
+# P10-C stages have a fixed payload and a fixed notice filename allowlist.
+# Treat all manifest paths as data: only these known paths are opened or hashed.
 for notice_name in "${notice_names[@]}"; do
   actual_line=$(sha256sum -- "$notice_source/$notice_name")
   actual_digest=${actual_line%% *}
@@ -120,11 +148,10 @@ manifest_paths=(
   'index.d.mts'
   'index.mjs'
   'fourfaam_dice_engine_wasm.wasm'
-  'third-party-notices/autocfg-mit.txt'
-  'third-party-notices/num-rust-mit.txt'
-  'third-party-notices/unicode-ident-1.0.27.txt'
-  'third-party-notices/wasm-cargo-mit.txt'
 )
+for notice_name in "${notice_names[@]}"; do
+  manifest_paths+=("third-party-notices/$notice_name")
+done
 for relative_path in \
   'LOCAL-CANDIDATE.txt' \
   'index.d.mts' \
@@ -166,7 +193,9 @@ while IFS= read -r -d '' candidate; do
   case "$relative_path" in
     LOCAL-CANDIDATE.txt|index.d.mts|index.mjs|fourfaam_dice_engine_wasm.wasm|SHA256SUMS|third-party-notices)
       ;;
-    third-party-notices/autocfg-mit.txt|third-party-notices/num-rust-mit.txt|third-party-notices/unicode-ident-1.0.27.txt|third-party-notices/wasm-cargo-mit.txt)
+    third-party-notices/*)
+      notice_name=${relative_path#third-party-notices/}
+      is_known_notice_name "$notice_name" || fail "stage contains an unknown notice path: $relative_path"
       ;;
     *) fail "stage contains an unexpected path: $relative_path" ;;
   esac
@@ -199,7 +228,11 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]] || fail 'SHA256SUMS contains a malformed digest'
   [[ "$separator" == '  ' ]] || fail 'SHA256SUMS has a noncanonical separator'
   case "$relative_path" in
-    LOCAL-CANDIDATE.txt|index.d.mts|index.mjs|fourfaam_dice_engine_wasm.wasm|third-party-notices/autocfg-mit.txt|third-party-notices/num-rust-mit.txt|third-party-notices/unicode-ident-1.0.27.txt|third-party-notices/wasm-cargo-mit.txt)
+    LOCAL-CANDIDATE.txt|index.d.mts|index.mjs|fourfaam_dice_engine_wasm.wasm)
+      ;;
+    third-party-notices/*)
+      notice_name=${relative_path#third-party-notices/}
+      is_known_notice_name "$notice_name" || fail "SHA256SUMS contains an unapproved path: $relative_path"
       ;;
     *) fail "SHA256SUMS contains an unapproved path: $relative_path" ;;
   esac
@@ -359,11 +392,10 @@ expected_archive_files=(
   'package/index.mjs'
   'package/index.d.mts'
   'package/fourfaam_dice_engine_wasm.wasm'
-  'package/third-party-notices/autocfg-mit.txt'
-  'package/third-party-notices/num-rust-mit.txt'
-  'package/third-party-notices/unicode-ident-1.0.27.txt'
-  'package/third-party-notices/wasm-cargo-mit.txt'
 )
+for notice_name in "${notice_names[@]}"; do
+  expected_archive_files+=("package/third-party-notices/$notice_name")
+done
 declare -A archive_seen=()
 archive_entry_count=0
 while IFS= read -r archive_entry || [[ -n "$archive_entry" ]]; do
@@ -371,12 +403,16 @@ while IFS= read -r archive_entry || [[ -n "$archive_entry" ]]; do
   case "$archive_entry" in
     package/|package/third-party-notices/)
       ;;
-    package/package.json|package/README.md|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm|package/third-party-notices/autocfg-mit.txt|package/third-party-notices/num-rust-mit.txt|package/third-party-notices/unicode-ident-1.0.27.txt|package/third-party-notices/wasm-cargo-mit.txt)
-      [[ -z "${archive_seen[$archive_entry]:-}" ]] || fail "archive repeats a path: $archive_entry"
-      archive_seen[$archive_entry]=1
+    package/package.json|package/README.md|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
+      ;;
+    package/third-party-notices/*)
+      notice_name=${archive_entry#package/third-party-notices/}
+      is_known_notice_name "$notice_name" || fail "npm archive contains an unknown notice path: $archive_entry"
       ;;
     *) fail "npm archive contains an unexpected path: $archive_entry" ;;
   esac
+  [[ -z "${archive_seen[$archive_entry]:-}" ]] || fail "archive repeats a path: $archive_entry"
+  archive_seen[$archive_entry]=1
 done <"$archive_list"
 (( archive_entry_count <= ${#expected_archive_files[@]} + 2 )) || fail 'archive has too many entries'
 for archive_entry in "${expected_archive_files[@]}"; do
@@ -395,7 +431,12 @@ while IFS= read -r verbose_entry || [[ -n "$verbose_entry" ]]; do
     package/|package/third-party-notices/)
       [[ "$archive_type" == d ]] || fail "npm archive path is not a directory: $archive_entry"
       ;;
-    package/package.json|package/README.md|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm|package/third-party-notices/autocfg-mit.txt|package/third-party-notices/num-rust-mit.txt|package/third-party-notices/unicode-ident-1.0.27.txt|package/third-party-notices/wasm-cargo-mit.txt)
+    package/package.json|package/README.md|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
+      [[ "$archive_type" == - ]] || fail "npm archive path is not a regular file: $archive_entry"
+      ;;
+    package/third-party-notices/*)
+      notice_name=${archive_entry#package/third-party-notices/}
+      is_known_notice_name "$notice_name" || fail "npm archive contains an unknown typed notice path: $archive_entry"
       [[ "$archive_type" == - ]] || fail "npm archive path is not a regular file: $archive_entry"
       ;;
     *) fail "npm archive contains an unexpected typed path: $archive_entry" ;;
@@ -409,13 +450,13 @@ mkdir -p -- "$consumer_package"
 tar -xzf "$archive" -C "$consumer_package" --strip-components=1
 for relative_path in \
   package.json README.md LOCAL-CANDIDATE.txt index.mjs index.d.mts \
-  fourfaam_dice_engine_wasm.wasm \
-  third-party-notices/autocfg-mit.txt \
-  third-party-notices/num-rust-mit.txt \
-  third-party-notices/unicode-ident-1.0.27.txt \
-  third-party-notices/wasm-cargo-mit.txt; do
+  fourfaam_dice_engine_wasm.wasm; do
   path="$consumer_package/$relative_path"
   [[ -f "$path" && ! -L "$path" ]] || fail "extracted archive path is not a regular file: $relative_path"
+done
+for notice_name in "${notice_names[@]}"; do
+  path="$consumer_package/third-party-notices/$notice_name"
+  [[ -f "$path" && ! -L "$path" ]] || fail "extracted archive notice is not a regular file: $notice_name"
 done
 [[ -d "$consumer_package/third-party-notices" && ! -L "$consumer_package/third-party-notices" ]] \
   || fail 'extracted third-party notice directory is missing or unsafe'
