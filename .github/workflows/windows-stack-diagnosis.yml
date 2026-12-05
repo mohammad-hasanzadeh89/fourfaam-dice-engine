@@ -1,4 +1,4 @@
-name: Windows parser stack diagnosis
+name: Windows parser repair verification
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c13b58558e127dd621bf6113f6995b07ae6ddc83
+          ref: cc17764578ccb1b8d1b3a5b636cceff7b9302bf6
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.100.0
       - name: Build exact unchanged failing test
@@ -29,7 +29,7 @@ jobs:
           PRESET: ${{ matrix.preset }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse HEAD).Trim() -ne 'c13b58558e127dd621bf6113f6995b07ae6ddc83') { throw 'Incorrect source SHA' }
+          if ((git rev-parse HEAD).Trim() -ne 'cc17764578ccb1b8d1b3a5b636cceff7b9302bf6') { throw 'Incorrect source SHA' }
           if ($env:RUNNER_ARCH -ne 'X64' -or $env:RUNNER_OS -ne 'Windows') { throw 'Incorrect runner' }
           rustc -vV
           cargo -V
@@ -46,7 +46,18 @@ jobs:
           Get-FileHash -Algorithm SHA256 $exe
           Get-ChildItem (Split-Path $exe) -Filter '*.pdb' | Select-Object Name,Length
           "TEST_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Run unchanged parser tests without debugger
+        id: parser
+        shell: pwsh
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: |
+          $argsList = @('test','--locked','-p','fourfaam-dice-engine','--test','fdn_parser')
+          if ($env:PRESET -eq 'full') { $argsList += @('--no-default-features','--features','full') }
+          & cargo @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Capture first-chance overflow and parser entry sequence
+        if: failure() && steps.parser.outcome == 'failure'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -67,7 +78,7 @@ jobs:
           if (-not (Select-String -Path $log -Pattern '^FOURFAAM_STACK_OVERFLOW\s*$' -Quiet)) { throw 'Stack-overflow breakpoint evidence missing; diagnosis incomplete' }
           Write-Host 'Overflow captured. This diagnostic is not a release test pass.'
       - name: Retain text-only debugger evidence
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: windows-stack-${{ matrix.preset }}
