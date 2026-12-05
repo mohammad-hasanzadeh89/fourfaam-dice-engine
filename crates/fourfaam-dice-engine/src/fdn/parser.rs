@@ -889,88 +889,90 @@ impl<'a> Parser<'a> {
         &mut self,
         token: Token,
     ) -> Result<Option<(PoolModifier, SourceSpan)>, ParseError> {
-        Ok(if is_word(token, self.source, "kh")
-            || is_word(token, self.source, "kl")
-            || is_word(token, self.source, "dh")
-            || is_word(token, self.source, "dl")
-        {
-            let keyword = self.take()?;
-            let number = self.expect_number("a selection count")?;
-            let value = unsigned_value(number)?;
-            let selection = match self.word(keyword) {
-                "kh" => PoolModifier::KeepHighest(value),
-                "kl" => PoolModifier::KeepLowest(value),
-                "dh" => PoolModifier::DropHighest(value),
-                "dl" => PoolModifier::DropLowest(value),
-                _ => unreachable!(),
-            };
-            Some((selection, join(keyword.span, number.span)))
-        } else if is_word(token, self.source, "ro") || is_word(token, self.source, "r") {
-            let keyword = self.take()?;
-            let condition = self.parse_condition()?;
-            Some((
-                PoolModifier::Reroll {
-                    mode: if self.word(keyword) == "ro" {
-                        RerollMode::Once
-                    } else {
-                        RerollMode::Recursive
+        Ok(
+            if is_word(token, self.source, "kh")
+                || is_word(token, self.source, "kl")
+                || is_word(token, self.source, "dh")
+                || is_word(token, self.source, "dl")
+            {
+                let keyword = self.take()?;
+                let number = self.expect_number("a selection count")?;
+                let value = unsigned_value(number)?;
+                let selection = match self.word(keyword) {
+                    "kh" => PoolModifier::KeepHighest(value),
+                    "kl" => PoolModifier::KeepLowest(value),
+                    "dh" => PoolModifier::DropHighest(value),
+                    "dl" => PoolModifier::DropLowest(value),
+                    _ => unreachable!(),
+                };
+                Some((selection, join(keyword.span, number.span)))
+            } else if is_word(token, self.source, "ro") || is_word(token, self.source, "r") {
+                let keyword = self.take()?;
+                let condition = self.parse_condition()?;
+                Some((
+                    PoolModifier::Reroll {
+                        mode: if self.word(keyword) == "ro" {
+                            RerollMode::Once
+                        } else {
+                            RerollMode::Recursive
+                        },
+                        condition: condition.0,
                     },
-                    condition: condition.0,
-                },
-                join(keyword.span, condition.1),
-            ))
-        } else if token.kind == TokenKind::Bang {
-            let bang = self.take()?;
-            let condition = self.parse_explosion_condition()?;
-            let mut modifier_end = condition.map_or(bang.span, |(_, span)| span);
-            let max_extra_rolls = if self.peek(0)?.kind == TokenKind::LeftBrace {
-                self.take()?;
-                let number = self.expect_number("an explosion roll bound")?;
-                let bound = unsigned_value(number)?;
-                let close = self.expect(TokenKind::RightBrace, "`}`")?;
-                modifier_end = close.span;
-                Some(bound)
+                    join(keyword.span, condition.1),
+                ))
+            } else if token.kind == TokenKind::Bang {
+                let bang = self.take()?;
+                let condition = self.parse_explosion_condition()?;
+                let mut modifier_end = condition.map_or(bang.span, |(_, span)| span);
+                let max_extra_rolls = if self.peek(0)?.kind == TokenKind::LeftBrace {
+                    self.take()?;
+                    let number = self.expect_number("an explosion roll bound")?;
+                    let bound = unsigned_value(number)?;
+                    let close = self.expect(TokenKind::RightBrace, "`}`")?;
+                    modifier_end = close.span;
+                    Some(bound)
+                } else {
+                    None
+                };
+                Some((
+                    PoolModifier::Explode {
+                        condition: condition.map(|(condition, _)| condition),
+                        max_extra_rolls,
+                    },
+                    join(bang.span, modifier_end),
+                ))
+            } else if is_word(token, self.source, "mi") || is_word(token, self.source, "ma") {
+                let keyword = self.take()?;
+                let (value, value_span) = self.parse_signed_integer()?;
+                let bound = if self.word(keyword) == "mi" {
+                    FaceBound::Minimum(value)
+                } else {
+                    FaceBound::Maximum(value)
+                };
+                Some((
+                    PoolModifier::FaceBound(bound),
+                    join(keyword.span, value_span),
+                ))
+            } else if is_word(token, self.source, "cs") || is_word(token, self.source, "cf") {
+                let keyword = self.take()?;
+                let (condition, condition_span) = self.parse_condition()?;
+                let reducer = if self.word(keyword) == "cs" {
+                    PoolModifier::CountSuccess(condition)
+                } else {
+                    PoolModifier::CountFailure(condition)
+                };
+                Some((reducer, join(keyword.span, condition_span)))
+            } else if let Some(comparison) = comparison(token.kind) {
+                let operator = self.take()?;
+                let (value, value_span) = self.parse_signed_integer()?;
+                Some((
+                    PoolModifier::CountSuccess(Condition::new(comparison, value)),
+                    join(operator.span, value_span),
+                ))
             } else {
                 None
-            };
-            Some((
-                PoolModifier::Explode {
-                    condition: condition.map(|(condition, _)| condition),
-                    max_extra_rolls,
-                },
-                join(bang.span, modifier_end),
-            ))
-        } else if is_word(token, self.source, "mi") || is_word(token, self.source, "ma") {
-            let keyword = self.take()?;
-            let (value, value_span) = self.parse_signed_integer()?;
-            let bound = if self.word(keyword) == "mi" {
-                FaceBound::Minimum(value)
-            } else {
-                FaceBound::Maximum(value)
-            };
-            Some((
-                PoolModifier::FaceBound(bound),
-                join(keyword.span, value_span),
-            ))
-        } else if is_word(token, self.source, "cs") || is_word(token, self.source, "cf") {
-            let keyword = self.take()?;
-            let (condition, condition_span) = self.parse_condition()?;
-            let reducer = if self.word(keyword) == "cs" {
-                PoolModifier::CountSuccess(condition)
-            } else {
-                PoolModifier::CountFailure(condition)
-            };
-            Some((reducer, join(keyword.span, condition_span)))
-        } else if let Some(comparison) = comparison(token.kind) {
-            let operator = self.take()?;
-            let (value, value_span) = self.parse_signed_integer()?;
-            Some((
-                PoolModifier::CountSuccess(Condition::new(comparison, value)),
-                join(operator.span, value_span),
-            ))
-        } else {
-            None
-        })
+            },
+        )
     }
 
     fn parse_condition(&mut self) -> Result<(Condition, SourceSpan), ParseError> {
