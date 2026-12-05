@@ -1,55 +1,147 @@
 # 4Faam Dice Engine
 
-Target version: `0.1.0`. **Phases 1–9 are accepted; Phase 10 (release validation and packaging) remains open.** Local package, audit, and runtime checks have passed as recorded below, but this is not public-release authorization or a supported-platform declaration. No package has been published; local candidates remain for validation only while external release gates are pending.
+Deterministic dice rolling, programmable dice expressions and exact probability analysis for Rust and WebAssembly.
 
-A deterministic Rust dice engine with FDN evaluation, the versioned 4Faam6 profile, exact probability analysis, and a private bare-WASM/JavaScript interface. 4Faam6 is a declarative FDN profile over the common evaluator, not a second resolver. The optional probability feature covers universal dice, finite FDN expressions, analytical exploding dice, generic profiles, and typed 4Faam6 statistics; the private JS/TS API exposes eight probability operations. Probability analysis is exact and separate from rolling: it consumes no RNG state and does not approximate.
+4Faam Dice Engine is a reusable toolkit for games, tabletop RPG tools, procedural generation, simulations and balance analysis. Use ordinary dice or custom faces, evaluate FourFaam Dice Notation (FDN), or resolve the bundled eight-tier 4Faam6 system through the same declarative rule-profile evaluator.
 
-## Start here
+**Version 0.1.0 — release candidate.** Source is available under MIT. Registry packages have not yet been published; external release verification is pending. See [release status](docs/release-validation.md) for the actual verification record.
 
-- [`docs/ROADMAP.md`](docs/ROADMAP.md) — ordered milestones.
-- [`PROGRESS.md`](PROGRESS.md) — acceptance checkpoint and recorded verification.
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — distinct deterministic, schema, and ABI version contracts.
-- [`docs/PI-SETUP.md`](docs/PI-SETUP.md) — local development setup (not a release-support matrix).
-- [`docs/specs/`](docs/specs/) — authoritative specifications; unchanged by Phase 10 documentation work.
+## Features
 
-## Capabilities and local guides
+- Standard, custom and weighted dice; unbiased sampling and exact chance helpers.
+- ChaCha8 with reproducible seeds, independent numeric streams, named child seeds, portable snapshots and bring-your-own RNG.
+- FDN expressions with arithmetic, custom faces, keep/drop, rerolls, explosions, success counting and numerical functions.
+- Typed, validated rule profiles, including the canonical 4Faam6 profile; manual resolution and sampled resolution share pure semantics.
+- Eight outcome tiers, stacked advantage and tier shifts, configurable direct/save tables, and exact rounding/scaling utilities.
+- Exact finite probability distributions and supported analytical exploding-dice queries, with configurable resource budgets and structured errors instead of silent approximation.
+- Optional Serde, a lightweight `no_std + alloc` core, and a separate ESM/TypeScript WebAssembly interface.
 
-- Core RNG, unbiased sampling, dice, resource budgets and portable snapshots: [foundation](docs/phase-1-foundation.md), [RNG](docs/phase-1-rng.md), [sampling](docs/phase-1-sampling.md), [bare-WASM smoke](docs/phase-1-wasm-smoke.md).
-- FDN v1 parsing, exact evaluation, formatting and bounded traces: [grammar](docs/phase-2-fdn-grammar.md), [evaluation](docs/phase-2-fdn-evaluation.md), [tooling](docs/phase-2-fdn-tooling.md).
-- Exact numerical policy and 4Faam6: [numerical utilities](docs/phase-3-numerical.md), [4Faam6 profile](docs/phase-4-fourfaam6-profile.md), [unified API](docs/phase-6-unified-api.md), [portable Serde contracts](docs/phase-7-foundation-serde.md).
-- Private WASM/JS/TS interface and its bounded compatibility evidence: [ABI and transport](docs/phase-8-wasm-transport.md), [Phase 9 probability APIs](docs/phase-9-probability-wasm.md), [local parity and benchmark record](docs/phase-9-probability-validation.md).
-- Phase 10 package, audit, compatibility and release-gate evidence: [release validation](docs/release-validation.md).
+## Getting started
 
-The `probability` Cargo feature is opt-in in the core crate; `full` includes it. The WASM wrapper Cargo crate remains `publish = false`. The local npm candidate is `private: true` and is for validation only. Both Cargo crates remain configured `publish = false`.
+Until registry publication, add the Rust core from a local checkout (adjust the path to your checkout):
 
-## Focused local checks
+```toml
+[dependencies]
+fourfaam-dice-engine = { path = "../fourfaam-dice-engine/crates/fourfaam-dice-engine" }
+```
 
-Run from the repository root with the locked Rust dependencies already cached. These commands do not install dependencies or establish support beyond the environment where they run:
+After publication, the intended registry installation is `cargo add fourfaam-dice-engine@0.1.0` or `npm install fourfaam-dice-engine@0.1.0`. These commands are not expected to work before the respective releases.
+
+### Rust quick start
+
+```rust
+use fourfaam_dice_engine::{DiceEngine, DiceRequest, ExpressionRequest, fdn};
+use fourfaam_dice_engine::rng::ChaCha8Rng;
+use fourfaam_dice_engine::fourfaam6::{standard_profile, FourFaam6Options};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut engine = DiceEngine::new(ChaCha8Rng::from_u64(42));
+
+    let dice = engine.roll(DiceRequest::new(2, 6))?;
+    println!("{:?} = {}", dice.values(), dice.total());
+
+    let expression = fdn::parse("4d6kh3")?;
+    let result = engine.roll(ExpressionRequest::new(&expression))?;
+    println!("{}/{}", result.value.numerator(), result.value.denominator());
+
+    let profile = standard_profile()?;
+    let resolved = profile.resolve([4, 3, 2, 3], FourFaam6Options::new(14))?;
+    assert_eq!(resolved.final_roller_tier.number(), 4);
+    Ok(())
+}
+```
+
+The manual 4Faam6 example uses Gold/White/Black/Red faces in that order. At target difficulty 14, the raw total of 12 and Gold orientation yield Positive Failure (tier 4). Manual resolution consumes no RNG.
+
+### FDN examples
+
+| Expression | Meaning |
+| --- | --- |
+| `2d6` | Sum two six-sided dice. |
+| `1d20+5` | Roll a d20 and add five. |
+| `4d6kh3` | Keep the three highest of four dice. |
+| `2d10+2d4` | Add two different dice pools. |
+| `1d100-1d8` | Subtract one roll from another. |
+| `4d6ro2kh3+1/3` | Reroll twos once, keep the highest three, then add an exact third. |
+
+See the [FDN grammar](docs/phase-2-fdn-grammar.md) for the full syntax and operator order. Exact analysis can reject unsupported expressions or exhausted budgets; it never silently approximates.
+
+### Reproducible random streams
+
+```rust
+use fourfaam_dice_engine::rng::{ChaCha8Rng, Seed256};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let root = Seed256::from_u64(42);
+    let mut combat = ChaCha8Rng::from_seed(root.derive_child("combat"));
+    let _loot = ChaCha8Rng::from_seed(root.derive_child("loot"));
+    let saved = combat.snapshot();
+    let mut restored = ChaCha8Rng::restore(&saved)?;
+    use fourfaam_dice_engine::RawU64Rng;
+    assert_eq!(combat.next_raw_u64(), restored.next_raw_u64());
+    Ok(())
+}
+```
+
+### Exact probabilities
+
+Enable the opt-in `probability` feature in your Cargo dependency. Probability analysis does not advance RNG state.
+
+```rust
+use fourfaam_dice_engine::probability::{
+    standard_dice, ProbabilityControl, ProbabilityLimits,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pmf = standard_dice(2, 6, ProbabilityLimits::default(), ProbabilityControl::new())?;
+    assert_eq!(pmf.rows().count(), 11);
+    Ok(())
+}
+```
+
+### JavaScript and TypeScript
+
+The ESM package ships the WASM module and TypeScript declarations. See the [web package guide](crates/fourfaam-dice-engine-wasm/npm/README.md) for local candidate installation and a complete Node.js example. The web API accepts explicit snapshots and uses `bigint` for wide values.
+
+## Cargo features
+
+| Feature | Purpose | Default |
+| --- | --- | --- |
+| `std` | Standard-library integrations | Yes |
+| `chacha8` | Built-in deterministic RNG | Yes |
+| `seed-derivation` | BLAKE3 seed derivation | Yes |
+| `expressions` | FDN and 4Faam6 profiles | Yes |
+| `serde` | Serialization | No |
+| `entropy` | Native host entropy | No |
+| `probability` | Exact probability analysis | No |
+| `full` | All core capabilities | No |
+
+## Documentation
+
+- [RNG, streams and snapshots](docs/phase-1-rng.md)
+- [FDN grammar](docs/phase-2-fdn-grammar.md), [evaluation](docs/phase-2-fdn-evaluation.md) and [tooling](docs/phase-2-fdn-tooling.md)
+- [4Faam6 rules](docs/specs/4Faam6-Dice-System-v0.1.0.md), [profile and API](docs/phase-4-fourfaam6-api.md) and [outcome tables](docs/phase-5-outcomes.md)
+- [Numerical utilities](docs/phase-3-numerical.md) and [unified API](docs/phase-6-unified-api.md)
+- [Serde foundation](docs/phase-7-foundation-serde.md) and [profile serialization](docs/phase-7-fdn-profile-serde.md)
+- [WASM transport](docs/phase-8-wasm-transport.md) and [web probability APIs](docs/phase-9-probability-wasm.md)
+- [Technical specification](docs/specs/fourfaam-dice-engine-technical-spec-v3.md), [design decisions](docs/DECISIONS.md), [progress](PROGRESS.md) and [release validation](docs/release-validation.md)
+
+## Development and verification
+
+With the locked dependencies already cached, run:
 
 ```sh
-cargo fmt --all -- --check
 cargo test --workspace --locked --offline
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo test -p fourfaam-dice-engine --no-default-features --locked --offline
 ```
 
-For the private WASM wrapper and the existing Node smoke (requires the target and Node already available):
-
-```sh
-cargo build --locked --offline --release \
-  --target wasm32-unknown-unknown -p fourfaam-dice-engine-wasm --lib
-node crates/fourfaam-dice-engine-wasm/js/node-smoke.mjs \
-  target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm
-```
-
-## Compatibility and release status
-
-Deterministic output, seed derivation, die sampling, FDN notation, profile schema, and snapshots are distinct versioned contracts; WASM ABI v1 and probability wire version 1 are separately versioned again. See [`docs/DECISIONS.md`](docs/DECISIONS.md) and the [compatibility record](docs/release-validation.md).
+The recorded Linux x86-64 candidate passed 507 workspace tests, local dependency-policy checks and Node.js/Firefox WASM checks. Other native platforms, remote CI and supplemental entropy evidence remain pending. The [release record](docs/release-validation.md) specifies the tested versions, limitations, and outstanding gates. This is not a platform support promise. The core and WASM Cargo crates remain non-publishable and the npm package private until release preparation is authorized.
 
 ## License and contributions
 
-The core library and official wrapper are licensed under the MIT License. The complete license and copyright notice are in [`LICENSE`](LICENSE). Contributions accepted into this project are licensed under these same MIT terms; contributors should submit only material they have the right to contribute. No separate contributor license agreement or additional ownership claim is made here.
-
-On Linux x86-64, the recorded local verification includes Rust/Cargo 1.100.0 feature tests and strict lint/documentation checks; `cargo-deny` 0.22.3 checks for advisories, bans, licenses and sources; and actual pinned Node.js 22.14.0, npm 10.9.2, Firefox 160.0.1, and TypeScript 5.9.3 package/runtime checks. The JavaScript dependency graph had zero third-party dependencies; these policy checks do not replace legal review of third-party obligations. Native Linux ARM64, Windows, macOS, remote CI execution, and broader browser/runtime support have not been verified. The project MIT license and owner-provided attribution are now included in the repository and local package candidates; this does not authorize public release. The owner selected the npm name `fourfaam-dice-engine`; an anonymous registry 404 observation is neither a reservation nor an availability guarantee. See the [release validation record](docs/release-validation.md) for hashes, command details, historical P10-A findings and remaining external gates. Do not publish these artifacts or claim support beyond the runs recorded there.
+MIT. See [LICENSE](LICENSE) and the applicable third-party notices. Contributions accepted into this project are licensed under the same MIT terms; submit only material you have the right to contribute. No separate contributor license agreement or additional ownership claim is made here.
 
 ## Warranty, Liability and Support
 
