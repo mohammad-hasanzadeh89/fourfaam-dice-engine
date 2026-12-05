@@ -353,21 +353,12 @@ assert.deepEqual(packageManifest, expectedPrivate, 'isolated package starts from
 if (publicMode) {
   packageManifest = expectedManifest;
   await writeFile(manifestPath, `${JSON.stringify(packageManifest, null, 2)}\n`, { mode: 0o600 });
-  const readmePath = join(packageDir, 'README.md');
-  const readme = await readFile(readmePath, 'utf8');
-  const lines = readme.split('\n');
-  const statusLines = lines.filter((line) => line.startsWith('**Version 0.1.0 — private local validation candidate'));
-  assert.equal(statusLines.length, 1, 'source README has one private-candidate status line to derive locally');
-  assert.match(statusLines[0], /not an authorized public release/i);
-  lines[lines.indexOf(statusLines[0])] = '**Version 0.1.0 — public packaging candidate.** No package is published by these scripts; public release still requires separate authorization.';
-  const packagingLines = lines.filter((line) => line.startsWith('These scripts produce and audit a private local candidate;'));
-  assert.equal(packagingLines.length, 1, 'source README has one private packaging description to derive locally');
-  lines[lines.indexOf(packagingLines[0])] = 'By default these scripts produce a private local candidate; their explicit --public modes prepare and audit a public-release packaging candidate without publishing it. The packer checks the included project and third-party notices, package payload and consumer smoke test. Consult the release record for runtime evidence and remaining gates. The 64 KiB transport can reject results that exceed its fixed response capacity; no distribution is silently truncated.';
-  await writeFile(readmePath, lines.join('\n'), { mode: 0o600 });
-} else {
-  assert.deepEqual(packageManifest, expectedPrivate);
-  assert.match(await readFile(join(packageDir, 'README.md'), 'utf8'), /not an authorized public release/i);
 }
+const packageReadme = await readFile(join(packageDir, 'README.md'));
+assert.deepEqual(packageReadme, await readFile(join(npmSource, 'README.md')),
+  'package README is byte-for-byte the canonical npm README in every mode');
+assert.match(packageReadme.toString('utf8'), /not an authorized public release/i,
+  'README explicitly disclaims public release authority in every mode');
 assert.deepEqual(packageManifest, expectedManifest, 'mode-specific manifest is exact and has no undeclared fields');
 const cargoLines = (await readFile(workspaceManifestPath, 'utf8')).split(/\r?\n/);
 let inWorkspacePackage = false;
@@ -378,7 +369,7 @@ for (const line of cargoLines) {
     continue;
   }
   if (inWorkspacePackage) {
-    const version = line.match(/^version\\s*=\\s*"([^"]+)"\\s*$/);
+    const version = line.match(/^version\s*=\s*"([^"]+)"\s*$/);
     if (version) cargoVersion = version[1];
   }
 }
@@ -527,7 +518,7 @@ done
 [[ -d "$consumer_package/third-party-notices" && ! -L "$consumer_package/third-party-notices" ]] \
   || fail 'extracted third-party notice directory is missing or unsafe'
 cmp -- "$package_dir/package.json" "$consumer_package/package.json" || fail 'packed mode-specific manifest bytes differ'
-cmp -- "$package_dir/README.md" "$consumer_package/README.md" || fail 'packed mode-specific README bytes differ'
+cmp -- "$package_dir/README.md" "$consumer_package/README.md" || fail 'packed canonical README bytes differ'
 cmp -- "$license_source" "$stage_dir/LICENSE" || fail 'staged LICENSE differs from the canonical repository license'
 cmp -- "$stage_dir/LICENSE" "$consumer_package/LICENSE" || fail 'packed LICENSE bytes differ'
 if (( public_mode == 0 )); then

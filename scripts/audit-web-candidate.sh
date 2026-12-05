@@ -50,9 +50,9 @@ cp -- "$input" "$archive" || fail 'cannot snapshot candidate archive'
 
 # Inspect the tar stream without extracting or running any archive content.
 # The exact mode-specific set is required, including every approved notice.
-python3 - "$archive" "$work/archive-manifest.json" "$license_source" "$notice_source" "$public_mode" <<'PY'
+python3 - "$archive" "$work/archive-manifest.json" "$license_source" "$notice_source" "$npm_source/README.md" "$public_mode" <<'PY'
 import hashlib, json, os, sys, tarfile
-archive, manifest_out, license_path, notice_dir, public_mode_text = sys.argv[1:]
+archive, manifest_out, license_path, notice_dir, readme_path, public_mode_text = sys.argv[1:]
 public_mode = public_mode_text == "1"
 notice_hashes = {
     "autocfg-mit.txt": "2c76ce1dd90ff6c5b7a10ffeeeadf5fa9664d52db005725f00224e803f485032",
@@ -69,6 +69,8 @@ notice_hashes = {
 }
 with open(license_path, "rb") as source:
     approved_license = source.read()
+with open(readme_path, "rb") as source:
+    approved_readme = source.read()
 notice_bytes = {}
 for name, digest in notice_hashes.items():
     path = os.path.join(notice_dir, name)
@@ -85,25 +87,29 @@ if not public_mode:
     base_files.add("package/LOCAL-CANDIDATE.txt")
 expected_files = base_files | {"package/third-party-notices/" + name for name in notice_hashes}
 expected_dirs = {"package", "package/third-party-notices"}
+# npm may omit directory headers; if present, only these structural paths are allowed.
 max_file, max_total, max_members = 64 * 1024 * 1024, 128 * 1024 * 1024, 128
-seen, files, directories, total, manifest = set(), set(), set(), 0, None
+seen, files, total, manifest = set(), set(), 0, None
 try:
     with tarfile.open(archive, mode="r|gz") as tf:
         for count, member in enumerate(tf, 1):
             if count > max_members:
                 raise ValueError("too many archive members")
+            # tarfile strips directory trailing slashes.
+            # Restrict retained-slash normalization to allowlisted dirs.
             name = member.name
             directory_name = name.endswith("/")
             canonical = name[:-1] if directory_name else name
             if name.startswith("/") or "\\" in name or any(p in ("", ".", "..") for p in canonical.split("/")):
                 raise ValueError(f"unsafe archive path: {name!r}")
+            if directory_name and canonical not in expected_dirs:
+                raise ValueError(f"unexpected trailing slash in archive path: {name!r}")
             if canonical in seen:
                 raise ValueError(f"duplicate archive path: {name!r}")
             seen.add(canonical)
             if member.isdir():
-                if not directory_name or canonical not in expected_dirs:
-                    raise ValueError(f"unexpected directory: {name!r}")
-                directories.add(canonical)
+                if canonical not in expected_dirs or member.size != 0:
+                    raise ValueError(f"unexpected or invalid directory: {name!r}")
                 continue
             if directory_name or not member.isreg():
                 raise ValueError(f"non-regular archive member: {name!r}")
@@ -120,6 +126,8 @@ try:
                 raise ValueError(f"cannot read archive member: {name!r}")
             if canonical == "package/LICENSE" and source.read(max_file + 1) != approved_license:
                 raise ValueError("package/LICENSE differs byte-for-byte from the approved repository LICENSE")
+            if canonical == "package/README.md" and source.read(max_file + 1) != approved_readme:
+                raise ValueError("package/README.md differs byte-for-byte from the canonical npm README")
             if canonical == "package/LOCAL-CANDIDATE.txt":
                 approved_status = ("LOCAL VALIDATION CANDIDATE ONLY — NOT AN AUTHORIZED PUBLIC RELEASE.\n"
                     "Project license: MIT; the approved complete LICENSE is included and hashed.\n"
@@ -137,8 +145,6 @@ try:
                 manifest = json.loads(manifest_bytes)
     if files != expected_files:
         raise ValueError(f"archive file set differs from exact {('public' if public_mode else 'private')} contract: missing={sorted(expected_files-files)!r}")
-    if directories != expected_dirs:
-        raise ValueError(f"archive directory set differs from exact contract: {sorted(directories)!r}")
     if manifest is None:
         raise ValueError("archive has no package/package.json")
     with open(manifest_out, "w", encoding="utf-8") as out:
@@ -181,19 +187,9 @@ const expectedLock = {
 };
 assert.deepEqual(JSON.parse(await readFile(join(npmSource, 'package-lock.json'), 'utf8')), expectedLock,
   'repository lockfile remains exact, npm v3 and dependency-free');
-let readme = await readFile(join(npmSource, 'README.md'), 'utf8');
-if (!publicMode) assert.match(readme, /not an authorized public release/i, 'private README explicitly disclaims public release authority');
-if (publicMode) {
-  const lines = readme.split('\n');
-  const statusLines = lines.filter((line) => line.startsWith('**Version 0.1.0 — private local validation candidate'));
-  assert.equal(statusLines.length, 1);
-  assert.match(statusLines[0], /not an authorized public release/i);
-  lines[lines.indexOf(statusLines[0])] = '**Version 0.1.0 — public packaging candidate.** No package is published by these scripts; public release still requires separate authorization.';
-  const packagingLines = lines.filter((line) => line.startsWith('These scripts produce and audit a private local candidate;'));
-  assert.equal(packagingLines.length, 1);
-  lines[lines.indexOf(packagingLines[0])] = 'By default these scripts produce a private local candidate; their explicit --public modes prepare and audit a public-release packaging candidate without publishing it. The packer checks the included project and third-party notices, package payload and consumer smoke test. Consult the release record for runtime evidence and remaining gates. The 64 KiB transport can reject results that exceed its fixed response capacity; no distribution is silently truncated.';
-  readme = lines.join('\n');
-}
+const readme = await readFile(join(npmSource, 'README.md'), 'utf8');
+assert.match(readme, /not an authorized public release/i,
+  'README explicitly disclaims public release authority in every mode');
 await writeFile(expectedReadmePath, readme, { mode: 0o600 });
 console.error(`PASS ${publicMode ? 'public' : 'private'} archive manifest, repo/homepage/bugs/keywords, and exact mode contract`);
 NODE
@@ -245,7 +241,7 @@ fi
 cat -- "$work/ls.err" >&2
 
 cmp -- "$work/expected-readme.md" "$consumer/node_modules/fourfaam-dice-engine/README.md" \
-  || fail 'installed package README differs from the exact mode-specific README'
+  || fail 'installed package README differs from the exact canonical npm README'
 cmp -- "$js_source/index.mjs" "$consumer/node_modules/fourfaam-dice-engine/index.mjs" \
   || fail 'installed package ESM differs from the canonical repository runtime'
 cmp -- "$js_source/index.d.mts" "$consumer/node_modules/fourfaam-dice-engine/index.d.mts" \
