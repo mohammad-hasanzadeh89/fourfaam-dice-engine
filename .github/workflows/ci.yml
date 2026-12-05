@@ -44,6 +44,29 @@ jobs:
           cargo check -p fourfaam-dice-engine --target wasm32-unknown-unknown --locked
           cargo check -p fourfaam-dice-engine --target wasm32-unknown-unknown --no-default-features --locked
 
+  core-feature-isolation:
+    name: Isolated core checks (${{ matrix.features }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [default, minimal, full]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test core feature preset without workspace feature unification
+        shell: bash
+        env:
+          FEATURE_SET: ${{ matrix.features }}
+        run: |
+          set -euo pipefail
+          case "$FEATURE_SET" in
+            default) cargo test --locked -p fourfaam-dice-engine ;;
+            minimal) cargo test --locked -p fourfaam-dice-engine --no-default-features ;;
+            full) cargo test --locked -p fourfaam-dice-engine --no-default-features --features full ;;
+            *) echo "unknown core feature preset: $FEATURE_SET" >&2; exit 2 ;;
+          esac
+
   dependency-policy:
     name: Dependency and license policy
     runs-on: ubuntu-latest

@@ -5,7 +5,12 @@ edition.workspace = true
 license.workspace = true
 description = "Deterministic dice and mathematical engine for Rust and WebAssembly"
 readme = "README.md"
-publish = false
+homepage = "https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine"
+repository = "https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine"
+documentation = "https://docs.rs/fourfaam-dice-engine"
+keywords = ["dice", "random", "deterministic", "probability", "wasm"]
+categories = ["games", "mathematics", "wasm"]
+publish = ["crates-io"]
 
 [lib]
 path = "src/lib.rs"
@@ -17,6 +22,8 @@ required-features = ["chacha8", "seed-derivation"]
 [lints.cargo]
 # Optional capability dependencies are wired before their assigned later-phase modules.
 unused_dependencies = "allow"
+# Homepage intentionally mirrors the canonical GitHub repository URL.
+redundant_homepage = "allow"
 
 [features]
 default = ["std", "chacha8", "seed-derivation", "expressions"]

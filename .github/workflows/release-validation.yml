@@ -16,7 +16,7 @@ jobs:
         # reference for their OS and architecture mappings:
         # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
         platform: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15]
-        features: [default, minimal, full]
+        features: [default, minimal, entropy, chacha8-entropy, full]
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -61,6 +61,12 @@ jobs:
             minimal)
               cargo test --locked -p fourfaam-dice-engine --no-default-features
               cargo test --locked -p fourfaam-dice-engine --no-default-features --test sampling_golden
+              ;;
+            entropy)
+              cargo test --locked -p fourfaam-dice-engine --no-default-features --features entropy
+              ;;
+            chacha8-entropy)
+              cargo test --locked -p fourfaam-dice-engine --no-default-features --features chacha8,entropy
               ;;
             full)
               cargo test --locked -p fourfaam-dice-engine --no-default-features --features full
@@ -121,13 +127,29 @@ jobs:
           printf '%s\n' "$output"
           grep -Fq 'compared 433 report bytes' <<< "$output"
 
-      - name: Build release bare WASM
+      - name: Build release bare WASM with stable path remapping
         shell: bash
         env:
           CARGO_NET_OFFLINE: 'true'
-        run: >-
-          cargo build --locked --offline --release --target wasm32-unknown-unknown
-          -p fourfaam-dice-engine-wasm --lib
+        run: |
+          set -euo pipefail
+          rust_sysroot="$(rustc --print sysroot)"
+          export RUSTFLAGS="--remap-path-prefix=${GITHUB_WORKSPACE}=/fourfaam/source --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/fourfaam/cargo --remap-path-prefix=${rust_sysroot}=/fourfaam/rust"
+          printf 'Release artifact path remapping: workspace=/fourfaam/source, Cargo home=/fourfaam/cargo, Rust sysroot=/fourfaam/rust\n'
+          cargo build --locked --offline --release --target wasm32-unknown-unknown \
+            -p fourfaam-dice-engine-wasm --lib
+          python3 - target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm \
+            "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" "$rust_sysroot" <<'PY'
+          from pathlib import Path
+          import sys
+
+          artifact = Path(sys.argv[1]).read_bytes()
+          local_paths = sys.argv[2:]
+          leaked = [path for path in local_paths if path.encode() in artifact]
+          if leaked:
+              raise SystemExit(f"release WASM contains local build paths: {leaked!r}")
+          print("PASS release WASM contains no runner workspace, Cargo home, or Rust sysroot path prefixes")
+          PY
 
       - name: Run actual Node.js release-WASM smoke
         shell: bash
@@ -161,7 +183,16 @@ jobs:
             --manifest "$PROBABILITY_PARITY_MANIFEST" \
             --firefox "$firefox_path"
 
-      - name: Stage, pack, and offline-audit private web candidate
+      - name: Run actual loopback browser Web Crypto entropy smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          firefox_path="$(command -v firefox)"
+          node scripts/check-browser-entropy.mjs \
+            --wasm "$PWD/target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm" \
+            --firefox "$firefox_path"
+
+      - name: Stage, pack, and offline-audit public and private web candidates
         shell: bash
         run: |
           set -euo pipefail
@@ -174,5 +205,14 @@ jobs:
           stage_dir="$(./scripts/stage-web-candidate.sh \
             "$PWD/target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm" \
             "$stage_base")"
-          archive="$(./scripts/pack-web-candidate.sh "$stage_dir" "$artifact_base")"
-          ./scripts/audit-web-candidate.sh "$archive"
+          printf 'Shared staged web source hashes (both npm candidates use this stage):\n'
+          (cd "$stage_dir" && sha256sum index.mjs index.d.mts fourfaam_dice_engine_wasm.wasm)
+          public_archive="$(./scripts/pack-web-candidate.sh --public "$stage_dir" "$artifact_base")"
+          private_archive="$(./scripts/pack-web-candidate.sh "$stage_dir" "$artifact_base")"
+          for archive in "$public_archive" "$private_archive"; do
+            for source in index.mjs index.d.mts fourfaam_dice_engine_wasm.wasm; do
+              tar -xOzf "$archive" "package/$source" | cmp - "$stage_dir/$source"
+            done
+          done
+          ./scripts/audit-web-candidate.sh --public "$public_archive"
+          ./scripts/audit-web-candidate.sh "$private_archive"
