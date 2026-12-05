@@ -6,7 +6,7 @@ if (( $# != 1 )); then
   printf 'Usage: %s <fourfaam-dice-engine-0.1.0.tgz>\n' "${0##*/}" >&2
   exit 2
 fi
-for tool in node npm python3 stat cp mkdir mktemp rm chmod env; do
+for tool in node npm python3 stat cp mkdir mktemp rm chmod env dirname cmp; do
   command -v "$tool" >/dev/null 2>&1 || fail "required local command not found: $tool"
 done
 
@@ -15,6 +15,13 @@ case "$1" in /*) input=$1 ;; *) input=$PWD/$1 ;; esac
 [[ -f "$input" && -r "$input" && ! -L "$input" ]] || fail 'input must be a readable regular local archive, not a symlink'
 parent=$(cd -- "${input%/*}" && pwd -P) || fail 'cannot resolve archive parent'
 input=$parent/fourfaam-dice-engine-0.1.0.tgz
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+project_root=$(cd -- "$script_dir/.." && pwd -P)
+license_source="$project_root/LICENSE"
+core_license="$project_root/crates/fourfaam-dice-engine/LICENSE"
+[[ -f "$license_source" && -r "$license_source" && ! -L "$license_source" ]] || fail 'canonical repository LICENSE is missing, unreadable, or a symlink'
+[[ -f "$core_license" && -r "$core_license" && ! -L "$core_license" ]] || fail 'core crate LICENSE is missing, unreadable, or a symlink'
+cmp -- "$license_source" "$core_license" || fail 'root and core crate LICENSE bytes differ'
 size=$(stat -c '%s' -- "$input") || fail 'cannot read archive size'
 [[ "$size" =~ ^[0-9]+$ ]] && (( size <= 67108864 )) || fail 'archive must be no larger than 64 MiB'
 
@@ -34,11 +41,13 @@ cp -- "$input" "$archive" || fail 'cannot snapshot candidate archive'
 
 # Inspect the tar stream without extracting or running any archive content.
 # Directories are optional; files are constrained to the candidate layout.
-python3 - "$archive" "$work/archive-manifest.json" <<'PY'
+python3 - "$archive" "$work/archive-manifest.json" "$license_source" <<'PY'
 import json, sys, tarfile
-archive, manifest_out = sys.argv[1:]
+archive, manifest_out, canonical_license = sys.argv[1:]
+with open(canonical_license, "rb") as source:
+    approved_license = source.read()
 max_file, max_total, max_members = 64 * 1024 * 1024, 128 * 1024 * 1024, 128
-seen, total, manifest = set(), 0, None
+seen, total, manifest, license_seen = set(), 0, None, False
 try:
     with tarfile.open(archive, mode="r|gz") as tf:
         for count, member in enumerate(tf, 1):
@@ -65,14 +74,20 @@ try:
             if total > max_total:
                 raise ValueError("expanded archive exceeds 128 MiB")
             allowed = {
-                "package/package.json", "package/README.md", "package/LOCAL-CANDIDATE.txt",
-                "package/index.mjs", "package/index.d.mts", "package/fourfaam_dice_engine_wasm.wasm",
+                "package/package.json", "package/README.md", "package/LICENSE",
+                "package/LOCAL-CANDIDATE.txt", "package/index.mjs", "package/index.d.mts",
+                "package/fourfaam_dice_engine_wasm.wasm",
             }
             notice_prefix = "package/third-party-notices/"
             notice_name = canonical.removeprefix(notice_prefix)
             notice = canonical.startswith(notice_prefix) and notice_name not in ("", ".", "..") and "/" not in notice_name and notice_name.isprintable()
             if canonical not in allowed and not notice:
                 raise ValueError(f"unexpected package file (including bundled/dependency content): {name!r}")
+            if canonical == "package/LICENSE":
+                source = tf.extractfile(member)
+                if source is None or source.read(max_file + 1) != approved_license:
+                    raise ValueError("package/LICENSE differs byte-for-byte from the approved repository LICENSE")
+                license_seen = True
             if canonical == "package/package.json":
                 source = tf.extractfile(member)
                 if source is None:
@@ -83,6 +98,8 @@ try:
                 manifest = json.loads(manifest_bytes)
     if manifest is None:
         raise ValueError("archive has no package/package.json")
+    if not license_seen:
+        raise ValueError("archive has no canonical package/LICENSE")
     with open(manifest_out, "w", encoding="utf-8") as out:
         json.dump(manifest, out)
 except Exception as exc:
@@ -98,14 +115,14 @@ const check = (pkg, where) => {
   assert.equal(pkg.name, 'fourfaam-dice-engine', `${where}: exact package name`);
   assert.equal(pkg.version, '0.1.0', `${where}: exact package version`);
   assert.equal(pkg.private, true, `${where}: package remains private`);
-  assert.equal(pkg.license, 'UNLICENSED', `${where}: root is not represented as MIT`);
+  assert.equal(pkg.license, 'MIT', `${where}: project package metadata declares MIT`);
   for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies',
     'bundledDependencies', 'bundleDependencies', 'peerDependenciesMeta']) {
     assert.equal(Object.hasOwn(pkg, field), false, `${where}: no ${field}`);
   }
 };
 check(manifest, 'archive manifest');
-console.error('PASS archive metadata: private 0.1.0 package, UNLICENSED, no dependency/bundle declarations');
+console.error('PASS archive metadata: private 0.1.0 package, MIT, no dependency/bundle declarations');
 NODE
 
 consumer=$work/consumer
@@ -137,8 +154,10 @@ if ! (cd -- "$consumer" && run_npm install >"$work/install.out" 2>"$work/install
 fi
 cat -- "$work/install.out" "$work/install.err" >&2
 installed=$consumer/node_modules/fourfaam-dice-engine/package.json
+installed_license=$consumer/node_modules/fourfaam-dice-engine/LICENSE
 lock=$consumer/package-lock.json
-[[ -f "$installed" && ! -L "$installed" && -f "$lock" && ! -L "$lock" ]] || fail 'npm install did not produce the package manifest and consumer lock'
+[[ -f "$installed" && ! -L "$installed" && -f "$installed_license" && ! -L "$installed_license" && -f "$lock" && ! -L "$lock" ]] || fail 'npm install did not produce the package manifest, LICENSE, and consumer lock'
+cmp -- "$license_source" "$installed_license" || fail 'installed package LICENSE bytes differ from the approved repository LICENSE'
 if ! (cd -- "$consumer" && run_npm ls --all --json >"$work/tree.json" 2>"$work/ls.err"); then
   cat -- "$work/tree.json" "$work/ls.err" >&2
   fail 'npm ls --all --json reported an invalid or incomplete graph'
@@ -157,7 +176,7 @@ for (const [pkg, where] of [[installed, 'installed manifest']]) {
   assert.equal(pkg.name, candidate, `${where}: exact name`);
   assert.equal(pkg.version, '0.1.0', `${where}: exact version`);
   assert.equal(pkg.private, true, `${where}: private`);
-  assert.equal(pkg.license, 'UNLICENSED', `${where}: root license remains separate`);
+  assert.equal(pkg.license, 'MIT', `${where}: installed root package metadata declares MIT`);
   for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies',
     'bundledDependencies', 'bundleDependencies', 'peerDependenciesMeta']) {
     assert.equal(Object.hasOwn(pkg, field), false, `${where}: no ${field}`);
@@ -175,7 +194,7 @@ for (const field of ['devDependencies', 'optionalDependencies', 'peerDependencie
 }
 const locked = lock.packages[`node_modules/${candidate}`];
 assert.equal(locked.version, '0.1.0');
-assert.equal(locked.license, 'UNLICENSED', 'lock preserves the candidate root license metadata');
+assert.equal(locked.license, 'MIT', 'consumer lock preserves the candidate MIT metadata');
 for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies', 'bundledDependencies']) {
   assert.equal(Object.hasOwn(locked, field), false, `lock candidate has no ${field}`);
 }
@@ -187,7 +206,7 @@ assert.equal(node.invalid, undefined);
 assert.equal(node.missing, undefined);
 assert.deepEqual(Object.keys(node.dependencies ?? {}), [], 'installed candidate has no transitive packages');
 assert.deepEqual(tree.problems ?? [], [], 'npm ls reports no missing, invalid, or extraneous nodes');
-console.log('PASS npm ls --all --json and v3 lock: one local package node, zero JS dependency packages.');
-console.log('Root package license: UNLICENSED (separate from dependency-license findings).');
-console.log('npm dependency-license audit: 0 third-party npm dependency packages/licenses to review; no project license clearance implied.');
+console.log('PASS npm ls --all --json and v3 lock: one local MIT package node, zero JS dependency packages.');
+console.log('PASS installed package declares MIT and its LICENSE bytes match the approved repository LICENSE.');
+console.log('npm dependency-license audit: zero third-party npm dependency packages/licenses to review; metadata and byte checks are not legal review or public-release authorization.');
 NODE

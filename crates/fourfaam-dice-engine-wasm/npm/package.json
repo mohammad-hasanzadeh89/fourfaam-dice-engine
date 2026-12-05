@@ -6,7 +6,7 @@
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.mts",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "exports": {
     ".": {
       "types": "./index.d.mts",
@@ -16,6 +16,7 @@
   },
   "files": [
     "README.md",
+    "LICENSE",
     "index.mjs",
     "index.d.mts",
     "fourfaam_dice_engine_wasm.wasm",

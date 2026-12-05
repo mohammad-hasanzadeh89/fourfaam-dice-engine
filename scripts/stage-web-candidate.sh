@@ -29,7 +29,7 @@ if ! base_dir=$(cd -- "$base_arg" && pwd -P); then
   exit 2
 fi
 
-for required_command in node cp mkdir mktemp sha256sum sort rm cat dirname; do
+for required_command in node cp mkdir mktemp sha256sum sort rm cat dirname cmp; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
     printf 'Required local command not found: %s\n' "$required_command" >&2
     exit 2
@@ -40,15 +40,23 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 project_root=$(cd -- "$script_dir/.." && pwd -P)
 js_source="$project_root/crates/fourfaam-dice-engine-wasm/js"
 notice_source="$project_root/docs/third-party-notices"
+license_source="$project_root/LICENSE"
+core_license="$project_root/crates/fourfaam-dice-engine/LICENSE"
 for required_file in \
   "$js_source/index.mjs" \
   "$js_source/index.d.mts" \
-  "$js_source/node-smoke.mjs"; do
-  if [[ ! -f "$required_file" || ! -r "$required_file" ]]; then
+  "$js_source/node-smoke.mjs" \
+  "$license_source" \
+  "$core_license"; do
+  if [[ ! -f "$required_file" || ! -r "$required_file" || -L "$required_file" ]]; then
     printf 'Required local web asset is missing or unreadable: %s\n' "$required_file" >&2
     exit 2
   fi
 done
+cmp -- "$license_source" "$core_license" || {
+  printf 'Root and core crate MIT licenses differ\n' >&2
+  exit 1
+}
 if [[ ! -d "$notice_source" || ! -r "$notice_source" ]]; then
   printf 'Third-party notice directory is missing or unreadable: %s\n' "$notice_source" >&2
   exit 2
@@ -86,15 +94,17 @@ stage_dir=$(mktemp -d -- "${base_dir%/}/fourfaam-web-candidate.XXXXXXXX")
 mkdir -- "$stage_dir/third-party-notices"
 cp -- "$js_source/index.mjs" "$stage_dir/index.mjs"
 cp -- "$js_source/index.d.mts" "$stage_dir/index.d.mts"
+cp -- "$license_source" "$stage_dir/LICENSE"
 cp -- "$wasm_file" "$stage_dir/fourfaam_dice_engine_wasm.wasm"
 
-# Keep the existing vendored third-party notices, but do not copy the
-# placeholder project-license template or create package metadata.
+# Keep the existing vendored third-party notices and stage the approved
+# project LICENSE; do not create npm package metadata.
 shopt -s nullglob dotglob
 notice_paths=("$notice_source"/*)
 shopt -u nullglob dotglob
 notice_count=0
 manifest_paths=(
+  'LICENSE'
   'LOCAL-CANDIDATE.txt'
   'index.d.mts'
   'index.mjs'
@@ -113,9 +123,9 @@ if (( notice_count == 0 )); then
 fi
 
 cat >"$stage_dir/LOCAL-CANDIDATE.txt" <<'STATUS'
-Local validation candidate only.
-NON-DISTRIBUTABLE: this staged output is not a final release artifact.
-Final project attribution/license text and other release gates remain unresolved.
+LOCAL VALIDATION CANDIDATE ONLY — NOT AN AUTHORIZED PUBLIC RELEASE.
+Project license: MIT; the approved complete LICENSE is included and hashed.
+External release gates remain pending; this marker grants no additional rights.
 STATUS
 
 # The Node smoke validates import-free WASM and the raw ABI v1 exports, and

@@ -1,16 +1,18 @@
 # Private npm package candidate — local validation only
 
 This directory defines the private npm wrapper for the `fourfaam-dice-engine`
-0.1.0 WASM/ESM package. This is a local validation candidate, **not a distributable release**. The project MIT license file and copyright-holder
-attribution have not been finalized. The candidate must not be published,
-redistributed, or treated as licensed for production use. `private: true` is an
-additional guard against accidental npm publication, not a license grant.
+0.1.0 WASM/ESM package. The package is licensed under MIT; the complete
+approved license text and copyright notice are included as `LICENSE`. This is
+a local validation candidate, **not an authorized public release**. Other
+release gates remain pending. `private: true` remains an additional guard
+against accidental npm publication; it does not change the MIT license terms
+or authorize publication.
 
 The manifest is versioned to match the Rust crate. It has no JavaScript
 dependencies, exposes the ESM API from `index.mjs` with TypeScript declarations
-from `index.d.mts`, and exposes the raw module at `fourfaam-dice-engine/wasm`.
-The included third-party notice files must be retained. No project license
-text is synthesized from the repository template.
+from `index.d.mts`, and exposes the raw module at
+`fourfaam-dice-engine/wasm`. The included third-party notice files must be
+retained alongside their applicable materials.
 
 ## Build and pack locally
 
@@ -28,12 +30,13 @@ stage=$(scripts/stage-web-candidate.sh \
 scripts/pack-web-candidate.sh "$stage" "$TMPDIR"
 ```
 
-The packer revalidates the staged candidate and its SHA-256 manifest, then runs
-`npm pack` with scripts disabled, offline mode, empty npm user/global
-configuration, and a private temporary cache. It never installs dependencies
-or contacts a registry. It prints the path to a fresh local `.tgz`; it does not
-publish. The lockfile is for repository metadata and is intentionally not part
-of the packed payload (npm excludes `package-lock.json` from packages).
+The packer revalidates the staged candidate and its SHA-256 manifest, then
+packs only the explicit local payload (including `LICENSE`) with scripts
+disabled and offline npm settings in a fresh local private artifact directory.
+It never installs dependencies or contacts a registry. It prints the path to a
+fresh local `.tgz`; it does not publish. The lockfile is for repository
+metadata and is intentionally not part of the packed payload (npm excludes
+`package-lock.json` from packages).
 
 ## Consume and smoke-test the packed files without installing
 
@@ -59,14 +62,22 @@ const engine = await createFourFaamDiceEngine(wasmBytes);
 assert.equal(engine.abiVersion, 1);
 assert.equal(engine.roundExact({ numerator: 9_007_199_254_740_993n, denominator: 1n }),
   9_007_199_254_740_993n);
-console.log('PASS packed ESM consumer and raw import-free ABI v1 WASM');
 JS
 (cd "$TMPDIR/consumer" && node smoke.mjs)
 ```
 
-The packer performs an equivalent smoke test against the extracted package.
-If `tsc` is already available locally, it also checks a strict TypeScript
-consumer against the shipped declarations; no compiler is downloaded or
-installed. Node, npm, TypeScript (if present), and WebAssembly runtime support
-are local validation tools, not claims about the final supported-platform
-matrix. Consult the project release-validation record for open release gates.
+The packer performs an equivalent smoke test against the extracted package. If
+`tsc` is already available locally, it also checks a strict TypeScript consumer
+against the shipped declarations; no compiler is downloaded or installed.
+Node, npm, TypeScript (if present), and WebAssembly runtime support are local
+validation tools, not claims about the final supported-platform matrix.
+Consult the project release-validation record for open release gates.
+
+## License and contributions
+
+The package's project code is licensed under the MIT License, Copyright (c)
+2026 Mohammad Hasanzadeh; the complete text is shipped as `LICENSE` and
+referenced by the npm manifest. Contributions accepted into this project are
+licensed under these same MIT terms; contributors should submit only material
+they have the right to contribute. No separate contributor license agreement
+or additional ownership claim is made here.

@@ -42,6 +42,8 @@ js_source="$project_root/crates/fourfaam-dice-engine-wasm/js"
 notice_source="$project_root/docs/third-party-notices"
 npm_source="$project_root/crates/fourfaam-dice-engine-wasm/npm"
 core_manifest="$project_root/crates/fourfaam-dice-engine/Cargo.toml"
+core_license="$project_root/crates/fourfaam-dice-engine/LICENSE"
+license_source="$project_root/LICENSE"
 workspace_manifest="$project_root/Cargo.toml"
 notice_names=(
   autocfg-mit.txt
@@ -82,12 +84,15 @@ for required_file in \
   "$npm_source/package.json" \
   "$npm_source/package-lock.json" \
   "$npm_source/README.md" \
+  "$license_source" \
+  "$core_license" \
   "$core_manifest" \
   "$workspace_manifest"; do
   if [[ ! -f "$required_file" || ! -r "$required_file" || -L "$required_file" ]]; then
     fail "required repository file is missing, unreadable, or a symlink: $required_file"
   fi
 done
+cmp -- "$license_source" "$core_license" || fail 'root and core crate LICENSE bytes differ'
 for notice_name in "${notice_names[@]}"; do
   required_file="$notice_source/$notice_name"
   if [[ ! -f "$required_file" || ! -r "$required_file" || -L "$required_file" ]]; then
@@ -144,6 +149,7 @@ for notice_name in "${notice_names[@]}"; do
     || fail "canonical third-party notice has an unexpected SHA-256: $notice_name"
 done
 manifest_paths=(
+  'LICENSE'
   'LOCAL-CANDIDATE.txt'
   'index.d.mts'
   'index.mjs'
@@ -153,6 +159,7 @@ for notice_name in "${notice_names[@]}"; do
   manifest_paths+=("third-party-notices/$notice_name")
 done
 for relative_path in \
+  'LICENSE' \
   'LOCAL-CANDIDATE.txt' \
   'index.d.mts' \
   'index.mjs' \
@@ -168,6 +175,7 @@ if [[ ! -d "$stage_dir/third-party-notices" ]]; then
   fail 'third-party-notices must be a directory'
 fi
 for relative_path in \
+  'LICENSE' \
   'LOCAL-CANDIDATE.txt' \
   'index.d.mts' \
   'index.mjs' \
@@ -191,7 +199,7 @@ while IFS= read -r -d '' candidate; do
   [[ ! -L "$candidate" ]] || fail "stage contains a symlink: ${candidate#"$stage_dir"/}"
   relative_path=${candidate#"$stage_dir"/}
   case "$relative_path" in
-    LOCAL-CANDIDATE.txt|index.d.mts|index.mjs|fourfaam_dice_engine_wasm.wasm|SHA256SUMS|third-party-notices)
+    LICENSE|LOCAL-CANDIDATE.txt|index.d.mts|index.mjs|fourfaam_dice_engine_wasm.wasm|SHA256SUMS|third-party-notices)
       ;;
     third-party-notices/*)
       notice_name=${relative_path#third-party-notices/}
@@ -207,9 +215,9 @@ while IFS= read -r -d '' candidate; do
 done <"$work_dir/stage-paths.nul"
 
 cat >"$work_dir/expected-candidate.txt" <<'STATUS'
-Local validation candidate only.
-NON-DISTRIBUTABLE: this staged output is not a final release artifact.
-Final project attribution/license text and other release gates remain unresolved.
+LOCAL VALIDATION CANDIDATE ONLY — NOT AN AUTHORIZED PUBLIC RELEASE.
+Project license: MIT; the approved complete LICENSE is included and hashed.
+External release gates remain pending; this marker grants no additional rights.
 STATUS
 cmp -- "$work_dir/expected-candidate.txt" "$stage_dir/LOCAL-CANDIDATE.txt" \
   || fail 'stage candidate-status notice does not match the P10-C contract'
@@ -228,7 +236,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]] || fail 'SHA256SUMS contains a malformed digest'
   [[ "$separator" == '  ' ]] || fail 'SHA256SUMS has a noncanonical separator'
   case "$relative_path" in
-    LOCAL-CANDIDATE.txt|index.d.mts|index.mjs|fourfaam_dice_engine_wasm.wasm)
+    LICENSE|LOCAL-CANDIDATE.txt|index.d.mts|index.mjs|fourfaam_dice_engine_wasm.wasm)
       ;;
     third-party-notices/*)
       notice_name=${relative_path#third-party-notices/}
@@ -261,6 +269,7 @@ done
 package_dir="$work_dir/package"
 mkdir -p -- "$package_dir/third-party-notices"
 cp -- "$npm_source/package.json" "$package_dir/package.json"
+cp -- "$stage_dir/LICENSE" "$package_dir/LICENSE"
 cp -- "$npm_source/package-lock.json" "$package_dir/package-lock.json"
 cp -- "$npm_source/README.md" "$package_dir/README.md"
 cp -- "$stage_dir/LOCAL-CANDIDATE.txt" "$package_dir/LOCAL-CANDIDATE.txt"
@@ -293,7 +302,7 @@ assert.equal(manifest.name, 'fourfaam-dice-engine');
 assert.equal(manifest.version, '0.1.0');
 assert.equal(manifest.private, true);
 assert.equal(manifest.type, 'module');
-assert.equal(manifest.license, 'UNLICENSED');
+assert.equal(manifest.license, 'MIT');
 assert.equal(manifest.main, './index.mjs');
 assert.equal(manifest.types, './index.d.mts');
 assert.deepEqual(manifest.exports, {
@@ -301,7 +310,7 @@ assert.deepEqual(manifest.exports, {
   './wasm': './fourfaam_dice_engine_wasm.wasm',
 });
 assert.deepEqual(manifest.files, [
-  'README.md', 'index.mjs', 'index.d.mts', 'fourfaam_dice_engine_wasm.wasm',
+  'README.md', 'LICENSE', 'index.mjs', 'index.d.mts', 'fourfaam_dice_engine_wasm.wasm',
   'LOCAL-CANDIDATE.txt', 'third-party-notices/',
 ]);
 for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'bundledDependencies']) {
@@ -311,7 +320,7 @@ assert.equal(lock.name, manifest.name);
 assert.equal(lock.version, manifest.version);
 assert.equal(lock.lockfileVersion, 3);
 assert.deepEqual(Object.keys(lock.packages), ['']);
-assert.equal(lock.packages[''].license, 'UNLICENSED');
+assert.equal(lock.packages[''].license, 'MIT');
 const cargoLines = (await readFile(workspaceManifestPath, 'utf8')).split(/\r?\n/);
 let inWorkspacePackage = false;
 let cargoVersion;
@@ -326,7 +335,7 @@ for (const line of cargoLines) {
   }
 }
 assert.equal(cargoVersion, '0.1.0', 'npm and Cargo versions are synchronized');
-assert.match(await readFile(join(packageDir, 'README.md'), 'utf8'), /NON-DISTRIBUTABLE|not a distributable release/i);
+assert.match(await readFile(join(packageDir, 'README.md'), 'utf8'), /not an authorized public release/i);
 console.error('PASS private npm manifest, lock metadata, allowlist, and Cargo version');
 NODE
 
@@ -388,6 +397,7 @@ tar -tvzf "$archive" >"$archive_type_list"
 expected_archive_files=(
   'package/package.json'
   'package/README.md'
+  'package/LICENSE'
   'package/LOCAL-CANDIDATE.txt'
   'package/index.mjs'
   'package/index.d.mts'
@@ -403,7 +413,7 @@ while IFS= read -r archive_entry || [[ -n "$archive_entry" ]]; do
   case "$archive_entry" in
     package/|package/third-party-notices/)
       ;;
-    package/package.json|package/README.md|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
+    package/package.json|package/README.md|package/LICENSE|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
       ;;
     package/third-party-notices/*)
       notice_name=${archive_entry#package/third-party-notices/}
@@ -431,7 +441,7 @@ while IFS= read -r verbose_entry || [[ -n "$verbose_entry" ]]; do
     package/|package/third-party-notices/)
       [[ "$archive_type" == d ]] || fail "npm archive path is not a directory: $archive_entry"
       ;;
-    package/package.json|package/README.md|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
+    package/package.json|package/README.md|package/LICENSE|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
       [[ "$archive_type" == - ]] || fail "npm archive path is not a regular file: $archive_entry"
       ;;
     package/third-party-notices/*)
@@ -449,7 +459,7 @@ consumer_package="$consumer_dir/node_modules/fourfaam-dice-engine"
 mkdir -p -- "$consumer_package"
 tar -xzf "$archive" -C "$consumer_package" --strip-components=1
 for relative_path in \
-  package.json README.md LOCAL-CANDIDATE.txt index.mjs index.d.mts \
+  package.json README.md LICENSE LOCAL-CANDIDATE.txt index.mjs index.d.mts \
   fourfaam_dice_engine_wasm.wasm; do
   path="$consumer_package/$relative_path"
   [[ -f "$path" && ! -L "$path" ]] || fail "extracted archive path is not a regular file: $relative_path"
@@ -462,6 +472,8 @@ done
   || fail 'extracted third-party notice directory is missing or unsafe'
 cmp -- "$npm_source/package.json" "$consumer_package/package.json" || fail 'packed manifest bytes differ'
 cmp -- "$npm_source/README.md" "$consumer_package/README.md" || fail 'packed README bytes differ'
+cmp -- "$license_source" "$stage_dir/LICENSE" || fail 'staged LICENSE differs from the canonical repository license'
+cmp -- "$stage_dir/LICENSE" "$consumer_package/LICENSE" || fail 'packed LICENSE bytes differ'
 cmp -- "$stage_dir/LOCAL-CANDIDATE.txt" "$consumer_package/LOCAL-CANDIDATE.txt" || fail 'packed candidate-status bytes differ'
 cmp -- "$js_source/index.mjs" "$consumer_package/index.mjs" || fail 'packed JS runtime bytes differ'
 cmp -- "$js_source/index.d.mts" "$consumer_package/index.d.mts" || fail 'packed declaration bytes differ'

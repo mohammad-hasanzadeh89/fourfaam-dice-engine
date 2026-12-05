@@ -52,6 +52,10 @@ cargo test --locked --offline -p fourfaam-dice-engine --features probability
 
 These are local checks, not a claim of support across untested targets or runtimes. This README contains no download or publication instructions.
 
-## Phase 10 and legal status
+## License and contributions
 
-**Phase 10 remains open.** This crate package is being prepared and checked locally only; it is not published and is not declared release-ready. The final project MIT license text and correct owner-supplied copyright attribution and year are still pending. The dependency notice files in `third-party-notices/` preserve selected third-party notice text for local package validation; they do not provide or resolve the project's own final license text or attribution.
+This crate is licensed under the MIT License, Copyright (c) 2026 Mohammad Hasanzadeh. The complete license text is included as `LICENSE` in this crate package. Contributions accepted into this project are licensed under these same MIT terms; contributors should submit only material they have the right to contribute. No separate contributor license agreement or additional ownership claim is made here.
+
+## Release status
+
+**Phase 10 remains open.** This crate package is prepared and checked locally only; it is not published and this README does not declare release readiness. External release gates, including remote CI execution and the remaining platform validation, are still pending. The files in `third-party-notices/` preserve selected third-party notice text and do not replace the respective upstream license obligations.
