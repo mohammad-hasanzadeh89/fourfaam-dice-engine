@@ -72,7 +72,7 @@ scripts/check-readme-examples.sh "$archive"
 
 The README example guard compiles and executes all six fenced Rust programs from the root and core READMEs. It then installs the supplied tarball into a fresh scripts-disabled, offline npm consumer and executes this README's Node.js quick start against the installed package, including deterministic replay assertions.
 
-Public-mode candidate preparation is a separate, owner-only operation. It does not publish or authorize a release. When using an owner-approved public-mode-ready stage and the public-mode pack/audit interface, the commands are:
+With owner authorization, local public-mode candidate preparation may use the same verified stage above; it does not publish or authorize a release. Only actual registry publication is owner-only. Using the public-mode pack/audit interface, the commands are:
 
 ```sh
 archive=$(scripts/pack-web-candidate.sh --public "$stage" "$base")
