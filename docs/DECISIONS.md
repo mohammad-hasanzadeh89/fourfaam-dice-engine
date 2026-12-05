@@ -105,3 +105,5 @@ Record implementation-sensitive decisions here with rationale, spec section, ver
 - Applicable specification sections:
 - Observable determinism or API impact / version:
 - Evidence / tests / unresolved limitations:
+
+- D054 (P10-H final local MIT candidate, `9e3b315b42ebdaf580b0bf7ac692fb39e3ff7f69`): Replace the project MIT placeholder only with the owner-approved `Copyright (c) 2026 Mohammad Hasanzadeh`; ship exact canonical bytes in the core and npm archives, retain the audited third-party notices, and reject noncanonical stage/archive/install license content. The private flags and absence of JS dependencies are unchanged. This supersedes the earlier unlicensed checkpoints, not the external release gates. [Artifact hashes and external steps](release-validation.md#final-mit-licensed-local-candidate-p10-h).
