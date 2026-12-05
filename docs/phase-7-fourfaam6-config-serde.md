@@ -14,6 +14,15 @@ generic table codec does not reinterpret or transform payload values. Invalid
 sequence lengths and non-sequence shapes are rejected. Typed `RollerTier` and
 `TierIndex` lookups retain their ordinary meaning after round trip.
 
+The table and bounded configuration-list visitors request `deserialize_seq`.
+At a fixed/list cap they probe for a possible extra element using Serde's
+`IgnoredAny` before reporting an over-limit sequence; the table probes after
+its eighth entry. A format's ability to decode these boundary cases therefore
+depends on its `SeqAccess`/`IgnoredAny` support, as well as the payload type's
+Serde implementation. This is a concrete visitor requirement, not a blanket
+claim that binary formats are unsupported or supported. The contract tests use
+`serde_json` only and do not establish interoperability with a binary codec.
+
 `OutcomePercentages` is a separate engine-owned DTO with named `direct` and
 `saving_throw` fields. Each field is an eight-entry array of canonical signed
 decimal strings, so the complete `i128` range survives JSON `Value` without

@@ -2,9 +2,10 @@
 
 With the `serde` and `expressions` features, immutable `fdn::profile::Profile`
 definitions, `ProfileIdentity`, `ProfileLimits`, and `PreflightLimits` support
-Serde. This is format-independent data; applications select JSON, binary,
-database, or other codecs. Deserialization is validation, not a way to bypass
-`ProfileBuilder` invariants.
+Serde. These are Serde data models; applications select and add their own
+format/codec. This does not certify every codec: deserialization is validation,
+not a way to bypass `ProfileBuilder` invariants, and compatibility depends on
+the methods and value shapes requested by the DTO visitors.
 
 ## Versioned profile envelope
 
@@ -99,6 +100,19 @@ is:
 The `sample_list` reference reuses the already-declared ordered sample; it does
 not declare another roll. The sample and derived slots are independently
 zero-based in their respective categories.
+
+## Codec method requirements
+
+The profile definition's internally tagged `InputType` and `ValueRef`
+representations are handled by the handwritten `WireInputType` and
+`WireValueRef` visitors. Their `Deserialize` implementations request
+`deserialize_any` and accept the tagged map form; they do not provide a
+positional-sequence fallback. A deserializer that does not implement
+`deserialize_any` cannot decode these profile-definition values. Some
+non-self-describing codecs may have that limitation, but compatibility must be
+checked for the specific codec rather than inferred for all binary formats.
+The profile Serde tests exercise these forms with `serde_json`; they do not
+establish binary-codec interoperability.
 
 ## Validated decoding and nullable fields
 

@@ -4,21 +4,22 @@ Deterministic dice, exact FDN arithmetic, 4Faam6 rule resolution and probability
 
 [Source and documentation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine) · [Release verification](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/blob/main/docs/release-validation.md)
 
-**Version 0.1.0 — private local validation candidate.** Registry publication and external verification are pending.
+**Version 0.1.0 — private local validation candidate.** The default private candidate is local-validation material and **not an authorized public release**. Registry publication and external verification are pending.
 
 ## Installation
 
-For an existing locally verified candidate, install its tarball in a consumer project:
+For either a private local candidate or a public-mode tarball prepared by the owner-authorized workflow, install the archive in a consumer project:
 
 ```sh
 npm install --ignore-scripts /path/to/fourfaam-dice-engine-0.1.0.tgz
 ```
 
-After registry publication, the intended installation is `npm install fourfaam-dice-engine@0.1.0`.
+This installs the supplied local file only; it disables package scripts and does not publish or contact a registry. Only after explicit owner authorization and an actual npm registry release, consumers can use `npm install fourfaam-dice-engine@0.1.0`. Registry installation is conditional on that separate release.
 
 ## Node.js quick start (ESM)
 
 ```js
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createFourFaamDiceEngine } from 'fourfaam-dice-engine';
@@ -30,10 +31,21 @@ const engine = await createFourFaamDiceEngine(wasmBytes);
 const seed = Uint8Array.from({ length: 32 }, (_, i) => i);
 const initial = engine.createSnapshot(seed);
 const dice = engine.rollDice(initial, 4n, 6n);
+assert.deepEqual(dice.values, [3n, 2n, 2n, 5n]);
+assert.equal(dice.total, 12n);
 console.log(dice.values, dice.total); // [3n, 2n, 2n, 5n], 12n
+
+// Reusing the immutable input snapshot reproduces the same roll and next state.
+const replayedDice = engine.rollDice(initial, 4n, 6n);
+assert.deepEqual(replayedDice.values, dice.values);
+assert.equal(replayedDice.total, dice.total);
+assert.deepEqual(replayedDice.snapshot, dice.snapshot);
 
 const result = engine.rollExpression(dice.snapshot, '4d6kh3');
 console.log(result.value); // exact numerator and denominator (bigint)
+const replayedExpression = engine.rollExpression(dice.snapshot, '4d6kh3');
+assert.deepEqual(replayedExpression.value, result.value);
+assert.deepEqual(replayedExpression.snapshot, result.snapshot);
 
 const pmf = engine.probabilityStandardDice(2n, 6n);
 console.log(pmf.rows); // exact masses, no RNG consumed
@@ -47,7 +59,7 @@ Load the shipped raw WASM module as an ArrayBuffer or byte array, then pass it t
 
 ## Local build and verification
 
-From the repository root, with the WASM target installed and locked dependencies cached:
+From the repository root, with the WASM target installed and locked dependencies cached, build and pack the default private candidate:
 
 ```sh
 cargo build --locked --offline --release -p fourfaam-dice-engine-wasm --target wasm32-unknown-unknown
@@ -55,9 +67,20 @@ base=$(mktemp -d)
 stage=$(scripts/stage-web-candidate.sh target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm "$base")
 archive=$(scripts/pack-web-candidate.sh "$stage" "$base")
 scripts/audit-web-candidate.sh "$archive"
+scripts/check-readme-examples.sh "$archive"
 ```
 
-These scripts produce and audit a private local candidate; they do not publish. The packer checks the included project and third-party notices, package payload and consumer smoke test. Consult the release record for runtime evidence and remaining gates. The 64 KiB transport can reject results that exceed its fixed response capacity; no distribution is silently truncated.
+The README example guard compiles and executes all six fenced Rust programs from the root and core READMEs. It then installs the supplied tarball into a fresh scripts-disabled, offline npm consumer and executes this README's Node.js quick start against the installed package, including deterministic replay assertions.
+
+Public-mode candidate preparation is a separate, owner-only operation. It does not publish or authorize a release. When using an owner-approved public-mode-ready stage and the public-mode pack/audit interface, the commands are:
+
+```sh
+archive=$(scripts/pack-web-candidate.sh --public "$stage" "$base")
+scripts/audit-web-candidate.sh --public "$archive"
+scripts/check-readme-examples.sh --public "$archive"
+```
+
+The public-mode tarball is still installed from its local file with the same `npm install --ignore-scripts /path/to/fourfaam-dice-engine-0.1.0.tgz` command above. These checks do not read registry credentials, write to a registry, or publish. Consult the release record for runtime evidence and remaining gates. The 64 KiB transport can reject results that exceed its fixed response capacity; no distribution is silently truncated.
 
 ## License and contributions
 

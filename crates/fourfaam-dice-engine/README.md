@@ -8,7 +8,7 @@ Deterministic dice rolling, FourFaam Dice Notation (FDN), 4Faam6 rule profiles, 
 
 ## Quick start
 
-Use a local path dependency while the registry release is pending. Once published, install with `cargo add fourfaam-dice-engine@0.1.0`.
+Use a local path dependency while the registry release is pending. Only after the owner has authorized and completed a Cargo registry release, consumers can install with `cargo add fourfaam-dice-engine@0.1.0`. This is an installation command, not a publication command.
 
 ```rust
 use fourfaam_dice_engine::{DiceEngine, DiceRequest, ExpressionRequest, fdn};
@@ -83,6 +83,8 @@ cargo test -p fourfaam-dice-engine --locked --offline
 cargo test -p fourfaam-dice-engine --no-default-features --locked --offline
 cargo test -p fourfaam-dice-engine --features probability --locked --offline
 ```
+
+The repository-level [README example guard](../../scripts/check-readme-examples.sh) extracts and compiles/runs this README's three Rust programs as part of its six Rust examples, then executes the npm README quick start from an installed local candidate tarball. See the [web package guide](../fourfaam-dice-engine-wasm/npm/README.md) for private and owner-prepared public-mode candidate commands.
 
 See the linked release record for actual verification and platform limits. External release gates remain open.
 

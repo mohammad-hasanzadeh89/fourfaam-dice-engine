@@ -25,7 +25,7 @@ Until registry publication, add the Rust core from a local checkout (adjust the 
 fourfaam-dice-engine = { path = "../fourfaam-dice-engine/crates/fourfaam-dice-engine" }
 ```
 
-After publication, the intended registry installation is `cargo add fourfaam-dice-engine@0.1.0` or `npm install fourfaam-dice-engine@0.1.0`. These commands are not expected to work before the respective releases.
+Only after the owner has authorized and completed a registry release, consumers can install with `cargo add fourfaam-dice-engine@0.1.0` or `npm install fourfaam-dice-engine@0.1.0`. Those are consumer installation commands, not publication commands, and are not expected to work before the respective releases.
 
 ### Rust quick start
 
@@ -137,7 +137,17 @@ cargo clippy --workspace --all-targets --locked --offline -- -D warnings
 cargo test -p fourfaam-dice-engine --no-default-features --locked --offline
 ```
 
-The recorded Linux x86-64 candidate passed 507 workspace tests, local dependency-policy checks and Node.js/Firefox WASM checks. Other native platforms, remote CI and supplemental entropy evidence remain pending. The [release record](docs/release-validation.md) specifies the tested versions, limitations, and outstanding gates. This is not a platform support promise. The core and WASM Cargo crates remain non-publishable and the npm package private until release preparation is authorized.
+The recorded Linux x86-64 candidate passed 507 workspace tests, local dependency-policy checks and Node.js/Firefox WASM checks. Other native platforms, remote CI and supplemental entropy evidence remain pending. The [release record](docs/release-validation.md) specifies the tested versions, limitations, and outstanding gates. This is not a platform support promise. A registry release remains conditional on explicit owner authorization and completion of the applicable gates; the commands above only install released packages and do not publish them.
+
+To compile and execute the six standalone Rust programs and the Node.js example extracted from the three READMEs, pass an already packed local npm tarball to the [README example guard](scripts/check-readme-examples.sh). It uses fresh temporary consumers and locked/offline Cargo/npm operations:
+
+```sh
+scripts/check-readme-examples.sh /path/to/fourfaam-dice-engine-0.1.0.tgz
+# For a public-mode tarball prepared by the owner-authorized workflow:
+scripts/check-readme-examples.sh --public /path/to/fourfaam-dice-engine-0.1.0.tgz
+```
+
+This guard only installs the supplied archive locally and runs examples; it does not access a registry or publish anything.
 
 ## License and contributions
 
