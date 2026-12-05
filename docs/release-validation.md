@@ -1,6 +1,20 @@
 # Local release validation and compatibility
 
-**Status: Phase 10 is not accepted. The P10-J candidate failed two required Windows jobs. Do not publish it.** Phases 1–9 are accepted. See [P10-J](#v0100-owner-publication-candidate-p10-j) for the locally verified public-registry candidate and gated operator instructions. The [frozen P10-I candidate](#current-mit-licensed-local-candidate-p10-i) and older checkpoints below are preserved, not for publication. The GitHub source repository is public; no registry package or GitHub Release has been published.
+**Status: Phase 10 is not accepted. P10-J and its [first repair](#windows-stack-repair-attempt-1-p10-j4) failed two required Windows jobs. Do not publish either candidate.** Phases 1–9 are accepted. See [P10-J](#v0100-owner-publication-candidate-p10-j) for the locally verified public-registry candidate and gated operator instructions. The [frozen P10-I candidate](#current-mit-licensed-local-candidate-p10-i) and older checkpoints below are preserved, not for publication. The GitHub source repository is public; no registry package or GitHub Release has been published.
+
+## Windows stack repair attempt 1 (P10-J4)
+
+**Not accepted; do not publish.** At source `c13b58558e127dd621bf6113f6995b07ae6ddc83`, split parser operations into smaller functions without changing the existing test, CI settings or grammar. Independent reviewer `53fb29bc-b659-4b7` found no semantic regression and confirmed 15 parser tests on Linux. Exact-SHA [CI](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47486952991) passed all 7 jobs. [Release validation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47486952182) still failed Windows x64 [`default`](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47486952182/job/145570690803) and [`full`](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47486952182/job/145570690708) in the unchanged `fdn-parser-64k-stack` thread with `STATUS_STACK_OVERFLOW` (`0xc00000fd`). The Linux x64 web job passed.
+
+Linux x64 local rerun passed the full P10-J checks documented below, including repeat archives, identical native parity manifest, both README-example modes, workspace 507 tests, standalone default/minimal/full 187/62/435, native and browser entropy, formatting, strict Clippy/Rustdoc and dependency policy. Logs and artifacts are under `target/p10-public-prep.ro0AtbgK/j4-r1/`:
+
+| Item | Relative path | SHA-256 |
+| --- | --- | --- |
+| Core Cargo archive | `native/first/cargo-target/package/fourfaam-dice-engine-0.1.0.crate` | `f7f7eb731cdfde0113f6bf7631129093f65217da43c1b35a9ae4702b0e76b3b3` |
+| Public npm tarball | `web/first/fourfaam-npm-public.nDqTfWCo/fourfaam-dice-engine-0.1.0.tgz` | `d49f38f5646fa34e9fdb36feaf4a0b3f13d4de7ee81faa47974423eb4d9e19db` |
+| Private npm tarball | `web/first/fourfaam-npm-candidate.DX59wiC6/fourfaam-dice-engine-0.1.0.tgz` | `b5539d35596cf73aaec41c86e61e3076d1ae513463a53051f3de9a0ab0f4c9e6` |
+| Shared staged manifest | `web/first/fourfaam-web-candidate.pzFYUpcB/SHA256SUMS` | `3ea7d12e5e22abb6c39200386df736d36d62c69d067b321f00b84b1c53dabf6c` |
+| Remapped WASM | `web/fourfaam_dice_engine_wasm.wasm` | `37008a01370b0260b32881db8687efee3dde8ac056ebb2600ea0aefea2fca1d0` |
 
 ## v0.1.0 owner publication candidate (P10-J)
 
