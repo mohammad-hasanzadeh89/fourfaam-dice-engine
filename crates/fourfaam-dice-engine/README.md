@@ -4,11 +4,11 @@ Deterministic dice rolling, FourFaam Dice Notation (FDN), 4Faam6 rule profiles, 
 
 [Source repository and documentation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine) · [Release verification](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/blob/main/docs/release-validation.md)
 
-**Version 0.1.0 — release candidate.** This package is not yet published. External verification remains pending.
+**Version 0.1.0 — released December 5, 2026.** [crates.io package](https://crates.io/crates/fourfaam-dice-engine/0.1.0).
 
 ## Quick start
 
-Use a local path dependency while the registry release is pending. Only after the owner has authorized and completed a Cargo registry release, consumers can install with `cargo add fourfaam-dice-engine@0.1.0`. This is an installation command, not a publication command.
+Install the published core with `cargo add fourfaam-dice-engine@0.1.0`. Local path dependencies remain supported for development.
 
 ```rust
 use fourfaam_dice_engine::{DiceEngine, DiceRequest, ExpressionRequest, fdn};

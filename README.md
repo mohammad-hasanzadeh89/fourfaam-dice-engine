@@ -4,7 +4,7 @@ Deterministic dice rolling, programmable dice expressions and exact probability 
 
 4Faam Dice Engine is a reusable toolkit for games, tabletop RPG tools, procedural generation, simulations and balance analysis. Use ordinary dice or custom faces, evaluate FourFaam Dice Notation (FDN), or resolve the bundled eight-tier 4Faam6 system through the same declarative rule-profile evaluator.
 
-**Version 0.1.0 — release candidate.** Source is available under MIT. Registry packages have not yet been published; external release verification is pending. See [release status](docs/release-validation.md) for the actual verification record.
+**Version 0.1.0 — released December 5, 2026.** MIT licensed. Available on [crates.io](https://crates.io/crates/fourfaam-dice-engine/0.1.0) and [npm](https://www.npmjs.com/package/fourfaam-dice-engine/v/0.1.0). Both public archives match the verified release checksums. See [release verification](docs/release-validation.md#public-registry-release-2026-12-05).
 
 ## Features
 
@@ -18,14 +18,19 @@ Deterministic dice rolling, programmable dice expressions and exact probability 
 
 ## Getting started
 
-Until registry publication, add the Rust core from a local checkout (adjust the path to your checkout):
+Install the Rust core from crates.io:
 
-```toml
-[dependencies]
-fourfaam-dice-engine = { path = "../fourfaam-dice-engine/crates/fourfaam-dice-engine" }
+```bash
+cargo add fourfaam-dice-engine@0.1.0
 ```
 
-Only after the owner has authorized and completed a registry release, consumers can install with `cargo add fourfaam-dice-engine@0.1.0` or `npm install fourfaam-dice-engine@0.1.0`. Those are consumer installation commands, not publication commands, and are not expected to work before the respective releases.
+Install the WebAssembly-backed ESM package for JavaScript and TypeScript:
+
+```bash
+npm install fourfaam-dice-engine@0.1.0
+```
+
+For local development, a Cargo path dependency is also supported.
 
 ### Rust quick start
 
@@ -101,7 +106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### JavaScript and TypeScript
 
-The ESM package ships the WASM module and TypeScript declarations. See the [web package guide](crates/fourfaam-dice-engine-wasm/npm/README.md) for local candidate installation and a complete Node.js example. The web API accepts explicit snapshots and uses `bigint` for wide values.
+The ESM package ships the WASM module and TypeScript declarations. See the [web package guide](crates/fourfaam-dice-engine-wasm/npm/README.md) for registry installation, local packaging and a complete Node.js example. The web API accepts explicit snapshots and uses `bigint` for wide values.
 
 ## Cargo features
 
@@ -137,7 +142,7 @@ cargo clippy --workspace --all-targets --locked --offline -- -D warnings
 cargo test -p fourfaam-dice-engine --no-default-features --locked --offline
 ```
 
-The recorded Linux x86-64 candidate passed 507 workspace tests, local dependency-policy checks and Node.js/Firefox WASM checks. Other native platforms, remote CI and supplemental entropy evidence remain pending. The [release record](docs/release-validation.md) specifies the tested versions, limitations, and outstanding gates. This is not a platform support promise. A registry release remains conditional on explicit owner authorization and completion of the applicable gates; the commands above only install released packages and do not publish them.
+The release source passed all 7 ordinary CI jobs and 21 release-validation jobs, covering Linux x86-64/ARM64, Windows x64, macOS ARM64, Node.js and Firefox WASM, including supported entropy configurations. Both public packages were downloaded and their SHA-256 digests matched the verified owner-local artifacts. See the [release record](docs/release-validation.md) for exact evidence and limitations. These observed results are not a platform support promise.
 
 To compile and execute the six standalone Rust programs and the Node.js example extracted from the three READMEs, pass an already packed local npm tarball to the [README example guard](scripts/check-readme-examples.sh). It uses fresh temporary consumers and locked/offline Cargo/npm operations:
 
@@ -147,7 +152,7 @@ scripts/check-readme-examples.sh /path/to/fourfaam-dice-engine-0.1.0.tgz
 scripts/check-readme-examples.sh --public /path/to/fourfaam-dice-engine-0.1.0.tgz
 ```
 
-This guard only installs the supplied archive locally and runs examples; it does not access a registry or publish anything.
+This guard only installs the supplied archive locally and runs examples; it does not access a registry or publish anything. To verify the original v0.1.0 public archive against its exact packaged README bytes, run the guard from the [published source commit](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/commit/ab1c3630a1f2c39c3cdfdc7c2819d8a8b44717a0), not this post-publication documentation revision.
 
 ## License and contributions
 

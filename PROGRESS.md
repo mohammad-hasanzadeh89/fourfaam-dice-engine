@@ -1,9 +1,9 @@
 # Resume checkpoint
 
-Status: Phases 1–9 accepted and archived; Phase 10 final technical release validation and owner artifact checks passed at `ab1c363`. Owner-only publication remains pending.
+Status: All ten phases accepted and archived. FourFaam Dice Engine v0.1.0 published to crates.io and npm on 2026-12-05; both registry downloads verified against the release artifacts.
 
-Current phase: 10 — final evidence recorded; owner publication pending.
-Next: owner verifies exact candidate and performs registry dry runs and publication separately.
+Current phase: complete.
+Next: no further implementation task is authorized; use the released libraries or await a new owner request.
 
 | Phase | Status |
 |---|---|
@@ -16,7 +16,7 @@ Next: owner verifies exact candidate and performs registry dry runs and publicat
 | 07 | Accepted (`f6f7d7c`) |
 | 08 | Accepted (`32659ee`) |
 | 09 | Accepted (`34c49cd`) |
-| 10 | Technical validation passed (`ab1c363`); publication pending |
+| 10 | Accepted and released (`ab1c363`) |
 
 ## Phase 1 preflight checkpoint
 
@@ -768,3 +768,14 @@ The original P10-I [verification checklist](docs/release-validation.md#remaining
 ## P10-K — final technical validation
 
 The owner authorized direct ChatGPT investigation. Windows stack failure resolved; exact source `ab1c3630a1f2c39c3cdfdc7c2819d8a8b44717a0` passed 7/7 ordinary CI and 21/21 release validation jobs. Local repeat archives, consumer checks, README examples, 15-case native/web parity and browser entropy passed. See [final evidence, artifact hashes and limitations](docs/release-validation.md#final-v0100-owner-publication-candidate-p10-k). The source is not changed by this record. No publication has occurred.
+
+## Final release — 2026-12-05
+
+On 2026-12-05 the owner published both v0.1.0 archives. Cargo reported successful publication; npm accepted the authenticated upload after an initial 2FA rejection. The npm website initially displayed a temporary holding version. The owner verified `cargo search`, exact-version `npm view` (MIT and SHA-1 `d63cebc71c2d95500f7ce77c4d2df4633bf7311e`), then downloaded both versioned archives directly from the registries without authentication. Their SHA-256 digests exactly matched the owner-local validated archives. The versioned downloads are the evidence of public availability; npm website refresh and the latest dist-tag were not separately verified.
+
+| Registry artifact | SHA-256 |
+| --- | --- |
+| [Rust 0.1.0](https://crates.io/crates/fourfaam-dice-engine/0.1.0) ([download](https://static.crates.io/crates/fourfaam-dice-engine/fourfaam-dice-engine-0.1.0.crate)) | `8ff1588a7123aa6d33430c1ace870226c794e5869d3c9695fd9d1f04cdb95658` |
+| [npm 0.1.0](https://www.npmjs.com/package/fourfaam-dice-engine/v/0.1.0) ([download](https://registry.npmjs.org/fourfaam-dice-engine/-/fourfaam-dice-engine-0.1.0.tgz)) | `90dec6897897cc385e4c03160f4bf57e661cc8f2288d8b678bcb8380407b9b61` |
+
+Published source: `ab1c3630a1f2c39c3cdfdc7c2819d8a8b44717a0`. Both archives are immutable release artifacts; the post-publication README corrections and acceptance records are documentation-only. Use the exact source checkout for any future verification requiring byte-identical README or package contents. Do not republish v0.1.0. Preserve the frozen P10-I branch and diagnostic history. Phase 10 is accepted under the owner's standing authorization and explicit finalization approval, with the limitations in P10-K retained (including no new independent Luna review of the final repair). No new source or test changes, benchmark runs, registry actions or credential access were performed during finalization.

@@ -4,9 +4,11 @@ Deterministic dice, exact FDN arithmetic, 4Faam6 rule resolution and probability
 
 [Source and documentation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine) · [Release verification](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/blob/main/docs/release-validation.md)
 
-**Version 0.1.0 — local-validation candidate.** The checked-in package and ordinary pack output are private local-validation material and **not an authorized public release**. A separately derived `--public` tarball is prepared only through the owner-authorized workflow; that preparation does not itself authorize a release. See the release-verification record for gate status; registry publication remains separate and actual publication is owner-only under separate authorization.
+**Version 0.1.0 — released December 5, 2026.** [Public npm package](https://www.npmjs.com/package/fourfaam-dice-engine/v/0.1.0). The checked-in package and default pack output remain private local-validation material; public-mode preparation does not itself authorize any future publication. Only the owner may publish.
 
 ## Installation
+
+Install the published version with `npm install fourfaam-dice-engine@0.1.0`.
 
 For either a private local candidate or a public-mode tarball prepared by the owner-authorized workflow, install the archive in a consumer project:
 
@@ -14,7 +16,7 @@ For either a private local candidate or a public-mode tarball prepared by the ow
 npm install --offline --ignore-scripts --no-audit --no-fund /path/to/fourfaam-dice-engine-0.1.0.tgz
 ```
 
-This installs the supplied local file in offline mode, disables package scripts, audit and funding requests, and does not contact a registry. Only after explicit owner authorization and an actual npm registry release, consumers can use `npm install fourfaam-dice-engine@0.1.0`. Registry installation is conditional on that separate release.
+This installs the supplied local file in offline mode, disables package scripts, audit and funding requests, and does not contact a registry.
 
 ## Node.js quick start (ESM)
 

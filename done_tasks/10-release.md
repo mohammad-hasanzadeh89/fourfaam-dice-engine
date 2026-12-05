@@ -1,6 +1,6 @@
 # Phase 10 — Release validation and packaging
 
-Status: **final technical validation passed; owner publication pending.** Final candidate `ab1c3630a1f2c39c3cdfdc7c2819d8a8b44717a0` passed all 28 CI jobs and owner artifact checks. See [P10-K evidence and limitations](../docs/release-validation.md#final-v0100-owner-publication-candidate-p10-k). Earlier failed and frozen candidates remain non-publishable. This records-only branch is not the package source.
+Status: **accepted and archived** under standing owner authorization and explicit finalization approval. Published source `ab1c3630a1f2c39c3cdfdc7c2819d8a8b44717a0` passed all 28 CI jobs and owner artifact checks. Both public registry downloads matched the validated SHA-256 digests on 2026-12-05. See [release record](../docs/release-validation.md#public-registry-release-2026-12-05) and [technical evidence and limitations](../docs/release-validation.md#final-v0100-owner-publication-candidate-p10-k). The implementation sequence below is historical.
 
 Source: technical spec v3 §§12–14, 18.
 
@@ -33,3 +33,14 @@ First slice **P10-A — local release preflight**: independently inventory the c
 - **P10-J — prepare public v0.1.0 artifacts (in progress):** Work on `release-preparation-v0.1.0`, incorporating merged PR #1. Verify README examples and resolve F01 (codec scope) and F02 (isolated CI checks). Prepare the core crate and an explicitly separate public npm tarball while keeping the wrapper Cargo crate non-publishable and the default npm packaging path private. Verify the final candidate on the authorized GitHub branch, including native/platform, usual CI and supplemental entropy gates. Keep the prior frozen source and artifacts intact. Only the owner may publish; no registry credentials, name reservations, registry publication, or GitHub Releases are authorized for the coordinator.
 
 Apply AGENTS.md and §14.3. Delegate implementation and independent verification; record the integrated candidate, actual results, decisions, and limitations. After all applicable gates pass, accept under the standing owner authorization, archive this task, and continue in order.
+
+## Final disposition
+
+On 2026-12-05 the owner published both v0.1.0 archives. Cargo reported successful publication; npm accepted the authenticated upload after an initial 2FA rejection. The npm website initially displayed a temporary holding version. The owner verified `cargo search`, exact-version `npm view` (MIT and SHA-1 `d63cebc71c2d95500f7ce77c4d2df4633bf7311e`), then downloaded both versioned archives directly from the registries without authentication. Their SHA-256 digests exactly matched the owner-local validated archives. The versioned downloads are the evidence of public availability; npm website refresh and the latest dist-tag were not separately verified.
+
+| Registry artifact | SHA-256 |
+| --- | --- |
+| [Rust 0.1.0](https://crates.io/crates/fourfaam-dice-engine/0.1.0) ([download](https://static.crates.io/crates/fourfaam-dice-engine/fourfaam-dice-engine-0.1.0.crate)) | `8ff1588a7123aa6d33430c1ace870226c794e5869d3c9695fd9d1f04cdb95658` |
+| [npm 0.1.0](https://www.npmjs.com/package/fourfaam-dice-engine/v/0.1.0) ([download](https://registry.npmjs.org/fourfaam-dice-engine/-/fourfaam-dice-engine-0.1.0.tgz)) | `90dec6897897cc385e4c03160f4bf57e661cc8f2288d8b678bcb8380407b9b61` |
+
+Published source: `ab1c3630a1f2c39c3cdfdc7c2819d8a8b44717a0`. Both archives are immutable release artifacts; the post-publication README corrections and acceptance records are documentation-only. Use the exact source checkout for any future verification requiring byte-identical README or package contents. Do not republish v0.1.0. Preserve the frozen P10-I branch and diagnostic history. Phase 10 is accepted under the owner's standing authorization and explicit finalization approval, with the limitations in P10-K retained (including no new independent Luna review of the final repair). No new source or test changes, benchmark runs, registry actions or credential access were performed during finalization.
