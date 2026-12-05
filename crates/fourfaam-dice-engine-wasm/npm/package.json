@@ -3,6 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "description": "Private local validation package for the 4Faam Dice Engine WebAssembly API",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine"
+  },
+  "homepage": "https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine",
+  "bugs": {
+    "url": "https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/issues"
+  },
+  "keywords": [
+    "dice",
+    "dice-engine",
+    "fourfaam",
+    "wasm",
+    "webassembly",
+    "typescript"
+  ],
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.mts",

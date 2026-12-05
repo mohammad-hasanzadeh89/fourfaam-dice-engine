@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s <verified-stage-directory> <existing-artifact-base-directory>\n' "${0##*/}" >&2
+  printf 'Usage: %s [--public] <verified-stage-directory> <existing-artifact-base-directory>\n' "${0##*/}" >&2
 }
 
 fail() {
@@ -10,6 +10,11 @@ fail() {
   exit 1
 }
 
+public_mode=0
+if [[ "${1:-}" == --public ]]; then
+  public_mode=1
+  shift
+fi
 if (( $# != 2 )); then
   usage
   exit 2
@@ -123,10 +128,13 @@ cleanup() {
     if [[ "$base_dir" == / ]]; then prefix=/; fi
     if [[ "$artifact_dir" == "$prefix"* ]]; then
       leaf=${artifact_dir#"$prefix"}
-      if [[ "$leaf" == fourfaam-npm-candidate.* && "$leaf" != */* ]]; then
-        if ! rm -rf -- "$artifact_dir"; then
-          printf 'Warning: could not safely clean failed artifact directory: %s\n' "$artifact_dir" >&2
-          if (( status == 0 )); then status=1; fi
+      if { (( public_mode == 0 )) && [[ "$leaf" == fourfaam-npm-candidate.* ]]; } || \
+         { (( public_mode == 1 )) && [[ "$leaf" == fourfaam-npm-public.* ]]; }; then
+        if [[ "$leaf" != */* ]]; then
+          if ! rm -rf -- "$artifact_dir"; then
+            printf 'Warning: could not safely clean failed artifact directory: %s\n' "$artifact_dir" >&2
+            if (( status == 0 )); then status=1; fi
+          fi
         fi
       fi
     fi
@@ -135,8 +143,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-artifact_template="${base_dir%/}/fourfaam-npm-candidate.XXXXXXXX"
-if [[ "$base_dir" == / ]]; then artifact_template=/fourfaam-npm-candidate.XXXXXXXX; fi
+artifact_prefix=fourfaam-npm-candidate
+if (( public_mode == 1 )); then artifact_prefix=fourfaam-npm-public; fi
+artifact_template="${base_dir%/}/${artifact_prefix}.XXXXXXXX"
+if [[ "$base_dir" == / ]]; then artifact_template="/${artifact_prefix}.XXXXXXXX"; fi
 artifact_dir=$(mktemp -d -- "$artifact_template")
 work_dir=$(mktemp -d -- "$artifact_dir/.work.XXXXXXXX")
 
@@ -272,7 +282,9 @@ cp -- "$npm_source/package.json" "$package_dir/package.json"
 cp -- "$stage_dir/LICENSE" "$package_dir/LICENSE"
 cp -- "$npm_source/package-lock.json" "$package_dir/package-lock.json"
 cp -- "$npm_source/README.md" "$package_dir/README.md"
-cp -- "$stage_dir/LOCAL-CANDIDATE.txt" "$package_dir/LOCAL-CANDIDATE.txt"
+if (( public_mode == 0 )); then
+  cp -- "$stage_dir/LOCAL-CANDIDATE.txt" "$package_dir/LOCAL-CANDIDATE.txt"
+fi
 cp -- "$stage_dir/index.mjs" "$package_dir/index.mjs"
 cp -- "$stage_dir/index.d.mts" "$package_dir/index.d.mts"
 cp -- "$stage_dir/fourfaam_dice_engine_wasm.wasm" "$package_dir/fourfaam_dice_engine_wasm.wasm"
@@ -283,44 +295,80 @@ done
 # Check package and lock metadata before invoking npm. The lock remains local
 # metadata; the files allowlist and npm pack both exclude it from the archive.
 # No source-controlled npm config is copied into the pack directory.
-node --input-type=module - "$package_dir" "$npm_source" "$workspace_manifest" <<'NODE'
+node --input-type=module - "$package_dir" "$npm_source" "$workspace_manifest" "$public_mode" <<'NODE'
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const [packageDir, npmSource, workspaceManifestPath] = process.argv.slice(2);
-const manifest = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
+const [packageDir, npmSource, workspaceManifestPath, publicModeText] = process.argv.slice(2);
+const publicMode = publicModeText === '1';
 const sourceManifest = JSON.parse(await readFile(join(npmSource, 'package.json'), 'utf8'));
 const lock = JSON.parse(await readFile(join(npmSource, 'package-lock.json'), 'utf8'));
-assert.deepEqual(manifest, sourceManifest, 'packed manifest is the explicit repository manifest');
+const privateFiles = [
+  'README.md', 'LICENSE', 'index.mjs', 'index.d.mts', 'fourfaam_dice_engine_wasm.wasm',
+  'LOCAL-CANDIDATE.txt', 'third-party-notices/',
+];
+const publicFiles = [
+  'README.md', 'LICENSE', 'index.mjs', 'index.d.mts', 'fourfaam_dice_engine_wasm.wasm',
+  'third-party-notices/',
+];
+const expectedPrivate = {
+  name: 'fourfaam-dice-engine',
+  version: '0.1.0',
+  private: true,
+  description: 'Private local validation package for the 4Faam Dice Engine WebAssembly API',
+  repository: { type: 'git', url: 'https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine' },
+  homepage: 'https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine',
+  bugs: { url: 'https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/issues' },
+  keywords: ['dice', 'dice-engine', 'fourfaam', 'wasm', 'webassembly', 'typescript'],
+  type: 'module',
+  main: './index.mjs',
+  types: './index.d.mts',
+  license: 'MIT',
+  exports: { '.': { types: './index.d.mts', import: './index.mjs' }, './wasm': './fourfaam_dice_engine_wasm.wasm' },
+  files: privateFiles,
+};
+assert.deepEqual(sourceManifest, expectedPrivate, 'checked-in manifest is the exact private repository contract');
+const expectedLock = {
+  name: 'fourfaam-dice-engine', version: '0.1.0', lockfileVersion: 3, requires: true,
+  packages: { '': { name: 'fourfaam-dice-engine', version: '0.1.0', license: 'MIT' } },
+};
+assert.deepEqual(lock, expectedLock, 'checked-in lock is the exact zero-dependency npm v3 contract');
 assert.deepEqual(
   await readFile(join(packageDir, 'package-lock.json')),
   await readFile(join(npmSource, 'package-lock.json')),
   'local lock metadata is copied byte-for-byte before npm excludes it from the package',
 );
-assert.equal(manifest.name, 'fourfaam-dice-engine');
-assert.equal(manifest.version, '0.1.0');
-assert.equal(manifest.private, true);
-assert.equal(manifest.type, 'module');
-assert.equal(manifest.license, 'MIT');
-assert.equal(manifest.main, './index.mjs');
-assert.equal(manifest.types, './index.d.mts');
-assert.deepEqual(manifest.exports, {
-  '.': { types: './index.d.mts', import: './index.mjs' },
-  './wasm': './fourfaam_dice_engine_wasm.wasm',
-});
-assert.deepEqual(manifest.files, [
-  'README.md', 'LICENSE', 'index.mjs', 'index.d.mts', 'fourfaam_dice_engine_wasm.wasm',
-  'LOCAL-CANDIDATE.txt', 'third-party-notices/',
-]);
-for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'bundledDependencies']) {
-  assert.equal(Object.hasOwn(manifest, field), false, `manifest has no ${field}`);
+
+const expectedManifest = structuredClone(expectedPrivate);
+if (publicMode) {
+  expectedManifest.private = false;
+  expectedManifest.description = 'Deterministic dice and mathematical utility library powered by WebAssembly';
+  expectedManifest.files = publicFiles;
+  expectedManifest.repository.url = 'https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine';
 }
-assert.equal(lock.name, manifest.name);
-assert.equal(lock.version, manifest.version);
-assert.equal(lock.lockfileVersion, 3);
-assert.deepEqual(Object.keys(lock.packages), ['']);
-assert.equal(lock.packages[''].license, 'MIT');
+const manifestPath = join(packageDir, 'package.json');
+let packageManifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+assert.deepEqual(packageManifest, expectedPrivate, 'isolated package starts from the checked-in private manifest');
+if (publicMode) {
+  packageManifest = expectedManifest;
+  await writeFile(manifestPath, `${JSON.stringify(packageManifest, null, 2)}\n`, { mode: 0o600 });
+  const readmePath = join(packageDir, 'README.md');
+  const readme = await readFile(readmePath, 'utf8');
+  const lines = readme.split('\n');
+  const statusLines = lines.filter((line) => line.startsWith('**Version 0.1.0 — private local validation candidate'));
+  assert.equal(statusLines.length, 1, 'source README has one private-candidate status line to derive locally');
+  assert.match(statusLines[0], /not an authorized public release/i);
+  lines[lines.indexOf(statusLines[0])] = '**Version 0.1.0 — public packaging candidate.** No package is published by these scripts; public release still requires separate authorization.';
+  const packagingLines = lines.filter((line) => line.startsWith('These scripts produce and audit a private local candidate;'));
+  assert.equal(packagingLines.length, 1, 'source README has one private packaging description to derive locally');
+  lines[lines.indexOf(packagingLines[0])] = 'By default these scripts produce a private local candidate; their explicit --public modes prepare and audit a public-release packaging candidate without publishing it. The packer checks the included project and third-party notices, package payload and consumer smoke test. Consult the release record for runtime evidence and remaining gates. The 64 KiB transport can reject results that exceed its fixed response capacity; no distribution is silently truncated.';
+  await writeFile(readmePath, lines.join('\n'), { mode: 0o600 });
+} else {
+  assert.deepEqual(packageManifest, expectedPrivate);
+  assert.match(await readFile(join(packageDir, 'README.md'), 'utf8'), /not an authorized public release/i);
+}
+assert.deepEqual(packageManifest, expectedManifest, 'mode-specific manifest is exact and has no undeclared fields');
 const cargoLines = (await readFile(workspaceManifestPath, 'utf8')).split(/\r?\n/);
 let inWorkspacePackage = false;
 let cargoVersion;
@@ -330,13 +378,12 @@ for (const line of cargoLines) {
     continue;
   }
   if (inWorkspacePackage) {
-    const version = line.match(/^version\s*=\s*"([^"]+)"\s*$/);
+    const version = line.match(/^version\\s*=\\s*"([^"]+)"\\s*$/);
     if (version) cargoVersion = version[1];
   }
 }
 assert.equal(cargoVersion, '0.1.0', 'npm and Cargo versions are synchronized');
-assert.match(await readFile(join(packageDir, 'README.md'), 'utf8'), /not an authorized public release/i);
-console.error('PASS private npm manifest, lock metadata, allowlist, and Cargo version');
+console.error(`PASS ${publicMode ? 'public-derived' : 'private'} npm manifest, zero-dependency lock metadata, and Cargo version`);
 NODE
 
 # Isolate npm from inherited environment/configuration without reading any
@@ -398,11 +445,13 @@ expected_archive_files=(
   'package/package.json'
   'package/README.md'
   'package/LICENSE'
-  'package/LOCAL-CANDIDATE.txt'
   'package/index.mjs'
   'package/index.d.mts'
   'package/fourfaam_dice_engine_wasm.wasm'
 )
+if (( public_mode == 0 )); then
+  expected_archive_files+=('package/LOCAL-CANDIDATE.txt')
+fi
 for notice_name in "${notice_names[@]}"; do
   expected_archive_files+=("package/third-party-notices/$notice_name")
 done
@@ -413,7 +462,10 @@ while IFS= read -r archive_entry || [[ -n "$archive_entry" ]]; do
   case "$archive_entry" in
     package/|package/third-party-notices/)
       ;;
-    package/package.json|package/README.md|package/LICENSE|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
+    package/package.json|package/README.md|package/LICENSE|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
+      ;;
+    package/LOCAL-CANDIDATE.txt)
+      (( public_mode == 0 )) || fail 'public npm archive contains the private-candidate status marker'
       ;;
     package/third-party-notices/*)
       notice_name=${archive_entry#package/third-party-notices/}
@@ -441,7 +493,11 @@ while IFS= read -r verbose_entry || [[ -n "$verbose_entry" ]]; do
     package/|package/third-party-notices/)
       [[ "$archive_type" == d ]] || fail "npm archive path is not a directory: $archive_entry"
       ;;
-    package/package.json|package/README.md|package/LICENSE|package/LOCAL-CANDIDATE.txt|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
+    package/package.json|package/README.md|package/LICENSE|package/index.mjs|package/index.d.mts|package/fourfaam_dice_engine_wasm.wasm)
+      [[ "$archive_type" == - ]] || fail "npm archive path is not a regular file: $archive_entry"
+      ;;
+    package/LOCAL-CANDIDATE.txt)
+      (( public_mode == 0 )) || fail 'public npm archive contains the private-candidate status marker'
       [[ "$archive_type" == - ]] || fail "npm archive path is not a regular file: $archive_entry"
       ;;
     package/third-party-notices/*)
@@ -458,9 +514,9 @@ consumer_dir="$work_dir/consumer"
 consumer_package="$consumer_dir/node_modules/fourfaam-dice-engine"
 mkdir -p -- "$consumer_package"
 tar -xzf "$archive" -C "$consumer_package" --strip-components=1
-for relative_path in \
-  package.json README.md LICENSE LOCAL-CANDIDATE.txt index.mjs index.d.mts \
-  fourfaam_dice_engine_wasm.wasm; do
+consumer_required_files=(package.json README.md LICENSE index.mjs index.d.mts fourfaam_dice_engine_wasm.wasm)
+if (( public_mode == 0 )); then consumer_required_files+=(LOCAL-CANDIDATE.txt); fi
+for relative_path in "${consumer_required_files[@]}"; do
   path="$consumer_package/$relative_path"
   [[ -f "$path" && ! -L "$path" ]] || fail "extracted archive path is not a regular file: $relative_path"
 done
@@ -470,11 +526,15 @@ for notice_name in "${notice_names[@]}"; do
 done
 [[ -d "$consumer_package/third-party-notices" && ! -L "$consumer_package/third-party-notices" ]] \
   || fail 'extracted third-party notice directory is missing or unsafe'
-cmp -- "$npm_source/package.json" "$consumer_package/package.json" || fail 'packed manifest bytes differ'
-cmp -- "$npm_source/README.md" "$consumer_package/README.md" || fail 'packed README bytes differ'
+cmp -- "$package_dir/package.json" "$consumer_package/package.json" || fail 'packed mode-specific manifest bytes differ'
+cmp -- "$package_dir/README.md" "$consumer_package/README.md" || fail 'packed mode-specific README bytes differ'
 cmp -- "$license_source" "$stage_dir/LICENSE" || fail 'staged LICENSE differs from the canonical repository license'
 cmp -- "$stage_dir/LICENSE" "$consumer_package/LICENSE" || fail 'packed LICENSE bytes differ'
-cmp -- "$stage_dir/LOCAL-CANDIDATE.txt" "$consumer_package/LOCAL-CANDIDATE.txt" || fail 'packed candidate-status bytes differ'
+if (( public_mode == 0 )); then
+  cmp -- "$stage_dir/LOCAL-CANDIDATE.txt" "$consumer_package/LOCAL-CANDIDATE.txt" || fail 'packed candidate-status bytes differ'
+else
+  [[ ! -e "$consumer_package/LOCAL-CANDIDATE.txt" ]] || fail 'public consumer contains the private-candidate status marker'
+fi
 cmp -- "$js_source/index.mjs" "$consumer_package/index.mjs" || fail 'packed JS runtime bytes differ'
 cmp -- "$js_source/index.d.mts" "$consumer_package/index.d.mts" || fail 'packed declaration bytes differ'
 cmp -- "$stage_dir/fourfaam_dice_engine_wasm.wasm" "$consumer_package/fourfaam_dice_engine_wasm.wasm" || fail 'packed WASM bytes differ'
