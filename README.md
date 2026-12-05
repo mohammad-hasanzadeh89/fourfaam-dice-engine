@@ -50,3 +50,23 @@ Deterministic output, seed derivation, die sampling, FDN notation, profile schem
 The core library and official wrapper are licensed under the MIT License. The complete license and copyright notice are in [`LICENSE`](LICENSE). Contributions accepted into this project are licensed under these same MIT terms; contributors should submit only material they have the right to contribute. No separate contributor license agreement or additional ownership claim is made here.
 
 On Linux x86-64, the recorded local verification includes Rust/Cargo 1.100.0 feature tests and strict lint/documentation checks; `cargo-deny` 0.22.3 checks for advisories, bans, licenses and sources; and actual pinned Node.js 22.14.0, npm 10.9.2, Firefox 160.0.1, and TypeScript 5.9.3 package/runtime checks. The JavaScript dependency graph had zero third-party dependencies; these policy checks do not replace legal review of third-party obligations. Native Linux ARM64, Windows, macOS, remote CI execution, and broader browser/runtime support have not been verified. The project MIT license and owner-provided attribution are now included in the repository and local package candidates; this does not authorize public release. The owner selected the npm name `fourfaam-dice-engine`; an anonymous registry 404 observation is neither a reservation nor an availability guarantee. See the [release validation record](docs/release-validation.md) for hashes, command details, historical P10-A findings and remaining external gates. Do not publish these artifacts or claim support beyond the runs recorded there.
+
+## Warranty, Liability and Support
+
+Fourfaam Dice Engine is an independently developed open-source software project distributed under the MIT License.
+
+The software is provided on an "AS IS" and "AS AVAILABLE" basis.
+
+- No warranty, guarantee of correctness, or fitness for any particular purpose is provided. No guarantee of reliability is provided.
+- No commitment is made to ongoing development, maintenance, technical support, security updates, bug fixes, or backward compatibility.
+- The maintainer may modify, discontinue, archive, or cease maintaining the project at any time.
+- Users are responsible for independently evaluating, testing, validating, and determining the suitability of the software for their intended applications. Users are also responsible for complying with applicable regulations.
+- The software has not been certified for safety-critical, regulated, financial, gambling, medical, or other high-risk applications.
+- No service-level agreement or contractual support arrangement is provided.
+- Contributions, issue reports, and feature requests may be accepted or declined at the maintainer's discretion.
+
+Nothing in this notice modifies the permissions granted by the MIT License or excludes liability that cannot lawfully be excluded.
+
+All disclaimers in this notice apply only to the extent permitted by applicable law.
+
+See the LICENSE file for the applicable licensing terms.
