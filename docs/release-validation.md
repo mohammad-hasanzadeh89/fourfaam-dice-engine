@@ -1,6 +1,6 @@
 # Local release validation and compatibility
 
-**Status: Phase 10 is not accepted. P10-J and its [first repair](#windows-stack-repair-attempt-1-p10-j4) failed two required Windows jobs. Do not publish either candidate.** Phases 1–9 are accepted. See [P10-J](#v0100-owner-publication-candidate-p10-j) for the locally verified public-registry candidate and gated operator instructions. The [frozen P10-I candidate](#current-mit-licensed-local-candidate-p10-i) and older checkpoints below are preserved, not for publication. The GitHub source repository is public; no registry package or GitHub Release has been published.
+**Status: Phase 10 is blocked and not accepted. P10-J and its [first repair](#windows-stack-repair-attempt-1-p10-j4) failed two required Windows jobs. The [second targeted attempt](#windows-stack-repair-attempt-2-blocked) found no substantiated fix. Do not publish either candidate.** Phases 1–9 are accepted. See [P10-J](#v0100-owner-publication-candidate-p10-j) for the locally verified public-registry candidate and gated operator instructions. The [frozen P10-I candidate](#current-mit-licensed-local-candidate-p10-i) and older checkpoints below are preserved, not for publication. The GitHub source repository is public; no registry package or GitHub Release has been published.
 
 ## Windows stack repair attempt 1 (P10-J4)
 
@@ -15,6 +15,12 @@ Linux x64 local rerun passed the full P10-J checks documented below, including r
 | Private npm tarball | `web/first/fourfaam-npm-candidate.DX59wiC6/fourfaam-dice-engine-0.1.0.tgz` | `b5539d35596cf73aaec41c86e61e3076d1ae513463a53051f3de9a0ab0f4c9e6` |
 | Shared staged manifest | `web/first/fourfaam-web-candidate.pzFYUpcB/SHA256SUMS` | `3ea7d12e5e22abb6c39200386df736d36d62c69d067b321f00b84b1c53dabf6c` |
 | Remapped WASM | `web/fourfaam_dice_engine_wasm.wasm` | `37008a01370b0260b32881db8687efee3dde8ac056ebb2600ea0aefea2fca1d0` |
+
+## Windows stack repair attempt 2 (blocked)
+
+Independent worktree worker `12f05d6f-4f82-406` made no source changes. The unchanged parser test passed all 15 cases in both local Linux x64 default and full; strict Clippy and fmt also passed. Parser nesting uses heap-backed frames and AST validation is iterative. Local Linux debug disassembly measured 30,832 bytes of stack allocation across selected live frames on the `---d6` path, excluding helpers and thread startup. This is neither a complete peak measurement nor a Windows measurement and does not establish a Windows cause. No new candidate was prepared.
+
+**Resumption evidence:** On a Windows x64/MSVC host with Rust 1.100.0 and an available debugger, select the existing test `nested_groups_functions_and_unaries_are_safe_on_a_64k_stack` in the generated `fdn_parser` test executable (`--exact --nocapture --test-threads=1`), separately for default and full. Break on `0xc00000fd` and capture the exception stack, stack bounds and active input as text only (for WinDbg/CDB: `.exr -1`, `.ecxr`, `r @rsp`, `kv`, `!teb`). Do not change the test limit, skip the test or upload binaries. No comparable Windows debug environment is available locally. Both targeted attempts are exhausted; require new evidence and owner authorization before another repair. A successor must pass all packaging and same-SHA remote gates before acceptance.
 
 ## v0.1.0 owner publication candidate (P10-J)
 
