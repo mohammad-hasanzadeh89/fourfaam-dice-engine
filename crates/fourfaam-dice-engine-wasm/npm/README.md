@@ -1,86 +1,67 @@
-# Private npm package candidate — local validation only
+# Fourfaam Dice Engine — JavaScript / TypeScript
 
-This directory defines the private npm wrapper for the `fourfaam-dice-engine`
-0.1.0 WASM/ESM package. The package is licensed under MIT; the complete
-approved license text and copyright notice are included as `LICENSE`. This is
-a local validation candidate, **not an authorized public release**. Other
-release gates remain pending. `private: true` remains an additional guard
-against accidental npm publication; it does not change the MIT license terms
-or authorize publication.
+Deterministic dice, exact FDN arithmetic, 4Faam6 rule resolution and probability analysis powered by the Rust engine through WebAssembly. ESM API, TypeScript declarations, explicit RNG snapshots and no third-party JavaScript dependencies.
 
-The manifest is versioned to match the Rust crate. It has no JavaScript
-dependencies, exposes the ESM API from `index.mjs` with TypeScript declarations
-from `index.d.mts`, and exposes the raw module at
-`fourfaam-dice-engine/wasm`. The included third-party notice files must be
-retained alongside their applicable materials.
+[Source and documentation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine) · [Release verification](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/blob/main/docs/release-validation.md)
 
-## Build and pack locally
+**Version 0.1.0 — private local validation candidate.** Registry publication and external verification are pending.
 
-First build the release WASM artifact for `wasm32-unknown-unknown`, then create a
-fresh stage with the repository script. For example, from the repository root
-with `wasm32-unknown-unknown` installed and an existing private temporary
-directory at `$TMPDIR`:
+## Installation
+
+For an existing locally verified candidate, install its tarball in a consumer project:
 
 ```sh
-cargo build --locked --offline --release \
-  -p fourfaam-dice-engine-wasm --target wasm32-unknown-unknown
-stage=$(scripts/stage-web-candidate.sh \
-  target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm \
-  "$TMPDIR")
-scripts/pack-web-candidate.sh "$stage" "$TMPDIR"
+npm install --ignore-scripts /path/to/fourfaam-dice-engine-0.1.0.tgz
 ```
 
-The packer revalidates the staged candidate and its SHA-256 manifest, then
-packs only the explicit local payload (including `LICENSE`) with scripts
-disabled and offline npm settings in a fresh local private artifact directory.
-It never installs dependencies or contacts a registry. It prints the path to a
-fresh local `.tgz`; it does not publish. The lockfile is for repository
-metadata and is intentionally not part of the packed payload (npm excludes
-`package-lock.json` from packages).
+After registry publication, the intended installation is `npm install fourfaam-dice-engine@0.1.0`.
 
-## Consume and smoke-test the packed files without installing
+## Node.js quick start (ESM)
 
-Extract the local tarball directly into a temporary consumer's package path;
-this avoids registry access and does not run an installer:
-
-```sh
-mkdir -p "$TMPDIR/consumer/node_modules/fourfaam-dice-engine"
-tar -xzf /path/to/fourfaam-dice-engine-0.1.0.tgz \
-  -C "$TMPDIR/consumer/node_modules/fourfaam-dice-engine" \
-  --strip-components=1
-cat >"$TMPDIR/consumer/smoke.mjs" <<'JS'
-import assert from 'node:assert/strict';
+```js
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createFourFaamDiceEngine } from 'fourfaam-dice-engine';
 
-const rawWasmUrl = import.meta.resolve('fourfaam-dice-engine/wasm');
-const wasmBytes = new Uint8Array(await readFile(fileURLToPath(rawWasmUrl)));
-const wasmModule = await WebAssembly.compile(wasmBytes);
-assert.deepEqual(WebAssembly.Module.imports(wasmModule), []);
+const wasmUrl = import.meta.resolve('fourfaam-dice-engine/wasm');
+const wasmBytes = new Uint8Array(await readFile(fileURLToPath(wasmUrl)));
 const engine = await createFourFaamDiceEngine(wasmBytes);
-assert.equal(engine.abiVersion, 1);
-assert.equal(engine.roundExact({ numerator: 9_007_199_254_740_993n, denominator: 1n }),
-  9_007_199_254_740_993n);
-JS
-(cd "$TMPDIR/consumer" && node smoke.mjs)
+
+const seed = Uint8Array.from({ length: 32 }, (_, i) => i);
+const initial = engine.createSnapshot(seed);
+const dice = engine.rollDice(initial, 4n, 6n);
+console.log(dice.values, dice.total); // [3n, 2n, 2n, 5n], 12n
+
+const result = engine.rollExpression(dice.snapshot, '4d6kh3');
+console.log(result.value); // exact numerator and denominator (bigint)
+
+const pmf = engine.probabilityStandardDice(2n, 6n);
+console.log(pmf.rows); // exact masses, no RNG consumed
 ```
 
-The packer performs an equivalent smoke test against the extracted package. If
-`tsc` is already available locally, it also checks a strict TypeScript consumer
-against the shipped declarations; no compiler is downloaded or installed.
-Node, npm, TypeScript (if present), and WebAssembly runtime support are local
-validation tools, not claims about the final supported-platform matrix.
-Consult the project release-validation record for open release gates.
+The initial snapshot is immutable input; pass the returned snapshot to continue the sequence. Reuse an earlier snapshot to replay an operation. Exact rational results use `bigint` numerators and denominators.
+
+## Browser use
+
+Load the shipped raw WASM module as an ArrayBuffer or byte array, then pass it to `createFourFaamDiceEngine`. A bundler or static server must make the module available at a URL. See the [transport documentation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/blob/main/docs/phase-8-wasm-transport.md) and [probability API documentation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/blob/main/docs/phase-9-probability-wasm.md). The package exposes `fourfaam-dice-engine/wasm` for the raw module.
+
+## Local build and verification
+
+From the repository root, with the WASM target installed and locked dependencies cached:
+
+```sh
+cargo build --locked --offline --release -p fourfaam-dice-engine-wasm --target wasm32-unknown-unknown
+base=$(mktemp -d)
+stage=$(scripts/stage-web-candidate.sh target/wasm32-unknown-unknown/release/fourfaam_dice_engine_wasm.wasm "$base")
+archive=$(scripts/pack-web-candidate.sh "$stage" "$base")
+scripts/audit-web-candidate.sh "$archive"
+```
+
+These scripts produce and audit a private local candidate; they do not publish. The packer checks the included project and third-party notices, package payload and consumer smoke test. Consult the release record for runtime evidence and remaining gates. The 64 KiB transport can reject results that exceed its fixed response capacity; no distribution is silently truncated.
 
 ## License and contributions
 
-The package's project code is licensed under the MIT License, Copyright (c)
-2026 Mohammad Hasanzadeh; the complete text is shipped as `LICENSE` and
-referenced by the npm manifest. Contributions accepted into this project are
-licensed under these same MIT terms; contributors should submit only material
-they have the right to contribute. No separate contributor license agreement
-or additional ownership claim is made here.
+MIT; see the included `LICENSE` and applicable `third-party-notices/`. Contributions accepted into this project are licensed under these same MIT terms; submit only material you have the right to contribute. No separate contributor license agreement or additional ownership claim is made here.
 
 ## Warranty, Liability and Support
 
