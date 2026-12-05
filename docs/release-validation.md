@@ -1,6 +1,43 @@
 # Local release validation and compatibility
 
-**Status: Phase 10 remains open and is not accepted.** Phases 1–9 are accepted, but this record is not a release approval, supported-platform declaration, or publication authorization. The [current MIT-licensed local candidate](#current-mit-licensed-local-candidate-p10-i) includes the warranty, liability and support notice in both packaged READMEs. External platform, remote CI and supplemental entropy gates remain unverified. The original package and runtime checkpoint below was verified against source commit `6a65779de7f56276cb1a3fbd03dd2e6f9113bf87`; its local artifacts are under the ignored `target/p10-local.9ww7Eho0/` directory. The subsequent web packaging and CI audit checkpoint is recorded separately below. No registry package has been published.
+**Status: Phase 10 is not accepted. The P10-J candidate failed two required Windows jobs. Do not publish it.** Phases 1–9 are accepted. See [P10-J](#v0100-owner-publication-candidate-p10-j) for the locally verified public-registry candidate and gated operator instructions. The [frozen P10-I candidate](#current-mit-licensed-local-candidate-p10-i) and older checkpoints below are preserved, not for publication. The GitHub source repository is public; no registry package or GitHub Release has been published.
+
+## v0.1.0 owner publication candidate (P10-J)
+
+**Source:** [`2d8741685f3b5f0fd042439eb42704912f1f3847`](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/commit/2d8741685f3b5f0fd042439eb42704912f1f3847), pushed only to `release-preparation-v0.1.0`. Remote `main` remains the PR #1 merge `2b04cd7cf9f37eedbcbc23a5f52032be5203d366`; `release-candidate-v0.1.0` remains frozen at `d5016beb6163097a5111afe43ee6f69372b68274`. No binaries were uploaded. Engine code, specs, lockfile, dependency policy, MIT text and notices are unchanged from the frozen source.
+
+Paths below are relative to the repository. The artifacts and raw logs are local and Git-ignored; preserve them outside Git if moving machines.
+
+| Item | Path under `target/p10-public-prep.ro0AtbgK/final/` | SHA-256 |
+| --- | --- | --- |
+| Verified core Cargo archive (116 files) | `native/first/cargo-target/package/fourfaam-dice-engine-0.1.0.crate` | `857b40a0e86bbdf5e62d32f16dd99de9d161145c0f16e6ef140e1033d439d9f4` |
+| Public npm tarball (17 files; owner only) | `web/first/fourfaam-npm-public.0rah6mlv/fourfaam-dice-engine-0.1.0.tgz` | `a066bb1bcd9de26a57bf74877dc579d1017b2392b7a21140520503314cf21518` |
+| Private npm tarball (18 files; do not publish) | `web/first/fourfaam-npm-candidate.AZnWHoTf/fourfaam-dice-engine-0.1.0.tgz` | `b6dc4ba59f12d3a20d3688e05d554fb40aad19d0841e19b7305ba6369b95668a` |
+| Shared staged manifest | `web/first/fourfaam-web-candidate.hiRgxiPD/SHA256SUMS` | `26f036b62e3adebb17475a73ffd180bd2990d5076e8e5206d06f5ae1e55709fd` |
+| Remapped WASM (same bytes in both tarballs) | `web/fourfaam_dice_engine_wasm.wasm` | `39aeaf8ca040230dcdf70b54578f4938277e41985f507b52a44bb2fcc02d6095` |
+
+- **Linux x86-64 local:** Rust/Cargo 1.100.0, Node 22.14.0, npm 10.9.2, Firefox 160.0.1, TypeScript 5.9.3, cargo-deny 0.22.3. Locked offline workspace (507 tests), standalone core default/minimal/full (187/62/435), and OS entropy/replay for `entropy`, `chacha8,entropy`, and `full` (1/2/2 tests) passed. Formatting, strict workspace Clippy/Rustdoc and automated advisory/ban/license/source checks passed.
+- `cargo package --locked --offline --registry crates-io -p fourfaam-dice-engine` passed twice with identical archive bytes and the exact source SHA in `.cargo_vcs_info.json`. File list, README, MIT bytes and three notice files matched. Core is crates.io-only; the Cargo WASM wrapper remains `publish = false`.
+- The `wasm32-unknown-unknown` build used stable path remaps; no local workspace or home prefixes were found in the WASM. Actual Node and Firefox matched the native 15-case probability fixture; loopback Firefox Web Crypto entropy/replay and the 433-byte legacy WASM comparison passed. Both npm packs were byte-identical on repeat. Both contain the same runtime, types and WASM, exact MIT and notice files, and the same npm README. Offline installed dependency/license audit reported zero third-party npm packages and rejected cross-mode archives. Standalone ESM/raw-WASM/ABI and TypeScript smoke (both strict optional-property modes) passed. Both actual tarballs passed the six Rust README programs and the installed npm README quick start using a temporary directory outside the Cargo workspace.
+- **Review:** independent P10-J1/J3 review found no discrepancy in the produced tarballs or their pack/audit safeguards. The standalone README example runner does not reject a manually added private marker in an otherwise-public tarball; it tests examples, not admissibility. Run `scripts/audit-web-candidate.sh --public` before trusting a public archive. The packer and required audit both reject that marker in public mode.
+- **Remote, same source SHA:** [ordinary CI](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47485855006) passed all 7 jobs, including isolated core feature presets and dependency policy. [Release validation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47485848964) completed with 19 successes and 2 failures. Linux x64, Linux ARM64 and macOS ARM64 passed all five presets. Windows x64 passed `minimal`, `entropy`, and `chacha8,entropy`; [`default`](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47485848964/job/145567207104) and [`full`](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47485848964/job/145567207107) failed when `fdn-parser-64k-stack` in `fdn_parser` overflowed (`0xc00000fd`) under Rust 1.100.0. Windows `full` did not reach its OS entropy tests. The [Linux x64 web job](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47485848964/job/145567206793) passed the 433-byte comparison, native parity in Node 22.14.0 and Firefox 161.0, loopback Web Crypto entropy/replay, both npm pack/TypeScript smokes and both offline installed audits. Raw job metadata and key logs are under `final/remote/`. These are test observations, not a platform support promise or a passing release gate. Repair without weakening the 64 KiB test; then regenerate packages and rerun both CI workflows on the new exact SHA.
+
+### Owner-only publication command template — do not run for this failed SHA
+
+This template documents the manual publication boundary. **The paths and SHA below identify the failed candidate and must be replaced with those of an accepted successor. Do not execute it for this candidate.** The owner must use a clean checkout and confirm the same-SHA remote results and acceptance record first. Anonymous npm and crates.io reads returned 404 on 2026-12-05; this neither reserves names nor guarantees availability. Regular user registry auth is outside this handoff. Never run `npm publish` from the checked-in private npm directory or against the private tarball. Cargo publishes by repackaging the clean verified source, not by uploading the saved `.crate` directly.
+
+```bash
+set -euo pipefail
+test "$(git rev-parse HEAD)" = '2d8741685f3b5f0fd042439eb42704912f1f3847'
+test -z "$(git status --porcelain)"
+tarball="$PWD/target/p10-public-prep.ro0AtbgK/final/web/first/fourfaam-npm-public.0rah6mlv/fourfaam-dice-engine-0.1.0.tgz"
+printf '%s  %s\n' 'a066bb1bcd9de26a57bf74877dc579d1017b2392b7a21140520503314cf21518' "$tarball" | sha256sum --strict --check
+./scripts/audit-web-candidate.sh --public "$tarball"
+cargo publish --locked --registry crates-io -p fourfaam-dice-engine
+npm publish "$tarball" --registry=https://registry.npmjs.org/ --access public --ignore-scripts
+```
+
+Only after the respective registry actually lists `0.1.0` may users install the registry packages with `cargo add fourfaam-dice-engine@=0.1.0` or `npm install --save-exact fourfaam-dice-engine@0.1.0`. The GitHub source checkout and offline local tarball are separate installation paths.
 
 ## Compatibility contracts
 
@@ -70,7 +107,7 @@ Offline verified Cargo packaging (115 files), private npm packaging (17 files), 
 
 ## Current MIT-licensed local candidate (P10-I)
 
-**Frozen for handoff.** Local development is stopped. Resume Phase 10 with external verification only, using the [instructions below](#remaining-release-gates-and-next-steps). Do not use the tip of `dev` as the candidate: commits after the source SHA below update records only.
+**Historical frozen handoff.** This candidate and its artifacts are preserved unchanged. Use [P10-J](#v0100-owner-publication-candidate-p10-j) for current validation; do not publish the artifacts below.
 
 **Candidate source:** `d5016beb6163097a5111afe43ee6f69372b68274`. This documentation-only candidate supersedes P10-H. The repository, Rust package, and npm package READMEs carry identical “Warranty, Liability and Support” sections. The documentation review clarified that `wasm32-unknown-unknown` is the build target in the npm instructions, not a platform support commitment. No other statement requiring correction was found in the reviewed guides and release records. The MIT license and approved copyright text are unchanged; both Cargo packages still have `publish = false` and npm remains `private: true`.
 
@@ -148,6 +185,8 @@ tsc --noEmit --strict --target ES2022 --module NodeNext \
 The offline consumer install above exercised the packed tarball through its installed package exports. TypeScript resolved the declarations from the installed package; Node and Firefox smoke and parity used its installed WASM. For Phase 9 probability parity and benchmark commands, see the linked [Phase 9 validation record](phase-9-probability-validation.md); those require the indicated runtimes. Running any command on another host creates evidence only for that run and does not by itself revise support claims.
 
 ## Remaining release gates and next steps
+
+This section records the original P10-I handoff, not instructions for the superseding P10-J candidate. See the [current candidate and gates](#v0100-owner-publication-candidate-p10-j).
 
 1. On resumption, use a checkout or authorized branch/tag at source SHA `d5016beb6163097a5111afe43ee6f69372b68274`. Verify `git rev-parse HEAD` against that SHA before testing and verify the retained artifacts against the table above. No Git remote is configured in the handoff checkout; remote access and execution must come from an authorized operator. Subsequent record-only commits and earlier package checkpoints are not the candidate.
 2. The owner selected `fourfaam-dice-engine`, but no registry identity is reserved. Anonymous root registry GETs to npm and crates.io returned HTTP 404 on 2026-12-04 22:31 UTC. This is a time-bound observation, not a guarantee of availability or reservation. Both Cargo crates remain `publish = false`; no publication is authorized.

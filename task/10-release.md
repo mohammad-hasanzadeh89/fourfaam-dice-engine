@@ -1,6 +1,6 @@
 # Phase 10 — Release validation and packaging
 
-Status: **open; P10-I local MIT candidate verified** at `d5016beb6163097a5111afe43ee6f69372b68274`. Both artifacts include the warranty, liability and support notice, ship the unchanged MIT license with the exact owner-approved attribution `Copyright (c) 2026 Mohammad Hasanzadeh`, and reproduced byte-for-byte. The npm candidate remains private and both Cargo crates retain `publish = false`. External platform, same-SHA remote CI and supplemental entropy evidence remain open. No credential access, remote creation, push or publication. See `docs/release-validation.md` for exact paths, checksums and operator instructions.
+Status: **open; P10-J local verification and ordinary CI passed, but the Windows release gate failed** at `2d8741685f3b5f0fd042439eb42704912f1f3847`. The existing parser 64 KiB stack test overflowed in Windows x64 `default` and `full`; the other 19 release jobs passed. Do not publish these artifacts. P10-J4 is a targeted diagnosis and repair without weakening the existing test. Preserve frozen P10-I source `d5016beb6163097a5111afe43ee6f69372b68274` and artifacts. No registry publication or credential access. See [the evidence and checksums](../docs/release-validation.md#v0100-owner-publication-candidate-p10-j).
 
 Source: technical spec v3 §§12–14, 18.
 
