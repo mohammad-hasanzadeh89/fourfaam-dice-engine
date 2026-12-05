@@ -1,6 +1,6 @@
 # Local release validation and compatibility
 
-**Status: Phase 10 remains open and is not accepted.** Phases 1–9 are accepted, but this record is not a release approval, supported-platform declaration, or publication authorization. The final MIT-licensed local candidate is recorded below. External platform, remote CI and supplemental entropy gates remain unverified. The original package and runtime checkpoint below was verified against source commit `6a65779de7f56276cb1a3fbd03dd2e6f9113bf87`; its local artifacts are under the ignored `target/p10-local.9ww7Eho0/` directory. The subsequent web packaging and CI audit checkpoint is recorded separately below. No registry package has been published.
+**Status: Phase 10 remains open and is not accepted.** Phases 1–9 are accepted, but this record is not a release approval, supported-platform declaration, or publication authorization. The [current MIT-licensed local candidate](#current-mit-licensed-local-candidate-p10-i) includes the warranty, liability and support notice in both packaged READMEs. External platform, remote CI and supplemental entropy gates remain unverified. The original package and runtime checkpoint below was verified against source commit `6a65779de7f56276cb1a3fbd03dd2e6f9113bf87`; its local artifacts are under the ignored `target/p10-local.9ww7Eho0/` directory. The subsequent web packaging and CI audit checkpoint is recorded separately below. No registry package has been published.
 
 ## Compatibility contracts
 
@@ -68,7 +68,21 @@ At `df51a93be7f69206c34582857e942318399a19aa`, the web package also carries six 
 
 Offline verified Cargo packaging (115 files), private npm packaging (17 files), installed npm graph audit, all-features `cargo-deny`, workspace tests (507), strict Clippy and Rustdoc, and formatting passed. The six packed Rust runtime files match the installed upstream sources byte-for-byte. The installed WASM digest is unchanged; Node 22.14.0 smoke, both strict TypeScript modes, Node/Firefox 15-case native parity, and 433-byte legacy Node parity passed. Logs are adjacent to the artifacts. Independent review found no defects: it reproduced the offline build, stage, pack and installed npm audit; compared all six official files and their hash pins; and rejected a staged notice mutation even after its stage manifest digest was regenerated. The reviewer did not run TypeScript; the coordinator ran both strict modes. Neither package is distributable.
 
-## Final MIT-licensed local candidate (P10-H)
+## Current MIT-licensed local candidate (P10-I)
+
+**Candidate source:** `d5016beb6163097a5111afe43ee6f69372b68274`. This documentation-only candidate supersedes P10-H. The repository, Rust package, and npm package READMEs carry identical “Warranty, Liability and Support” sections. The documentation review clarified that `wasm32-unknown-unknown` is the build target in the npm instructions, not a platform support commitment. No other statement requiring correction was found in the reviewed guides and release records. The MIT license and approved copyright text are unchanged; both Cargo packages still have `publish = false` and npm remains `private: true`.
+
+| Artifact under `target/p10-docs.oRl03nLq/first/` | SHA-256 |
+|---|---|
+| `cargo-target/package/fourfaam-dice-engine-0.1.0.crate` | `65dca82c2bacbfa3a4d635ff2fcdc7f07eed10c42a4a38abf69c96c514b4820a` |
+| `fourfaam-npm-candidate.D7CJgbyq/fourfaam-dice-engine-0.1.0.tgz` | `bf933e3a22befd7428ceb8ca664462b73e36ae9daee3311513a64020572e92a7` |
+| `fourfaam-web-candidate.evKPmiEG/SHA256SUMS` | `10090c0b05f0d9991416f7a3aa7d69d56a61073771da5f2c787bf150c050f1eb` |
+
+With Rust/Cargo 1.100.0, Node 22.14.0, npm 10.9.2, and TypeScript 5.9.3, the locked/offline WASM build, `cargo package --locked --offline --list -p fourfaam-dice-engine`, verified `cargo package --locked --offline -p fourfaam-dice-engine`, web stage/pack, staged checksum validation and offline installed npm audit passed. Both archives and the stage manifests reproduced byte-for-byte across the two runs. Comparison to P10-H showed that only the README and embedded Git SHA changed in the 116-file Rust archive; only the README changed in the 18-file npm archive. Archived READMEs exactly match their source copies. The MIT license, third-party notices and WASM are unchanged, as is the web stage checksum manifest (the npm README is added at pack time). npm's packed ESM/raw WASM/ABI and TypeScript checks passed, and the isolated installed dependency graph still contains zero third-party packages. Logs and repeat archives are under `target/p10-docs.oRl03nLq/`. No general audit or implementation phase was repeated.
+
+## Historical MIT licensing checkpoint (P10-H)
+
+These earlier MIT-licensed artifacts predate the warranty, liability and support notice. Use P10-I for external release verification.
 
 **Candidate source:** `9e3b315b42ebdaf580b0bf7ac692fb39e3ff7f69`. The approved copyright notice is `Copyright (c) 2026 Mohammad Hasanzadeh`. The root and core `LICENSE` files match the unchanged MIT template with only its attribution placeholder replaced (SHA-256 `dd6ad6256a55755238ff359ef15b82d25d88dfc3fe383b98996c3a84e7dd9784`). Both crates declare `MIT` with `publish = false`; npm declares `MIT` in its manifest and lock, remains private at `0.1.0`, and retains its zero-dependency ESM/TypeScript/raw-WASM exports. Do not publish this candidate.
 
@@ -130,7 +144,7 @@ The offline consumer install above exercised the packed tarball through its inst
 
 ## Remaining release gates and next steps
 
-1. Use the P10-H candidate source SHA and its verified MIT-licensed artifacts above for external verification. The earlier unlicensed checkpoints are historical only.
+1. Use the P10-I candidate source SHA `d5016beb6163097a5111afe43ee6f69372b68274` and its verified artifacts above for external verification. Subsequent record-only commits and earlier package checkpoints are not the candidate.
 2. The owner selected `fourfaam-dice-engine`, but no registry identity is reserved. Anonymous root registry GETs to npm and crates.io returned HTTP 404 on 2026-12-04 22:31 UTC. This is a time-bound observation, not a guarantee of availability or reservation. Both Cargo crates remain `publish = false`; no publication is authorized.
 3. In an authorized repository where the dispatch workflow exists on the default branch, run `gh workflow run release-validation.yml --ref <authorized-branch-or-tag-at-final-commit>`. Verify that the run’s head SHA is the intended final commit. Keep logs for all 12 native preset jobs (Linux x64, Linux ARM64, Windows x64, and macOS ARM64, each with default/minimal/full core presets) and the Linux x64 web job, including actual Node 22.14.0, Firefox, both parity checks and installed npm graph audit. No remote run has been observed.
 4. On that same exact SHA, obtain a passing run of the existing [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) Rust and dependency-policy checks. Supplement with native entropy runs on each supported native host: `cargo test --locked -p fourfaam-dice-engine --no-default-features --features <features> --test rng_entropy` with `entropy`, `chacha8,entropy` and `full` separately. Run `js/browser-smoke.html` through loopback against the final WASM on each claimed browser/runtime and retain the successful Web Crypto replay report; the Node smoke already exercises real Node Web Crypto. Keep claims limited to actual successful runs.
