@@ -74,6 +74,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+check_archive_size() {
+  local path=$1 label=$2 size
+  size=$(stat -c '%s' -- "$path") || fail "cannot read $label archive size"
+  [[ "$size" =~ ^[0-9]+$ ]] && (( size <= 67108864 )) \
+    || fail "$label archive must be no larger than 64 MiB"
+}
+
+# Snapshot the caller-owned input once, privately, before validation. All later
+# inspection and installation use these bytes rather than rereading the path.
+check_archive_size "$archive" 'original candidate'
+validated_archive=$work/fourfaam-dice-engine-0.1.0.tgz
+cp -- "$archive" "$validated_archive" || fail 'cannot snapshot candidate archive'
+chmod 600 -- "$validated_archive" || fail 'cannot secure candidate archive snapshot'
+[[ -f "$validated_archive" && ! -L "$validated_archive" ]] \
+  || fail 'candidate snapshot is not a regular non-symlink archive'
+check_archive_size "$validated_archive" 'candidate snapshot'
+
 examples_dir=$work/examples
 cargo_dir=$work/rust-consumer
 mkdir -m 700 -- "$examples_dir" "$cargo_dir" "$cargo_dir/src" "$cargo_dir/src/bin"
@@ -176,10 +193,7 @@ done
 # invoking its package scripts. This verifies the actual installed package has
 # no registry dependencies and contains the approved README, project license,
 # and each repository notice before npm is asked to install it.
-archive_size=$(stat -c '%s' -- "$archive") || fail 'cannot read archive size'
-[[ "$archive_size" =~ ^[0-9]+$ ]] && (( archive_size <= 67108864 )) \
-  || fail 'candidate archive must be no larger than 64 MiB'
-python3 - "$archive" "$mode" "$npm_readme" "$license" "$notices" "$work/archive-manifest.json" <<'PY'
+python3 - "$validated_archive" "$mode" "$npm_readme" "$license" "$notices" "$work/archive-manifest.json" <<'PY'
 import json
 import sys
 import tarfile
@@ -302,7 +316,11 @@ global_config=$work/empty-global.npmrc
 : >"$user_config"
 : >"$global_config"
 chmod 600 "$user_config" "$global_config"
-cp -- "$archive" "$consumer/candidate.tgz"
+# Recheck both the caller's original and the validated private snapshot before
+# copying. npm installs only the exact snapshot whose contents passed above.
+check_archive_size "$archive" 'original candidate'
+check_archive_size "$validated_archive" 'validated snapshot'
+cp -- "$validated_archive" "$consumer/candidate.tgz"
 node_bin=$(command -v node)
 npm_bin=$(command -v npm)
 node_clean() {

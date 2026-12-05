@@ -4,17 +4,17 @@ Deterministic dice, exact FDN arithmetic, 4Faam6 rule resolution and probability
 
 [Source and documentation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine) · [Release verification](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/blob/main/docs/release-validation.md)
 
-**Version 0.1.0 — private local validation candidate.** The default private candidate is local-validation material and **not an authorized public release**. Registry publication and external verification are pending.
+**Version 0.1.0 — local-validation candidate.** The checked-in package and ordinary pack output are private local-validation material and **not an authorized public release**. A separately derived `--public` tarball is prepared only through the owner-authorized workflow; that preparation does not itself authorize a release. See the release-verification record for gate status; registry publication remains separate and actual publication is owner-only under separate authorization.
 
 ## Installation
 
 For either a private local candidate or a public-mode tarball prepared by the owner-authorized workflow, install the archive in a consumer project:
 
 ```sh
-npm install --ignore-scripts /path/to/fourfaam-dice-engine-0.1.0.tgz
+npm install --offline --ignore-scripts --no-audit --no-fund /path/to/fourfaam-dice-engine-0.1.0.tgz
 ```
 
-This installs the supplied local file only; it disables package scripts and does not publish or contact a registry. Only after explicit owner authorization and an actual npm registry release, consumers can use `npm install fourfaam-dice-engine@0.1.0`. Registry installation is conditional on that separate release.
+This installs the supplied local file in offline mode, disables package scripts, audit and funding requests, and does not contact a registry. Only after explicit owner authorization and an actual npm registry release, consumers can use `npm install fourfaam-dice-engine@0.1.0`. Registry installation is conditional on that separate release.
 
 ## Node.js quick start (ESM)
 
@@ -80,7 +80,7 @@ scripts/audit-web-candidate.sh --public "$archive"
 scripts/check-readme-examples.sh --public "$archive"
 ```
 
-The public-mode tarball is still installed from its local file with the same `npm install --ignore-scripts /path/to/fourfaam-dice-engine-0.1.0.tgz` command above. These checks do not read registry credentials, write to a registry, or publish. Consult the release record for runtime evidence and remaining gates. The 64 KiB transport can reject results that exceed its fixed response capacity; no distribution is silently truncated.
+The public-mode tarball is still installed from its local file with the same `npm install --offline --ignore-scripts --no-audit --no-fund /path/to/fourfaam-dice-engine-0.1.0.tgz` command above. These checks do not read registry credentials, write to a registry, or publish. Consult the release record for runtime evidence and remaining gates. The 64 KiB transport can reject results that exceed its fixed response capacity; no distribution is silently truncated.
 
 ## License and contributions
 
