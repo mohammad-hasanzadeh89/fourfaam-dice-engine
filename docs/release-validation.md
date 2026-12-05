@@ -31,9 +31,9 @@ The Phase 9 acceptance record (`PROGRESS.md`, D050) reports Linux x86-64 results
 
 These results are local observations, not evidence for other operating systems, processor architectures, browsers, or runtime versions. Compile-only target checks do not establish runtime support.
 
-## P10 local packaging and verification
+## Historical P10 local packaging and verification before owner attribution
 
-All paths and SHA-256 values below identify local, non-published artifacts from the stated verified source commit. The npm candidate remains explicitly private and `UNLICENSED`; neither artifact is a final distribution package.
+These paths and SHA-256 values identify the original local, unpublished artifacts from the stated checkpoint. Its npm candidate was explicitly private and `UNLICENSED`; these older artifacts lack the approved project license and must not be used as the licensed candidate.
 
 ### Rust workspace, native feature checks, and WASM compilation
 
@@ -118,7 +118,7 @@ The offline consumer install above exercised the packed tarball through its inst
 
 ## Remaining release gates and next steps
 
-1. Obtain owner confirmation of the exact copyright holder and literal attribution for the approved 2026 MIT text. Do not copy the unresolved `[COPYRIGHT HOLDER]` placeholder. Regenerate and re-verify licensed core and npm artifacts with the approved text and retained third-party notices. Until then, the current verified artifacts are not distributable.
+1. The owner confirmed the exact attribution `Copyright (c) 2026 Mohammad Hasanzadeh`. Only the regenerated archives with that complete MIT license and all applicable notices may be used for final candidate verification. The earlier unlicensed checkpoints above are retained for evidence only.
 2. The owner selected `fourfaam-dice-engine`, but no registry identity is reserved. Anonymous root registry GETs to npm and crates.io returned HTTP 404 on 2026-12-04 22:31 UTC. This is a time-bound observation, not a guarantee of availability or reservation. Both Cargo crates remain `publish = false`; no publication is authorized.
 3. In an authorized repository where the dispatch workflow exists on the default branch, run `gh workflow run release-validation.yml --ref <authorized-branch-or-tag-at-final-commit>`. Verify that the run’s head SHA is the intended final commit. Keep logs for all 12 native preset jobs (Linux x64, Linux ARM64, Windows x64, and macOS ARM64, each with default/minimal/full core presets) and the Linux x64 web job, including actual Node 22.14.0, Firefox, both parity checks and installed npm graph audit. No remote run has been observed.
 4. On that same exact SHA, obtain a passing run of the existing [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) Rust and dependency-policy checks. Supplement with native entropy runs on each supported native host: `cargo test --locked -p fourfaam-dice-engine --no-default-features --features <features> --test rng_entropy` with `entropy`, `chacha8,entropy` and `full` separately. Run `js/browser-smoke.html` through loopback against the final WASM on each claimed browser/runtime and retain the successful Web Crypto replay report; the Node smoke already exercises real Node Web Crypto. Keep claims limited to actual successful runs.
