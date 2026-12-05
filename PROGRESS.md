@@ -1,9 +1,9 @@
 # Resume checkpoint
 
-Status: Phases 1–9 are accepted and archived. The owner accepted Phase 2 at `6ea7aead1191b1ba5987e93c4aa9d7f2891a8294` and granted standing authorization for development and milestone acceptance through Phase 10. Publication remains separately authorized.
+Status: Phases 1–9 accepted and archived; Phase 10 final technical release validation and owner artifact checks passed at `ab1c363`. Owner-only publication remains pending.
 
-Current phase: 10 — release validation and packaging.
-Next: complete local npm packaging, automated license audits and actual local verification under renewed owner authorization. Owner selected the npm identity and year 2026; clarify the `[COPYRIGHT HOLDER]` field before final MIT text. No publication is authorized.
+Current phase: 10 — final evidence recorded; owner publication pending.
+Next: owner verifies exact candidate and performs registry dry runs and publication separately.
 
 | Phase | Status |
 |---|---|
@@ -16,7 +16,7 @@ Next: complete local npm packaging, automated license audits and actual local ve
 | 07 | Accepted (`f6f7d7c`) |
 | 08 | Accepted (`32659ee`) |
 | 09 | Accepted (`34c49cd`) |
-| 10 | In progress |
+| 10 | Technical validation passed (`ab1c363`); publication pending |
 
 ## Phase 1 preflight checkpoint
 
@@ -764,3 +764,7 @@ The original P10-I [verification checklist](docs/release-validation.md#remaining
 - [Same-SHA ordinary CI](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47485855006) passed all 7 jobs. [Release validation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47485848964) passed 19 of 21 jobs, including Linux x64/ARM64, macOS ARM64 and web (Node 22.14.0/Firefox 161.0). Both Windows x64 `default` and `full` fail in `fdn_parser` with 64 KiB thread stack overflow, `0xc00000fd`. Windows `full` did not reach entropy tests. **Phase 10 remains open, not accepted or archived. Do not publish this candidate.** No lowering requirements, altering the existing 64 KiB test, or rerunning by bypass.
 - P10-J4 attempt 1 worker `7aa33513-cf90-42d` saved `4ab4857` despite final transport timeout; integrated as `c13b58558e127dd621bf6113f6995b07ae6ddc83`. Split parser functions without changing test, grammar or CI. Independent isolated reviewer `53fb29bc-b659-4b7` found no semantic issues; Linux local checks and regenerated repeat archives passed. [Ordinary CI](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47486952991) passed 7/7; [release validation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/actions/runs/47486952182) still failed both Windows jobs with the same `0xc00000fd`. See [artifact hashes and blocker](docs/release-validation.md#windows-stack-repair-attempt-1-p10-j4).
 - P10-J4 attempt 2, isolated worker `12f05d6f-4f82-406`: no source patch; both Linux parser presets passed 15/15 with strict Clippy and fmt, but Linux frame measurements do not identify the Windows overflow. The failing input, exception backtrace and usable stack bounds on Windows are missing. [Recorded an unchanged-test debugger procedure](docs/release-validation.md#windows-stack-repair-attempt-2-blocked). **Stopped after two targeted attempts. Phase 10 remains open and unarchived; no current package is ready for publication.** The exact latest candidate stays `c13b58558e127dd621bf6113f6995b07ae6ddc83`; subsequent commits are local records only.
+
+## P10-K — final technical validation
+
+The owner authorized direct ChatGPT investigation. Windows stack failure resolved; exact source `ab1c3630a1f2c39c3cdfdc7c2819d8a8b44717a0` passed 7/7 ordinary CI and 21/21 release validation jobs. Local repeat archives, consumer checks, README examples, 15-case native/web parity and browser entropy passed. See [final evidence, artifact hashes and limitations](docs/release-validation.md#final-v0100-owner-publication-candidate-p10-k). The source is not changed by this record. No publication has occurred.

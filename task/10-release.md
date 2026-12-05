@@ -1,6 +1,6 @@
 # Phase 10 — Release validation and packaging
 
-Status: **open and blocked after two targeted P10-J4 attempts.** Local verification and ordinary CI passed for `2d8741685f3b5f0fd042439eb42704912f1f3847` and repair SHA `c13b58558e127dd621bf6113f6995b07ae6ddc83`. Both release-validation runs failed the unchanged parser 64 KiB stack test in Windows x64 `default` and `full`; each passed the other 19 jobs. Attempt 2 identified the need for a Windows exception backtrace, stack bounds and active input; it made no code changes. Do not publish these artifacts. Preserve frozen P10-I source `d5016beb6163097a5111afe43ee6f69372b68274` and artifacts. No registry publication or credential access. See [the blocker and diagnostic](../docs/release-validation.md#windows-stack-repair-attempt-2-blocked).
+Status: **final technical validation passed; owner publication pending.** Final candidate `ab1c3630a1f2c39c3cdfdc7c2819d8a8b44717a0` passed all 28 CI jobs and owner artifact checks. See [P10-K evidence and limitations](../docs/release-validation.md#final-v0100-owner-publication-candidate-p10-k). Earlier failed and frozen candidates remain non-publishable. This records-only branch is not the package source.
 
 Source: technical spec v3 §§12–14, 18.
 
