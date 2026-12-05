@@ -202,6 +202,19 @@ enum ParserFrame {
     Function(FunctionFrame),
 }
 
+struct ParsedPoolFaces {
+    faces: PoolFaces,
+    end: SourceSpan,
+    pending_weight: u64,
+}
+
+struct ParsedPoolModifiers {
+    modifiers: Vec<PoolModifier>,
+    spans: Vec<SourceSpan>,
+    end: SourceSpan,
+    pending_weight: u64,
+}
+
 struct Parser<'a> {
     source: &'a str,
     limits: ExpressionLimits,
@@ -242,224 +255,238 @@ impl<'a> Parser<'a> {
             };
 
             if expecting_operand {
-                let token = self.peek(0)?;
-                match token.kind {
-                    TokenKind::Plus | TokenKind::Minus => {
-                        let sign = self.take()?;
-                        if matches!(self.peek(0)?.kind, TokenKind::Number(_))
-                            && !is_word(self.peek(1)?, self.source, "d")
-                        {
-                            // Scalar signed integer spellings normalize to a
-                            // literal, including the i128::MIN spelling. If a
-                            // `d` follows, the sign instead applies to a pool.
-                            let number = self.take()?;
-                            let value = signed_value(number, Some(sign.kind))?;
-                            let span = join(sign.span, number.span);
-                            let id = self.builder.integer(value).map_err(|error| {
-                                ParseError::new(ParseErrorKind::Ast(error), span)
-                            })?;
-                            self.charge_scalar_node(span)?;
-                            let Some(ParserFrame::Expression(expression)) = frames.last_mut()
-                            else {
-                                unreachable!("the current expression frame remains active")
-                            };
-                            self.push_expression_value(expression, Parsed { id, span })?;
-                        } else {
-                            self.enter_nesting(sign.span)?;
-                            let operator = PendingOperator {
-                                kind: PendingOperatorKind::Unary(if sign.kind == TokenKind::Plus {
-                                    UnaryOperator::Plus
-                                } else {
-                                    UnaryOperator::Minus
-                                }),
-                                token: sign,
-                            };
-                            let Some(ParserFrame::Expression(expression)) = frames.last_mut()
-                            else {
-                                unreachable!("the current expression frame remains active")
-                            };
-                            Self::push_operator(expression, operator)?;
-                        }
-                    }
-                    TokenKind::Number(_) if is_word(self.peek(1)?, self.source, "d") => {
-                        let count_token = self.take()?;
-                        let count = unsigned_value(count_token)?;
-                        let d_token = self.take()?;
-                        let parsed =
-                            self.parse_pool(count_token, d_token, count, count_token.span)?;
-                        let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
-                            unreachable!("the current expression frame remains active")
-                        };
-                        self.push_expression_value(expression, parsed)?;
-                    }
-                    TokenKind::Word if is_word(token, self.source, "d") => {
-                        let d_token = self.take()?;
-                        let parsed = self.parse_pool(d_token, d_token, 1, d_token.span)?;
-                        let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
-                            unreachable!("the current expression frame remains active")
-                        };
-                        self.push_expression_value(expression, parsed)?;
-                    }
-                    TokenKind::Number(value) => {
-                        let number = self.take()?;
-                        let value = i128::try_from(value).map_err(|_| {
-                            ParseError::new(
-                                ParseErrorKind::IntegerOutOfRange(IntegerDomain::Signed128),
-                                number.span,
-                            )
-                        })?;
-                        let id = self.builder.integer(value).map_err(|error| {
-                            ParseError::new(ParseErrorKind::Ast(error), number.span)
-                        })?;
-                        self.charge_scalar_node(number.span)?;
-                        let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
-                            unreachable!("the current expression frame remains active")
-                        };
-                        self.push_expression_value(
-                            expression,
-                            Parsed {
-                                id,
-                                span: number.span,
-                            },
-                        )?;
-                    }
-                    TokenKind::LeftParen => {
-                        let open = self.take()?;
-                        self.enter_nesting(open.span)?;
-                        self.push_expression_frame(
-                            &mut frames,
-                            ExpressionEnd::Group(open),
-                            open.span,
-                        )?;
-                    }
-                    TokenKind::Word => {
-                        let name = self.take()?;
-                        let function = match self.word(name) {
-                            "min" => Function::Min,
-                            "max" => Function::Max,
-                            "clamp" => Function::Clamp,
-                            "abs" => Function::Abs,
-                            "floor" => Function::Floor,
-                            "ceil" => Function::Ceil,
-                            "trunc" => Function::Trunc,
-                            "round" => Function::Round,
-                            _ => {
-                                return Err(ParseError::new(
-                                    ParseErrorKind::UnknownIdentifier,
-                                    name.span,
-                                ));
-                            }
-                        };
-                        if self.peek(0)?.kind != TokenKind::LeftParen {
-                            return Err(ParseError::new(
-                                ParseErrorKind::Expected("`(` after function name"),
-                                name.span,
-                            ));
-                        }
-                        let open = self.take()?;
-                        self.enter_nesting(name.span)?;
-                        if self.peek(0)?.kind == TokenKind::RightParen {
-                            let close = self.take()?;
-                            self.leave_nesting();
-                            return Err(ParseError::new(
-                                ParseErrorKind::FunctionArity {
-                                    function,
-                                    expected: function.arity(),
-                                    actual: 0,
-                                },
-                                join(name.span, close.span),
-                            ));
-                        }
-                        self.push_frame(
-                            &mut frames,
-                            ParserFrame::Function(FunctionFrame {
-                                name,
-                                function,
-                                arguments: Vec::new(),
-                            }),
-                            name.span,
-                        )?;
-                        self.push_expression_frame(
-                            &mut frames,
-                            ExpressionEnd::FunctionArgument,
-                            open.span,
-                        )?;
-                    }
-                    TokenKind::End => {
-                        return Err(ParseError::new(
-                            ParseErrorKind::Expected("an expression"),
-                            token.span,
-                        ));
-                    }
-                    _ => {
-                        return Err(ParseError::new(
-                            ParseErrorKind::Expected(
-                                "an integer, dice pool, function call, unary sign, or `(`",
-                            ),
-                            token.span,
-                        ));
-                    }
-                }
-            } else {
-                let token = self.peek(0)?;
-                let operator = match token.kind {
-                    TokenKind::Plus => Some(BinaryOperator::Add),
-                    TokenKind::Minus => Some(BinaryOperator::Subtract),
-                    TokenKind::Star => Some(BinaryOperator::Multiply),
-                    TokenKind::Slash => Some(BinaryOperator::Divide),
-                    TokenKind::Percent => Some(BinaryOperator::Remainder),
-                    _ => None,
-                };
-                if let Some(operator) = operator {
-                    self.take()?;
+                self.parse_operand(&mut frames)?;
+            } else if let Some(parsed) = self.parse_operator(&mut frames)? {
+                return Ok(parsed);
+            }
+        }
+    }
+
+    fn parse_operand(&mut self, frames: &mut Vec<ParserFrame>) -> Result<(), ParseError> {
+        let token = self.peek(0)?;
+        match token.kind {
+            TokenKind::Plus | TokenKind::Minus => {
+                let sign = self.take()?;
+                if matches!(self.peek(0)?.kind, TokenKind::Number(_))
+                    && !is_word(self.peek(1)?, self.source, "d")
+                {
+                    // Scalar signed integer spellings normalize to a literal,
+                    // including the i128::MIN spelling. If a `d` follows, the
+                    // sign instead applies to a pool.
+                    let number = self.take()?;
+                    let value = signed_value(number, Some(sign.kind))?;
+                    let span = join(sign.span, number.span);
+                    let id = self
+                        .builder
+                        .integer(value)
+                        .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), span))?;
+                    self.charge_scalar_node(span)?;
                     let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
                         unreachable!("the current expression frame remains active")
                     };
-                    while expression
-                        .operators
-                        .last()
-                        .is_some_and(|pending| pending.precedence() >= binary_precedence(operator))
-                    {
-                        self.reduce_operator(expression)?;
-                    }
-                    Self::push_operator(
-                        expression,
-                        PendingOperator {
-                            kind: PendingOperatorKind::Binary(operator),
-                            token,
-                        },
-                    )?;
-                    expression.expect_operand = true;
+                    self.push_expression_value(expression, Parsed { id, span })?;
                 } else {
-                    let Some(ParserFrame::Expression(mut expression)) = frames.pop() else {
-                        unreachable!("the current frame is an expression")
+                    self.enter_nesting(sign.span)?;
+                    let operator = PendingOperator {
+                        kind: PendingOperatorKind::Unary(if sign.kind == TokenKind::Plus {
+                            UnaryOperator::Plus
+                        } else {
+                            UnaryOperator::Minus
+                        }),
+                        token: sign,
                     };
-                    while !expression.operators.is_empty() {
-                        self.reduce_operator(&mut expression)?;
-                    }
-                    let parsed = expression
-                        .values
-                        .pop()
-                        .expect("a completed expression has one value");
-                    debug_assert!(expression.values.is_empty());
-                    match expression.end {
-                        ExpressionEnd::Root => return Ok(parsed),
-                        ExpressionEnd::Group(open) => {
-                            // Match the recursive parser's ordering: syntax
-                            // nesting ends before checking the closing token.
-                            self.leave_nesting();
-                            let close = self.expect(TokenKind::RightParen, "`)`")?;
-                            let grouped = Parsed {
-                                id: parsed.id,
-                                span: join(open.span, close.span),
-                            };
-                            self.push_completed_value(&mut frames, grouped)?;
-                        }
-                        ExpressionEnd::FunctionArgument => {
-                            self.finish_function_argument(&mut frames, parsed)?;
-                        }
-                    }
+                    let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                        unreachable!("the current expression frame remains active")
+                    };
+                    Self::push_operator(expression, operator)?;
                 }
+            }
+            TokenKind::Number(_) if is_word(self.peek(1)?, self.source, "d") => {
+                let count_token = self.take()?;
+                let count = unsigned_value(count_token)?;
+                let d_token = self.take()?;
+                let parsed = self.parse_pool(count_token, d_token, count, count_token.span)?;
+                let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                    unreachable!("the current expression frame remains active")
+                };
+                self.push_expression_value(expression, parsed)?;
+            }
+            TokenKind::Word if is_word(token, self.source, "d") => {
+                let d_token = self.take()?;
+                let parsed = self.parse_pool(d_token, d_token, 1, d_token.span)?;
+                let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                    unreachable!("the current expression frame remains active")
+                };
+                self.push_expression_value(expression, parsed)?;
+            }
+            TokenKind::Number(value) => {
+                let number = self.take()?;
+                let value = i128::try_from(value).map_err(|_| {
+                    ParseError::new(
+                        ParseErrorKind::IntegerOutOfRange(IntegerDomain::Signed128),
+                        number.span,
+                    )
+                })?;
+                let id = self
+                    .builder
+                    .integer(value)
+                    .map_err(|error| ParseError::new(ParseErrorKind::Ast(error), number.span))?;
+                self.charge_scalar_node(number.span)?;
+                let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                    unreachable!("the current expression frame remains active")
+                };
+                self.push_expression_value(
+                    expression,
+                    Parsed {
+                        id,
+                        span: number.span,
+                    },
+                )?;
+            }
+            TokenKind::LeftParen => {
+                let open = self.take()?;
+                self.enter_nesting(open.span)?;
+                self.push_expression_frame(frames, ExpressionEnd::Group(open), open.span)?;
+            }
+            TokenKind::Word => {
+                let name = self.take()?;
+                self.parse_function_call(name, frames)?;
+            }
+            TokenKind::End => {
+                return Err(ParseError::new(
+                    ParseErrorKind::Expected("an expression"),
+                    token.span,
+                ));
+            }
+            _ => {
+                return Err(ParseError::new(
+                    ParseErrorKind::Expected(
+                        "an integer, dice pool, function call, unary sign, or `(`",
+                    ),
+                    token.span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_function_call(
+        &mut self,
+        name: Token,
+        frames: &mut Vec<ParserFrame>,
+    ) -> Result<(), ParseError> {
+        let function = match self.word(name) {
+            "min" => Function::Min,
+            "max" => Function::Max,
+            "clamp" => Function::Clamp,
+            "abs" => Function::Abs,
+            "floor" => Function::Floor,
+            "ceil" => Function::Ceil,
+            "trunc" => Function::Trunc,
+            "round" => Function::Round,
+            _ => {
+                return Err(ParseError::new(
+                    ParseErrorKind::UnknownIdentifier,
+                    name.span,
+                ));
+            }
+        };
+        if self.peek(0)?.kind != TokenKind::LeftParen {
+            return Err(ParseError::new(
+                ParseErrorKind::Expected("`(` after function name"),
+                name.span,
+            ));
+        }
+        let open = self.take()?;
+        self.enter_nesting(name.span)?;
+        if self.peek(0)?.kind == TokenKind::RightParen {
+            let close = self.take()?;
+            self.leave_nesting();
+            return Err(ParseError::new(
+                ParseErrorKind::FunctionArity {
+                    function,
+                    expected: function.arity(),
+                    actual: 0,
+                },
+                join(name.span, close.span),
+            ));
+        }
+        self.push_frame(
+            frames,
+            ParserFrame::Function(FunctionFrame {
+                name,
+                function,
+                arguments: Vec::new(),
+            }),
+            name.span,
+        )?;
+        self.push_expression_frame(frames, ExpressionEnd::FunctionArgument, open.span)
+    }
+
+    fn parse_operator(
+        &mut self,
+        frames: &mut Vec<ParserFrame>,
+    ) -> Result<Option<Parsed>, ParseError> {
+        let token = self.peek(0)?;
+        let operator = match token.kind {
+            TokenKind::Plus => Some(BinaryOperator::Add),
+            TokenKind::Minus => Some(BinaryOperator::Subtract),
+            TokenKind::Star => Some(BinaryOperator::Multiply),
+            TokenKind::Slash => Some(BinaryOperator::Divide),
+            TokenKind::Percent => Some(BinaryOperator::Remainder),
+            _ => None,
+        };
+        if let Some(operator) = operator {
+            self.take()?;
+            let Some(ParserFrame::Expression(expression)) = frames.last_mut() else {
+                unreachable!("the current expression frame remains active")
+            };
+            while expression
+                .operators
+                .last()
+                .is_some_and(|pending| pending.precedence() >= binary_precedence(operator))
+            {
+                self.reduce_operator(expression)?;
+            }
+            Self::push_operator(
+                expression,
+                PendingOperator {
+                    kind: PendingOperatorKind::Binary(operator),
+                    token,
+                },
+            )?;
+            expression.expect_operand = true;
+            return Ok(None);
+        }
+
+        let Some(ParserFrame::Expression(mut expression)) = frames.pop() else {
+            unreachable!("the current frame is an expression")
+        };
+        while !expression.operators.is_empty() {
+            self.reduce_operator(&mut expression)?;
+        }
+        let parsed = expression
+            .values
+            .pop()
+            .expect("a completed expression has one value");
+        debug_assert!(expression.values.is_empty());
+        match expression.end {
+            ExpressionEnd::Root => Ok(Some(parsed)),
+            ExpressionEnd::Group(open) => {
+                // Match the recursive parser's ordering: syntax nesting ends
+                // before checking the closing token.
+                self.leave_nesting();
+                let close = self.expect(TokenKind::RightParen, "`)`")?;
+                let grouped = Parsed {
+                    id: parsed.id,
+                    span: join(open.span, close.span),
+                };
+                self.push_completed_value(frames, grouped)?;
+                Ok(None)
+            }
+            ExpressionEnd::FunctionArgument => {
+                self.finish_function_argument(frames, parsed)?;
+                Ok(None)
             }
         }
     }
@@ -665,11 +692,50 @@ impl<'a> Parser<'a> {
                 count_span,
             ));
         }
+        let ParsedPoolFaces {
+            faces,
+            end: face_end,
+            pending_weight,
+        } = self.parse_pool_faces(start, d_token, count)?;
+        let ParsedPoolModifiers {
+            modifiers,
+            spans: modifier_spans,
+            end: pool_end,
+            pending_weight,
+        } = self.parse_pool_modifiers(count, pending_weight, face_end)?;
+
+        let span = join(start.span, pool_end);
+        let id = self
+            .builder
+            .pool(count, faces, modifiers)
+            .map_err(|error| {
+                ParseError::new(
+                    ParseErrorKind::Ast(error),
+                    pool_error_span(error, span, &modifier_spans),
+                )
+            })?;
+        self.charged_nodes = self
+            .charged_nodes
+            .checked_add(pending_weight)
+            .ok_or_else(|| ParseError::new(ParseErrorKind::RepresentationLimit, span))?;
+        self.minimum_draws = self
+            .minimum_draws
+            .checked_add(count)
+            .ok_or_else(|| ParseError::new(ParseErrorKind::RepresentationLimit, span))?;
+        Ok(Parsed { id, span })
+    }
+
+    fn parse_pool_faces(
+        &mut self,
+        start: Token,
+        d_token: Token,
+        count: u64,
+    ) -> Result<ParsedPoolFaces, ParseError> {
         let mut pending_weight = 1_u64; // the eventual DicePool scalar node
-        let mut pool_end;
         self.preflight_pending_pool(pending_weight, count, join(start.span, d_token.span))?;
 
         let face_token = self.peek(0)?;
+        let end;
         let faces = match face_token.kind {
             TokenKind::Number(_) => {
                 let token = self.take()?;
@@ -677,7 +743,7 @@ impl<'a> Parser<'a> {
                 self.limits.dice.validate_sides(sides).map_err(|error| {
                     ParseError::new(ParseErrorKind::Ast(error.into()), token.span)
                 })?;
-                pool_end = token.span;
+                end = token.span;
                 PoolFaces::Standard { sides }
             }
             TokenKind::Percent => {
@@ -691,7 +757,7 @@ impl<'a> Parser<'a> {
                 self.limits.dice.validate_sides(100).map_err(|error| {
                     ParseError::new(ParseErrorKind::Ast(error.into()), token.span)
                 })?;
-                pool_end = token.span;
+                end = token.span;
                 PoolFaces::Percentile
             }
             TokenKind::Word if is_word(face_token, self.source, "F") => {
@@ -699,7 +765,7 @@ impl<'a> Parser<'a> {
                 self.limits.dice.validate_sides(3).map_err(|error| {
                     ParseError::new(ParseErrorKind::Ast(error.into()), token.span)
                 })?;
-                pool_end = token.span;
+                end = token.span;
                 PoolFaces::Fate
             }
             TokenKind::LeftBracket => {
@@ -752,7 +818,7 @@ impl<'a> Parser<'a> {
                             self.take()?;
                         }
                         TokenKind::RightBracket => {
-                            pool_end = self.take()?.span;
+                            end = self.take()?.span;
                             break;
                         }
                         _ => return Err(self.expected("`,` or `]` in custom faces")),
@@ -762,7 +828,19 @@ impl<'a> Parser<'a> {
             }
             _ => return Err(self.expected("a side count, `%`, `F`, or custom face list")),
         };
+        Ok(ParsedPoolFaces {
+            faces,
+            end,
+            pending_weight,
+        })
+    }
 
+    fn parse_pool_modifiers(
+        &mut self,
+        count: u64,
+        mut pending_weight: u64,
+        mut end: SourceSpan,
+    ) -> Result<ParsedPoolModifiers, ParseError> {
         let mut modifiers = Vec::new();
         let mut modifier_spans = Vec::new();
         loop {
@@ -775,7 +853,7 @@ impl<'a> Parser<'a> {
                 let keyword = self.take()?;
                 let number = self.expect_number("a selection count")?;
                 let value = unsigned_value(number)?;
-                pool_end = number.span;
+                end = number.span;
                 let selection = match self.word(keyword) {
                     "kh" => PoolModifier::KeepHighest(value),
                     "kl" => PoolModifier::KeepLowest(value),
@@ -787,7 +865,7 @@ impl<'a> Parser<'a> {
             } else if is_word(token, self.source, "ro") || is_word(token, self.source, "r") {
                 let keyword = self.take()?;
                 let condition = self.parse_condition()?;
-                pool_end = condition.1;
+                end = condition.1;
                 Some((
                     PoolModifier::Reroll {
                         mode: if self.word(keyword) == "ro" {
@@ -802,29 +880,29 @@ impl<'a> Parser<'a> {
             } else if token.kind == TokenKind::Bang {
                 let bang = self.take()?;
                 let condition = self.parse_explosion_condition()?;
-                let mut end = condition.map_or(bang.span, |(_, span)| span);
+                let mut modifier_end = condition.map_or(bang.span, |(_, span)| span);
                 let max_extra_rolls = if self.peek(0)?.kind == TokenKind::LeftBrace {
                     self.take()?;
                     let number = self.expect_number("an explosion roll bound")?;
                     let bound = unsigned_value(number)?;
                     let close = self.expect(TokenKind::RightBrace, "`}`")?;
-                    end = close.span;
+                    modifier_end = close.span;
                     Some(bound)
                 } else {
                     None
                 };
-                pool_end = end;
+                end = modifier_end;
                 Some((
                     PoolModifier::Explode {
                         condition: condition.map(|(condition, _)| condition),
                         max_extra_rolls,
                     },
-                    join(bang.span, end),
+                    join(bang.span, modifier_end),
                 ))
             } else if is_word(token, self.source, "mi") || is_word(token, self.source, "ma") {
                 let keyword = self.take()?;
                 let (value, value_span) = self.parse_signed_integer()?;
-                pool_end = value_span;
+                end = value_span;
                 let bound = if self.word(keyword) == "mi" {
                     FaceBound::Minimum(value)
                 } else {
@@ -837,7 +915,7 @@ impl<'a> Parser<'a> {
             } else if is_word(token, self.source, "cs") || is_word(token, self.source, "cf") {
                 let keyword = self.take()?;
                 let (condition, condition_span) = self.parse_condition()?;
-                pool_end = condition_span;
+                end = condition_span;
                 let reducer = if self.word(keyword) == "cs" {
                     PoolModifier::CountSuccess(condition)
                 } else {
@@ -847,7 +925,7 @@ impl<'a> Parser<'a> {
             } else if let Some(comparison) = comparison(token.kind) {
                 let operator = self.take()?;
                 let (value, value_span) = self.parse_signed_integer()?;
-                pool_end = value_span;
+                end = value_span;
                 Some((
                     PoolModifier::CountSuccess(Condition::new(comparison, value)),
                     join(operator.span, value_span),
@@ -879,26 +957,12 @@ impl<'a> Parser<'a> {
             modifier_spans.push(modifier_span);
             pending_weight = next_pending;
         }
-
-        let span = join(start.span, pool_end);
-        let id = self
-            .builder
-            .pool(count, faces, modifiers)
-            .map_err(|error| {
-                ParseError::new(
-                    ParseErrorKind::Ast(error),
-                    pool_error_span(error, span, &modifier_spans),
-                )
-            })?;
-        self.charged_nodes = self
-            .charged_nodes
-            .checked_add(pending_weight)
-            .ok_or_else(|| ParseError::new(ParseErrorKind::RepresentationLimit, span))?;
-        self.minimum_draws = self
-            .minimum_draws
-            .checked_add(count)
-            .ok_or_else(|| ParseError::new(ParseErrorKind::RepresentationLimit, span))?;
-        Ok(Parsed { id, span })
+        Ok(ParsedPoolModifiers {
+            modifiers,
+            spans: modifier_spans,
+            end,
+            pending_weight,
+        })
     }
 
     fn parse_condition(&mut self) -> Result<(Condition, SourceSpan), ParseError> {
