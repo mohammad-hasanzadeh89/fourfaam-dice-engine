@@ -62,4 +62,4 @@ num-rational = { version = "=0.4.2", default-features = false, features = ["num-
 num-traits = { version = "=0.2.19", default-features = false, optional = true }
 
 [dev-dependencies]
-serde_json = "=1.0.154"
+serde_json = "1"
