@@ -4,11 +4,11 @@ Deterministic dice rolling, FourFaam Dice Notation (FDN), 4Faam6 rule profiles, 
 
 [Source repository and documentation](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine) · [Release verification](https://github.com/mohammad-hasanzadeh89/fourfaam-dice-engine/blob/main/docs/release-validation.md)
 
-**Version 0.1.0 — released December 5, 2026.** [crates.io package](https://crates.io/crates/fourfaam-dice-engine/0.1.0).
+**Version 0.1.1 — released December 19, 2026.** [crates.io package](https://crates.io/crates/fourfaam-dice-engine/0.1.1). Documentation-only update over [v0.1.0](https://crates.io/crates/fourfaam-dice-engine/0.1.0) (released December 5, 2026); engine behavior, APIs and the release-verification record are unchanged.
 
 ## Quick start
 
-Install the published core with `cargo add fourfaam-dice-engine@0.1.0`. Local path dependencies remain supported for development.
+Install the published core with `cargo add fourfaam-dice-engine@0.1.1`. Local path dependencies remain supported for development.
 
 ```rust
 use fourfaam_dice_engine::{DiceEngine, DiceRequest, ExpressionRequest, fdn};
@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Exact probability
 
-Enable the `probability` feature in your Cargo dependency. For a released package, use `cargo add fourfaam-dice-engine@0.1.0 --features probability`.
+Enable the `probability` feature in your Cargo dependency. For a released package, use `cargo add fourfaam-dice-engine@0.1.1 --features probability`.
 
 ```rust
 use fourfaam_dice_engine::probability::{

@@ -69,7 +69,7 @@ checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
 name = "fourfaam-dice-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "num-bigint",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "fourfaam-dice-engine-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fourfaam-dice-engine",
  "serde",

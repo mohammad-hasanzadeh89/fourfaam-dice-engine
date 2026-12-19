@@ -4,7 +4,7 @@ Deterministic dice rolling, programmable dice expressions and exact probability 
 
 4Faam Dice Engine is a reusable toolkit for games, tabletop RPG tools, procedural generation, simulations and balance analysis. Use ordinary dice or custom faces, evaluate FourFaam Dice Notation (FDN), or resolve the bundled eight-tier 4Faam6 system through the same declarative rule-profile evaluator.
 
-**Version 0.1.0 — released December 5, 2026.** MIT licensed. Available on [crates.io](https://crates.io/crates/fourfaam-dice-engine/0.1.0) and [npm](https://www.npmjs.com/package/fourfaam-dice-engine/v/0.1.0). Both public archives match the verified release checksums. See [release verification](docs/release-validation.md#public-registry-release-2026-12-05).
+**Version 0.1.1 — released December 19, 2026.** MIT licensed. The Rust crate is on [crates.io](https://crates.io/crates/fourfaam-dice-engine/0.1.1) as a documentation-only update over v0.1.0; the unchanged web artifact remains [npm 0.1.0](https://www.npmjs.com/package/fourfaam-dice-engine/v/0.1.0). Both v0.1.0 public archives match the verified release checksums. See [release verification](docs/release-validation.md#public-registry-release-2026-12-05).
 
 ## Features
 
@@ -21,7 +21,7 @@ Deterministic dice rolling, programmable dice expressions and exact probability 
 Install the Rust core from crates.io:
 
 ```bash
-cargo add fourfaam-dice-engine@0.1.0
+cargo add fourfaam-dice-engine@0.1.1
 ```
 
 Install the WebAssembly-backed ESM package for JavaScript and TypeScript:
