@@ -11,5 +11,5 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 fourfaam-dice-engine = { version = "=0.1.1", path = "../fourfaam-dice-engine", default-features = false, features = ["std", "serde", "chacha8", "expressions", "probability"] }
-serde = { version = "=1.0.229", default-features = false, features = ["alloc", "derive"] }
-serde_json = { version = "=1.0.154", features = ["raw_value"] }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
