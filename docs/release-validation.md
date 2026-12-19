@@ -1,6 +1,21 @@
 # Local release validation and compatibility
 
-**Status: v0.1.0 released to crates.io and npm on 2026-12-05; public archive checksums verified. Phase 10 accepted.** See [registry release](#public-registry-release-2026-12-05) and [technical validation](#final-v0100-owner-publication-candidate-p10-k). Earlier failed and frozen candidates below are historical and must not be published.
+**Status: v0.1.1 documentation-only release published to crates.io on 2026-12-19; v0.1.0 released to crates.io and npm on 2026-12-05; public archive checksums verified. Phase 10 accepted.** See [registry release](#public-registry-release-2026-12-05), [v0.1.1 record](#v011-documentation-only-release-2026-12-19) and [technical validation](#final-v0100-owner-publication-candidate-p10-k). Earlier failed and frozen candidates below are historical and must not be published.
+
+## v0.1.1 documentation-only release (2026-12-19)
+
+On 2026-12-19 Rust crate v0.1.1 was published to crates.io under owner authorization using the owner's registry credentials. The v0.1.0 archive still carried pre-publication README wording ("release candidate ... not yet published") because it was packaged before the post-publication README correction landed in source. v0.1.1 republishes the same verified engine content with corrected documentation.
+
+- Scope: documentation and version metadata only. No engine code, API, spec, test, dependency or license changes. The npm web artifact is unchanged and remains at 0.1.0.
+- Source: commit `b91f125` on branch `release-v0.1.1` (workspace version bump, README corrections, lockfile).
+- Local gates: `cargo fmt --all --check`, full `cargo test --workspace --locked`, `cargo package --locked` (archive compiled; embedded README inspected) and `cargo publish --locked --dry-run` all passed before publication.
+- Verification: the registry reports v0.1.1 as the latest version; the archive downloaded from `static.crates.io` is byte-identical to the owner-local `target/package/fourfaam-dice-engine-0.1.1.crate`.
+
+| Registry artifact | SHA-256 |
+| --- | --- |
+| [Rust 0.1.1](https://crates.io/crates/fourfaam-dice-engine/0.1.1) ([download](https://static.crates.io/crates/fourfaam-dice-engine/fourfaam-dice-engine-0.1.1.crate)) | `714be8317e520593e054ef4893b0af9d4531783b6439fc7d3014e02580478694` |
+
+The v0.1.0 archives remain frozen and unchanged; do not republish v0.1.0.
 
 ## Public registry release (2026-12-05)
 
